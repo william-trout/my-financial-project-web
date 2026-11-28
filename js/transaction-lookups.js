@@ -11,5 +11,11 @@ function payeeMatches(query){const q=query.trim().toLocaleLowerCase();return [..
 function categoryMatches(query){const q=query.trim().toLocaleLowerCase();return categories.filter(c=>!q||c.key.toLocaleLowerCase().includes(q)||c.name.toLocaleLowerCase().includes(q));}
 function addPayee(name){if(name&&!payees.some(p=>p.toLocaleLowerCase()===name.toLocaleLowerCase()))payees.push(name);}
 function findCategory(name){return categories.find(c=>c.name===name||c.key===name);}
-return {payeeMatches,categoryMatches,addPayee,findCategory};
+function categoryProblem(t,accounts){
+ const account=accounts.find(a=>a.name===t.account);
+ if(!account?.onBudget||t.type==="transfer")return "";
+ if(t.splits){const bad=t.splits.filter(s=>!findCategory(s.category));return bad.length?"Invalid split category: "+bad.map(s=>s.category||"(missing)").join(", "):"";}
+ return !t.category?"Missing category":!findCategory(t.category)?"Invalid category: "+t.category:"";
+}
+return {payeeMatches,categoryMatches,addPayee,findCategory,categoryProblem};
 })();
