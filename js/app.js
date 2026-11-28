@@ -42,9 +42,14 @@ const sampleTransactions=[
 ];
 sampleTransactions.forEach((t,i)=>{t.id="demo-"+i;t.approved=i%3!==1;});
 const selectedTransactionIds=new Set();
+function applyTransactionBalance(t,multiplier){
+ const source=sampleAccounts.find(a=>a.name===t.account);
+ if(source)source.balance+=multiplier*t.amount;
+ if(t.type==="transfer"&&t.transferTo){const dest=sampleAccounts.find(a=>a.name===t.transferTo);if(dest)dest.balance-=multiplier*t.amount;}
+}
 function saveTransaction(next,old){
- if(old){const previousAccount=sampleAccounts.find(a=>a.name===old.account);if(previousAccount)previousAccount.balance-=old.amount;Object.assign(old,next);const newAccount=sampleAccounts.find(a=>a.name===next.account);if(newAccount)newAccount.balance+=next.amount;}
- else{sampleTransactions.push(next);const a=sampleAccounts.find(a=>a.name===next.account);if(a)a.balance+=next.amount;}
+ if(old){applyTransactionBalance(old,-1);Object.assign(old,next);applyTransactionBalance(old,1);}
+ else{sampleTransactions.push(next);applyTransactionBalance(next,1);}
  selectedTransactionIds.clear();
  if(activeAccount){selectedMonth=next.date.slice(0,7);registerSearch="";registerCategory="all";renderRegister();}
  else renderAllTransactions();
