@@ -50,11 +50,12 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  attachAutocomplete(payee,"payee",accounts,()=>account.value);
  const category=field("Category","text",transaction?.splits?"":transaction?.category||"",false);
  const categoryAutocomplete=attachAutocomplete(category,"category");
- const amount=field("Amount (negative for spending, positive for income)","number",transaction?.amount??"",true);
+ const amountWrap=document.createElement("div");amountWrap.className="editor-amount-row";const amountLabel=document.createElement("label");amountLabel.textContent="Amount";const amount=document.createElement("input");amount.type="number";amount.step="0.01";amount.min="0";amount.inputMode="decimal";amount.required=true;amount.placeholder="0.00";amount.value=transaction?Math.abs(transaction.amount).toFixed(2):"";amountLabel.append(amount);const directionLabel=document.createElement("label");directionLabel.textContent="Transaction";const direction=document.createElement("select");direction.setAttribute("aria-label","Transaction direction");directionLabel.append(direction);amountWrap.append(amountLabel,directionLabel);form.append(amountWrap);
+function updateDirection(reset=false){const credit=accounts.find(a=>a.name===account.value)?.type==="credit";const previous=reset?"out":direction.value||(transaction?.amount>=0?"in":"out");direction.replaceChildren();for(const [value,label] of [["out",credit?"Purchase":"Expense"],["in",credit?"Payment":"Deposit"]]){const opt=document.createElement("option");opt.value=value;opt.textContent=label;direction.append(opt);}direction.value=previous;}updateDirection();
  const approvedWrap=document.createElement("label");approvedWrap.className="editor-check";
  const approved=document.createElement("input");approved.type="checkbox";approved.checked=transaction?.approved??true;
  approvedWrap.append(approved,document.createTextNode(" Approved"));form.append(approvedWrap);
- function accountForPayee(value){return accounts.find(a=>a.name!==account.value&&a.name.toLocaleLowerCase()===value.trim().replace(/^transfer\\s*:\\s*/i,"").toLocaleLowerCase());}
+ function accountForPayee(value){return accounts.find(a=>a.name!==account.value&&a.name.toLocaleLowerCase()===value.trim().replace(/^transfer\s*:\s*/i,"").toLocaleLowerCase());}
  const splitToggle=document.createElement("label");splitToggle.className="editor-check";
  const splitCheck=document.createElement("input");splitCheck.type="checkbox";splitCheck.checked=!!transaction?.splits;
  splitToggle.append(splitCheck,document.createTextNode(" Split transaction"));form.append(splitToggle);
@@ -72,7 +73,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  }
  const addSplit=document.createElement("button");addSplit.type="button";addSplit.textContent="+ Add split";addSplit.className="editor-secondary";splitArea.append(addSplit);
  addSplit.onclick=()=>splitLine();
- for(const s of transaction?.splits||[])splitLine(s.category||"",s.amount,s.type==="transfer"||s.transferTo?"transfer":"regular",s.transferTo||"");
+ for(const s of transaction?.splits||[])splitLine(s.category||"",Math.abs(s.amount),s.type==="transfer"||s.transferTo?"transfer":"regular",s.transferTo||"");
  function updateRequirements(){
  const budget=accounts.find(a=>a.name===account.value)?.onBudget===true;
  const transfer=!!accountForPayee(payee.value)&&!splitCheck.checked;
@@ -82,7 +83,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  category.required=false;
  if(form.querySelector(".category-warning"))showCategoryWarning();
  }
- splitCheck.onchange=updateRequirements;account.onchange=updateRequirements;
+ splitCheck.onchange=updateRequirements;account.onchange=()=>{updateDirection(true);updateRequirements();};
  payee.addEventListener("input",updateRequirements);payee.addEventListener("change",updateRequirements);
  updateRequirements();
  const error=document.createElement("p");error.className="editor-error";error.setAttribute("role","alert");form.append(error);
@@ -91,7 +92,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  const budget=accounts.find(a=>a.name===account.value)?.onBudget;
  if(!budget||(!splitCheck.checked&&accountForPayee(payee.value))){warning.textContent="";category.removeAttribute("aria-invalid");return;}
  const splits=splitCheck.checked?[...splitArea.querySelectorAll(".editor-split-line")].map(line=>{
- const name=line.querySelector('input[aria-label="Split payee or account"]').value;
+ const name=line.querySelector('input[aria-label="Split category or account"]').value;
  return accountForPayee(name)?{type:"transfer",transferTo:accountForPayee(name).name}:{category:name};
  }):null;
  const problem=window.TransactionLookups.categoryProblem({account:account.value,category:category.value,splits},accounts);
@@ -113,8 +114,8 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  cancel.onclick=()=>{close();onCancel?.();};
  form.onsubmit=e=>{
    e.preventDefault();error.textContent="";
-   const cents=Math.round(Number(amount.value)*100);
-   if(!Number.isFinite(cents)||!amount.value){error.textContent="Enter a valid amount.";return;}
+   const magnitude=Math.round(Number(amount.value)*100);const cents=(direction.value==="out"?-1:1)*magnitude;
+   if(!Number.isFinite(cents)||!amount.value||Number(amount.value)<0){error.textContent="Enter a valid amount.";return;}
    const next={id:transaction?.id||"demo-new-"+Date.now()+"-"+Math.random().toString(36).slice(2),account:account.value,date:date.value,payee:payee.value.trim(),category:category.value.trim(),amount:cents/100,approved:approved.checked};
    if(!next.payee||!next.date||!next.account){error.textContent="Account, date and payee are required.";return;}
    if(splitCheck.checked){
@@ -122,10 +123,10 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
      if(!lines.length){error.textContent="Add at least one split.";return;}
      const splits=[];let sum=0;
      for(const line of lines){
-       const p=line.querySelector('input[aria-label="Split payee or account"]');
+       const p=line.querySelector('input[aria-label="Split category or account"]');
        const amt=line.querySelector('input[aria-label="Split amount"]');
-       const value=Math.round(Number(amt.value)*100);
-       if(amt.value===""||!Number.isFinite(value)){error.textContent="Every split needs a valid amount.";amt.focus();return;}
+       const value=(direction.value==="out"?-1:1)*Math.round(Number(amt.value)*100);
+       if(amt.value===""||!Number.isFinite(value)||Number(amt.value)<0){error.textContent="Every split needs a valid amount.";amt.focus();return;}
        const dest=accountForPayee(p.value);
        if(dest)splits.push({type:"transfer",transferTo:dest.name,amount:value/100});
        else splits.push({category:accounts.find(acct=>acct.name===account.value)?.onBudget?p.value.trim():"",amount:value/100});
