@@ -15,7 +15,7 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 .symbol{font-size:1.8rem}.tile strong{font-size:1.03rem}.tile small{font-size:.8rem;color:#617487}
 .panel{background:white;border:1px solid #d9e3eb;border-radius:14px;padding:22px;margin-top:20px}
 .back{border:0;border-radius:9px;background:#173a59;color:white;padding:12px 18px;font:inherit;cursor:pointer}
-.note{font-size:.85rem;margin-top:22px}footer{text-align:center;color:#748390;font-size:.78rem;padding:18px}
+.account-group{margin:18px 0;border:1px solid #d9e3eb;border-radius:12px;overflow:hidden;background:white}.account-group h3{font-size:1rem;margin:0;padding:14px;background:#e8eff5}.account-row{display:flex;width:100%;align-items:center;justify-content:space-between;gap:8px;border:0;border-top:1px solid #e5ebef;background:white;padding:15px;font:inherit;text-align:left;color:#183247;cursor:pointer}.account-row:focus-visible{outline:3px solid #2376b9}.amount{font-variant-numeric:tabular-nums;white-space:nowrap}.subtotal{display:flex;justify-content:space-between;padding:13px 15px;font-weight:700;background:#f4f7fa}.overall{display:flex;justify-content:space-between;font-weight:700;font-size:1.1rem;padding:16px 2px}.note{font-size:.85rem;margin-top:22px}footer{text-align:center;color:#748390;font-size:.78rem;padding:18px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -36,11 +36,49 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 </section>
 <section id="detail" hidden>
 <button class="back" id="back" type="button">← Home</button>
-<div class="panel"><h2 id="pageTitle"></h2><p id="pageText"></p></div>
+<div class="panel"><h2 id="pageTitle"></h2><p id="pageText"></p><div id="accountContent"></div></div>
 </section>
 </main>
 <footer>My Financial Project · Early prototype</footer>
 <script>
+const sampleAccounts=[
+{name:"Checking",balance:2500,onBudget:true},
+{name:"Savings",balance:5000,onBudget:true},
+{name:"Credit Card",balance:-450,onBudget:true},
+{name:"Retirement Account",balance:35000,onBudget:false},
+{name:"Investment Account",balance:12000,onBudget:false}
+];
+const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(n);
+function renderAccounts(){
+const container=document.getElementById("accountContent");container.replaceChildren();
+for(const [title,onBudget] of [["On-Budget Accounts",true],["Off-Budget Accounts",false]]){
+const accounts=sampleAccounts.filter(a=>a.onBudget===onBudget);
+const section=document.createElement("section");section.className="account-group";
+const heading=document.createElement("h3");heading.textContent=title;section.append(heading);
+for(const a of accounts){
+const button=document.createElement("button");button.type="button";button.className="account-row";
+const name=document.createElement("span");name.textContent=a.name;
+const amount=document.createElement("span");amount.className="amount";amount.textContent=money(a.balance);
+button.append(name,amount);button.addEventListener("click",()=>showRegister(a));section.append(button);
+}
+const subtotal=document.createElement("div");subtotal.className="subtotal";
+const label=document.createElement("span");label.textContent="Subtotal";
+const amount=document.createElement("span");amount.className="amount";amount.textContent=money(accounts.reduce((sum,a)=>sum+a.balance,0));
+subtotal.append(label,amount);section.append(subtotal);container.append(section);
+}
+const total=document.createElement("div");total.className="overall";
+const label=document.createElement("span");label.textContent="All Accounts Total";
+const amount=document.createElement("span");amount.className="amount";amount.textContent=money(sampleAccounts.reduce((sum,a)=>sum+a.balance,0));
+total.append(label,amount);container.append(total);
+const note=document.createElement("p");note.className="note";note.textContent="Illustrative sample balances only — not your financial data.";container.append(note);
+}
+function showRegister(account){
+document.getElementById("pageTitle").textContent=account.name;
+document.getElementById("pageText").textContent="Sample balance: "+money(account.balance)+". The individual transaction register will be built next.";
+document.getElementById("accountContent").replaceChildren();
+document.getElementById("back").textContent="← Accounts";
+document.getElementById("back").onclick=()=>show("Accounts");
+}
 const descriptions={
 Accounts:"Account balances and individual account transaction registers will appear here.",
 Transactions:"Search, add, and manage transactions here.",
@@ -53,7 +91,7 @@ function show(page){
 const home=!page;
 document.getElementById("home").hidden=!home;
 document.getElementById("detail").hidden=home;
-if(!home){document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=descriptions[page]||"";}
+if(!home){document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":descriptions[page]||"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();document.getElementById("back").textContent="← Home";document.getElementById("back").onclick=()=>show(null);}
 }
 document.querySelectorAll("[data-page]").forEach(button=>button.addEventListener("click",()=>show(button.dataset.page)));
 document.getElementById("back").addEventListener("click",()=>show(null));
