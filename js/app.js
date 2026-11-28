@@ -139,7 +139,14 @@ running+=t.amount;
 const row=addText(container,"article","transaction","");
 const top=addText(row,"div","transaction-top","");
 const identity=addText(top,"label","transaction-identity","");
-const check=document.createElement("input");check.type="checkbox";check.dataset.transactionId=t.id;check.checked=selectedTransactionIds.has(t.id);check.setAttribute("aria-label","Select "+t.payee+" on "+t.date);check.onchange=()=>{if(check.checked)selectedTransactionIds.add(t.id);else selectedTransactionIds.delete(t.id);refreshSelection();};identity.append(check);
+const check=document.createElement("input");check.type="checkbox";check.dataset.transactionId=t.id;check.checked=selectedTransactionIds.has(t.id);check.setAttribute("aria-label","Select "+t.payee+" on "+t.date);check.onchange=()=>{
+// Keep the tapped transaction at the same viewport position when the action accordion appears or disappears.
+const rowTop=row.getBoundingClientRect().top;
+if(check.checked)selectedTransactionIds.add(t.id);else selectedTransactionIds.delete(t.id);
+refreshSelection();
+const shift=row.getBoundingClientRect().top-rowTop;
+if(shift)window.scrollBy(0,shift);
+};identity.append(check);
 const left=addText(identity,"strong","",t.payee);
 if(!t.approved)addText(row,"div","needs-approval","● Needs approval");
 addText(top,"strong","amount",money(t.amount));
