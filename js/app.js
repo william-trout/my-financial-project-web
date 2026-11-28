@@ -59,7 +59,7 @@ function editTransaction(t=null,defaultAccount=null){
 }
 const baseDate="2026-10-01";
 let activeAccount=null,selectedMonth="2026-11";
-let registerSearch="",registerSort="date-asc",registerCategory="all";
+let registerSearch="",registerSort="date-asc",registerCategory="all",registerStatus="all",allStatus="all";
 function monthShift(month,delta){const [y,m]=month.split("-").map(Number);const d=new Date(Date.UTC(y,m-1+delta,1));return d.toISOString().slice(0,7);}
 function labelMonth(month){const [y,m]=month.split("-").map(Number);return new Date(Date.UTC(y,m-1,1)).toLocaleDateString("en-US",{month:"long",year:"numeric",timeZone:"UTC"});}
 function addText(parent,tag,cls,value){const el=document.createElement(tag);if(cls)el.className=cls;el.textContent=value;parent.append(el);return el;}
@@ -89,11 +89,15 @@ for(const value of ["all",...categories]){const o=document.createElement("option
 search.addEventListener("input",()=>{registerSearch=search.value;renderRegister();const input=document.querySelector(".register-tools input");input.focus();input.setSelectionRange(registerSearch.length,registerSearch.length);});
 sort.onchange=()=>{registerSort=sort.value;renderRegister();};
 category.onchange=()=>{registerCategory=category.value;renderRegister();};
+const status=document.createElement("select");status.setAttribute("aria-label","Filter by transaction status");
+for(const [value,label] of [["all","All statuses"],["unapproved","Needs approval"],["invalid","Invalid category"]]){const o=document.createElement("option");o.value=value;o.textContent=label;status.append(o);}
+status.value=registerStatus;toolControl("filter-field","Status",status);
+status.onchange=()=>{registerStatus=status.value;renderRegister();};
 const baseline=account.balance-tx.reduce((s,t)=>s+t.amount,0);
 const before=selectedMonth==="all"?0:tx.filter(t=>t.date.slice(0,7)<selectedMonth).reduce((s,t)=>s+t.amount,0);
 const periodTx=selectedMonth==="all"?tx:tx.filter(t=>t.date.slice(0,7)===selectedMonth);
 const query=registerSearch.trim().toLowerCase();
-const visible=periodTx.filter(t=>(registerCategory==="all"||(t.splits?t.splits.some(s=>s.category===registerCategory):t.category===registerCategory))&&(!query||[t.payee,t.category,t.date,String(t.amount),money(t.amount),...(t.splits||[]).map(s=>s.category)].some(v=>v.toLowerCase().includes(query))));
+const visible=periodTx.filter(t=>(registerStatus==="all"||(registerStatus==="unapproved"&&!t.approved)||(registerStatus==="invalid"&&!!TransactionLookups.categoryProblem(t,sampleAccounts)))&&(registerCategory==="all"||(t.splits?t.splits.some(s=>s.category===registerCategory):t.category===registerCategory))&&(!query||[t.payee,t.category,t.date,String(t.amount),money(t.amount),...(t.splits||[]).map(s=>s.category)].some(v=>v.toLowerCase().includes(query))));
 const comparators={"date-asc":(a,b)=>a.date.localeCompare(b.date),"date-desc":(a,b)=>b.date.localeCompare(a.date),"amount-asc":(a,b)=>a.amount-b.amount,"amount-desc":(a,b)=>b.amount-a.amount,"payee-asc":(a,b)=>a.payee.localeCompare(b.payee),"payee-desc":(a,b)=>b.payee.localeCompare(a.payee)};
 visible.sort(comparators[registerSort]);
 const actionPanel=document.createElement("details");actionPanel.className="selection-panel";actionPanel.hidden=true;container.append(actionPanel);
@@ -184,6 +188,8 @@ if(shift)window.scrollBy(0,shift);
 const left=addText(identity,"strong","",t.payee);
 const editButton=addText(top,"button","edit-transaction","Edit");editButton.type="button";editButton.setAttribute("aria-label","Edit "+t.payee);editButton.onclick=()=>editTransaction(t);
 if(!t.approved)addText(row,"div","needs-approval","● Needs approval");
+const categoryProblem=TransactionLookups.categoryProblem(t,sampleAccounts);
+if(categoryProblem){row.classList.add("invalid-category-row");addText(row,"div","invalid-category-label","⚠ "+categoryProblem);}
 addText(top,"strong","amount",money(t.amount));
 addText(row,"div","transaction-meta",new Date(t.date+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})+" · "+t.category);
 if(t.splits){const splits=addText(row,"div","split-lines","");for(const s of t.splits){const line=addText(splits,"div","split-line","");addText(line,"span","",s.category);addText(line,"span","amount",money(s.amount));}}
@@ -193,7 +199,7 @@ refreshSelection();
 addText(container,"p","note","Demo only: adding, editing, bulk actions and deletions are temporary and reset when the page reloads. Nothing is saved to a financial database.");
 }
 function showRegister(account){
-activeAccount=account;selectedMonth="2026-11";registerSearch="";registerSort="date-asc";registerCategory="all";selectedTransactionIds.clear();
+activeAccount=account;selectedMonth="2026-11";registerSearch="";registerSort="date-asc";registerCategory="all";registerStatus="all";selectedTransactionIds.clear();
 document.getElementById("back").textContent="← Accounts";
 document.getElementById("back").onclick=()=>show("Accounts");
 renderRegister();
@@ -206,10 +212,13 @@ function renderAllTransactions(){
  document.getElementById("pageText").textContent="All accounts · sample transactions only.";
  const add=addText(container,"button","add-transaction","+ Add Transaction");add.type="button";add.onclick=()=>editTransaction();
  const filter=document.createElement("input");filter.type="search";filter.className="all-search";filter.placeholder="Search payee, account or category…";filter.setAttribute("aria-label","Search all transactions");container.append(filter);
- const list=addText(container,"div","all-transactions","");
+ const status=document.createElement("select");status.className="all-status";status.setAttribute("aria-label","Filter all transactions by status");
+for(const [value,label] of [["all","All statuses"],["unapproved","Needs approval"],["invalid","Invalid category"]]){const o=document.createElement("option");o.value=value;o.textContent=label;status.append(o);}
+status.value=allStatus;container.append(status);
+const list=addText(container,"div","all-transactions","");
  function populate(){
    list.replaceChildren();const query=filter.value.trim().toLowerCase();
-   const tx=sampleTransactions.filter(t=>[t.payee,t.account,t.category,t.date,...(t.splits||[]).map(s=>s.category)].some(v=>v.toLowerCase().includes(query))).sort((a,b)=>b.date.localeCompare(a.date));
+   const tx=sampleTransactions.filter(t=>(allStatus==="all"||(allStatus==="unapproved"&&!t.approved)||(allStatus==="invalid"&&!!TransactionLookups.categoryProblem(t,sampleAccounts)))&&[t.payee,t.account,t.category||"",t.date,...(t.splits||[]).map(s=>s.category)].some(v=>v.toLowerCase().includes(query))).sort((a,b)=>b.date.localeCompare(a.date));
    addText(list,"p","note",tx.length+" transaction(s) across all accounts.");
    for(const t of tx){
      const row=addText(list,"article","transaction","");
@@ -221,7 +230,7 @@ function renderAllTransactions(){
      const edit=addText(row,"button","edit-transaction","Edit");edit.type="button";edit.onclick=()=>editTransaction(t);
    }
  }
- filter.oninput=populate;populate();
+ filter.oninput=populate;status.onchange=()=>{allStatus=status.value;populate();};populate();
  addText(container,"p","note","Prototype: changes reset when the page reloads.");
 }
 const descriptions={
