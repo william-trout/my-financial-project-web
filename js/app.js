@@ -66,7 +66,7 @@ function editTransaction(t=null,defaultAccount=null){
 }
 const baseDate="2026-10-01";
 let activeAccount=null,selectedMonth="2026-11";
-let registerSearch="",registerSort="date-asc",registerCategory="all",registerStatus="all",allStatus="all";
+let registerSearch="",registerSort="date-asc",registerCategory="all",registerStatus="all",allStatus="all",registerFilterOpen=false;
 function monthShift(month,delta){const [y,m]=month.split("-").map(Number);const d=new Date(Date.UTC(y,m-1+delta,1));return d.toISOString().slice(0,7);}
 function labelMonth(month){const [y,m]=month.split("-").map(Number);return new Date(Date.UTC(y,m-1,1)).toLocaleDateString("en-US",{month:"long",year:"numeric",timeZone:"UTC"});}
 function addText(parent,tag,cls,value){const el=document.createElement(tag);if(cls)el.className=cls;el.textContent=value;parent.append(el);return el;}
@@ -89,16 +89,16 @@ const tools=addText(container,"div","register-tools","");
 function toolControl(className,title,control){const wrap=addText(tools,"label",className,"");addText(wrap,"span","",title);wrap.append(control);return control;}
 const search=document.createElement("input");search.type="search";search.placeholder="Payee, category, amount…";search.value=registerSearch;search.setAttribute("aria-label","Search transactions");toolControl("search-field","Search transactions",search);
 const sort=document.createElement("select");sort.setAttribute("aria-label","Sort transactions");
-for(const [value,title] of [["date-asc","Date: oldest first"],["date-desc","Date: newest first"],["amount-asc","Amount: low to high"],["amount-desc","Amount: high to low"],["payee-asc","Payee: A to Z"],["payee-desc","Payee: Z to A"]]){const o=document.createElement("option");o.value=value;o.textContent=title;sort.append(o);}sort.value=registerSort;toolControl("","Sort",sort);
+for(const [value,title] of [["date-asc","Date: oldest first"],["date-desc","Date: newest first"],["amount-asc","Amount: low to high"],["amount-desc","Amount: high to low"],["payee-asc","Payee: A to Z"],["payee-desc","Payee: Z to A"]]){const o=document.createElement("option");o.value=value;o.textContent=title;sort.append(o);}sort.value=registerSort;const sortWrap=toolControl("sort-field","Sort",sort);const filterButton=document.createElement("button");filterButton.type="button";filterButton.className="filter-toggle";filterButton.textContent="Filter";filterButton.setAttribute("aria-expanded",String(registerFilterOpen));sortWrap.append(filterButton);const filterPanel=document.createElement("section");filterPanel.className="register-filter-panel";filterPanel.setAttribute("aria-label","Filter");filterPanel.hidden=!registerFilterOpen;tools.after(filterPanel);filterButton.onclick=()=>{registerFilterOpen=!registerFilterOpen;filterPanel.hidden=!registerFilterOpen;filterButton.setAttribute("aria-expanded",String(registerFilterOpen));};function filterControl(title,control){const wrap=document.createElement("label");wrap.className="filter-field";const caption=document.createElement("span");caption.textContent=title;wrap.append(caption,control);filterPanel.append(wrap);}
 const category=document.createElement("select");category.setAttribute("aria-label","Filter by category");
 const categories=account.onBudget?[...new Set(tx.flatMap(t=>t.splits?t.splits.filter(s=>s.type!=="transfer").map(s=>s.category):[t.type==="transfer"?"":t.category]).filter(Boolean))].sort():[];
-for(const value of ["all",...categories]){const o=document.createElement("option");o.value=value;o.textContent=value==="all"?"All categories":value;category.append(o);}category.value=registerCategory;category.hidden=!account.onBudget;if(account.onBudget)toolControl("filter-field","Filter category",category);
+for(const value of ["all",...categories]){const o=document.createElement("option");o.value=value;o.textContent=value==="all"?"All categories":value;category.append(o);}category.value=registerCategory;category.hidden=!account.onBudget;if(account.onBudget)filterControl("Category",category);
 search.addEventListener("input",()=>{registerSearch=search.value;renderRegister();const input=document.querySelector(".register-tools input");input.focus();input.setSelectionRange(registerSearch.length,registerSearch.length);});
 sort.onchange=()=>{registerSort=sort.value;renderRegister();};
 category.onchange=()=>{registerCategory=category.value;renderRegister();};
 const status=document.createElement("select");status.setAttribute("aria-label","Filter by transaction status");
 for(const [value,label] of [["all","All statuses"],["unapproved","Needs approval"],["invalid","Invalid category"]]){const o=document.createElement("option");o.value=value;o.textContent=label;status.append(o);}
-status.value=registerStatus;toolControl("filter-field","Status",status);
+status.value=registerStatus;filterControl("Status",status);
 status.onchange=()=>{registerStatus=status.value;renderRegister();};
 const baseline=account.balance-tx.reduce((s,t)=>s+t.amount,0);
 const before=selectedMonth==="all"?0:tx.filter(t=>t.date.slice(0,7)<selectedMonth).reduce((s,t)=>s+t.amount,0);
@@ -206,7 +206,7 @@ refreshSelection();
 addText(container,"p","note","Demo only: adding, editing, bulk actions and deletions are temporary and reset when the page reloads. Nothing is saved to a financial database.");
 }
 function showRegister(account,fromHistory=false){if(!fromHistory)history.pushState({screen:"register",account:account.name},"","#account="+encodeURIComponent(account.name));
-activeAccount=account;selectedMonth="2026-11";registerSearch="";registerSort="date-asc";registerCategory="all";registerStatus="all";selectedTransactionIds.clear();
+activeAccount=account;selectedMonth="2026-11";registerSearch="";registerSort="date-asc";registerCategory="all";registerStatus="all";registerFilterOpen=false;selectedTransactionIds.clear();
 document.getElementById("back").textContent="← Accounts";
 document.getElementById("back").onclick=()=>history.back();
 renderRegister();
