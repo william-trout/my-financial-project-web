@@ -7,7 +7,7 @@ const sampleAccounts=[
 ];
 function editAccountSetup(a){
 const overlay=document.createElement("div");overlay.className="editor-overlay";const dialog=document.createElement("section");dialog.className="editor-dialog";dialog.setAttribute("role","dialog");dialog.setAttribute("aria-modal","true");
-const heading=document.createElement("h3");heading.textContent="Account Setup — "+a.name;dialog.append(heading);const form=document.createElement("form");form.className="transaction-form";const label=document.createElement("label");label.textContent="Account Type";const select=document.createElement("select");for(const [value,name] of [["checking","Checking"],["savings","Savings"],["credit","Credit Card"],["investment","Investment"],["other","Other"]]){const option=document.createElement("option");option.value=value;option.textContent=name;select.append(option);}select.value=a.type||"other";label.append(select);form.append(label);const actions=document.createElement("div");actions.className="editor-actions";const cancel=document.createElement("button");cancel.type="button";cancel.className="editor-secondary";cancel.textContent="Cancel";cancel.onclick=()=>overlay.remove();const save=document.createElement("button");save.type="submit";save.className="editor-primary";save.textContent="Save Account";actions.append(cancel,save);form.append(actions);form.onsubmit=e=>{e.preventDefault();a.type=select.value;overlay.remove();renderAccounts();};dialog.append(form);overlay.append(dialog);document.body.append(overlay);
+const heading=document.createElement("h3");heading.textContent="Account Setup — "+a.name;dialog.append(heading);const form=document.createElement("form");form.className="transaction-form";const nameLabel=document.createElement("label");nameLabel.textContent="Account Name";const nameInput=document.createElement("input");nameInput.type="text";nameInput.required=true;nameInput.value=a.name;nameLabel.append(nameInput);form.append(nameLabel);const label=document.createElement("label");label.textContent="Account Type";const select=document.createElement("select");for(const [value,name] of [["checking","Checking"],["savings","Savings"],["credit","Credit Card"],["investment","Investment"],["other","Other"]]){const option=document.createElement("option");option.value=value;option.textContent=name;select.append(option);}select.value=a.type||"other";label.append(select);form.append(label);const actions=document.createElement("div");actions.className="editor-actions";const cancel=document.createElement("button");cancel.type="button";cancel.className="editor-secondary";cancel.textContent="Cancel";cancel.onclick=()=>overlay.remove();const save=document.createElement("button");save.type="submit";save.className="editor-primary";save.textContent="Save Account";actions.append(cancel,save);form.append(actions);form.onsubmit=e=>{e.preventDefault();const newName=nameInput.value.trim();if(!newName)return;if(sampleAccounts.some(other=>other!==a&&other.name.toLowerCase()===newName.toLowerCase())){alert("Another account already has that name.");return;}const oldName=a.name;for(const t of sampleTransactions){if(t.account===oldName)t.account=newName;if(t.transferTo===oldName)t.transferTo=newName;for(const split of t.splits||[]){if(split.transferTo===oldName)split.transferTo=newName;if(split.type==="transfer"&&split.payee===oldName)split.payee=newName;}}a.name=newName;a.type=select.value;overlay.remove();renderAccounts();};dialog.append(form);overlay.append(dialog);document.body.append(overlay);
 }
 const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(n);
 function renderAccounts(){
@@ -198,16 +198,16 @@ const categoryProblem=TransactionLookups.categoryProblem(t,sampleAccounts);
 if(categoryProblem){row.classList.add("invalid-category-row");addText(row,"div","invalid-category-label","⚠ "+categoryProblem);}
 addText(top,"strong","amount",money(t.amount));
 addText(row,"div","transaction-meta",new Date(t.date+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})+(account.onBudget?" · "+(t.type==="transfer"?"Transfer → "+t.transferTo:t.category||""):""));
-if(t.splits){const splits=addText(row,"div","split-lines","");for(const s of t.splits){const line=addText(splits,"div","split-line","");addText(line,"span","",s.type==="transfer"?"Transfer → "+s.transferTo:s.category);addText(line,"span","amount",money(s.amount));}}
+if(t.splits){const splits=addText(row,"div","split-lines","");for(const s of t.splits){const line=addText(splits,"div","split-line","");addText(line,"span","",s.type==="transfer"?"Transfer → "+s.transferTo:(s.payee?s.payee+" · ":"")+s.category);addText(line,"span","amount",money(s.amount));}}
 if(registerSort==="date-asc"&&registerCategory==="all"&&!registerSearch.trim())addText(row,"div","transaction-balance","Running balance: "+money(running));
 }
 refreshSelection();
 addText(container,"p","note","Demo only: adding, editing, bulk actions and deletions are temporary and reset when the page reloads. Nothing is saved to a financial database.");
 }
-function showRegister(account){
+function showRegister(account,fromHistory=false){if(!fromHistory)history.pushState({screen:"register",account:account.name},"","#account="+encodeURIComponent(account.name));
 activeAccount=account;selectedMonth="2026-11";registerSearch="";registerSort="date-asc";registerCategory="all";registerStatus="all";selectedTransactionIds.clear();
 document.getElementById("back").textContent="← Accounts";
-document.getElementById("back").onclick=()=>show("Accounts");
+document.getElementById("back").onclick=()=>history.back();
 renderRegister();
 }
 
@@ -231,7 +231,7 @@ const list=addText(container,"div","all-transactions","");
      const top=addText(row,"div","transaction-top","");
      addText(top,"strong","",t.payee);addText(top,"strong","amount",money(t.amount));
      addText(row,"div","transaction-meta",t.date+" · "+t.account+(sampleAccounts.find(a=>a.name===t.account)?.onBudget?" · "+(t.type==="transfer"?"Transfer → "+t.transferTo:t.category||""):""));
-     if(t.splits)for(const s of t.splits)addText(row,"div","transaction-meta","↳ "+(s.type==="transfer"?"Transfer → "+s.transferTo:s.category)+": "+money(s.amount));
+     if(t.splits)for(const s of t.splits)addText(row,"div","transaction-meta","↳ "+(s.type==="transfer"?"Transfer → "+s.transferTo:(s.payee?s.payee+" · ":"")+s.category)+": "+money(s.amount));
      if(!t.approved)addText(row,"div","needs-approval","● Needs approval");
      const issue=TransactionLookups.categoryProblem(t,sampleAccounts);
      if(issue){row.classList.add("invalid-category-row");addText(row,"div","invalid-category-label","⚠ "+issue);}
@@ -249,11 +249,13 @@ Import:"Import tools for Empower and YNAB will appear here.",
 Reports:"Monthly summaries and reports will appear here.",
 Settings:"Local data, encrypted backups, and preferences will appear here."
 };
-function show(page){
+function show(page,fromHistory=false){if(!fromHistory)history.pushState({screen:page||"home"},"",page?"#"+encodeURIComponent(page):location.pathname+location.search);
 const home=!page;
 document.getElementById("home").hidden=!home;
 document.getElementById("detail").hidden=home;
-if(!home){document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":descriptions[page]||"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();document.getElementById("back").textContent="← Home";document.getElementById("back").onclick=()=>show(null);}
+if(!home){document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":descriptions[page]||"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();document.getElementById("back").textContent="← Home";document.getElementById("back").onclick=()=>history.back();}
 }
 document.querySelectorAll("[data-page]").forEach(button=>button.addEventListener("click",()=>show(button.dataset.page)));
-document.getElementById("back").addEventListener("click",()=>show(null));
+document.getElementById("back").addEventListener("click",()=>history.back());
+window.addEventListener("popstate",event=>{const state=event.state||{screen:"home"};if(state.screen==="register"){const account=sampleAccounts.find(a=>a.name===state.account);show("Accounts",true);if(account)showRegister(account,true);}else show(state.screen==="home"?null:state.screen,true);});
+if(!history.state)history.replaceState({screen:"home"},"",location.pathname+location.search);
