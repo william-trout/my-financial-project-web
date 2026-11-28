@@ -1,17 +1,21 @@
 /* Shared transaction editor: used by account registers and the all-accounts Transactions page.
    Prototype only: edits live in memory until reload. No user records are uploaded. */
 window.TransactionEditor=(()=>{
-function attachAutocomplete(input,kind){
+function attachAutocomplete(input,kind,accounts=[],sourceAccount=()=>"",onPick=()=>{}){
  const lookup=window.TransactionLookups;
  const wrap=input.parentElement;wrap.classList.add("autocomplete-field");
  input.setAttribute("autocomplete","off");input.setAttribute("role","combobox");input.setAttribute("aria-autocomplete","list");
  const list=document.createElement("div");list.className="autocomplete-results";list.setAttribute("role","listbox");list.hidden=true;wrap.append(list);
  let picked=kind==="category"?lookup.findCategory(input.value)?.name||"":input.value;
- function matches(){return kind==="payee"?lookup.payeeMatches(input.value):lookup.categoryMatches(input.value);}
- function choose(value){input.value=kind==="payee"?value:value.name;picked=input.value;list.hidden=true;input.setAttribute("aria-expanded","false");input.dispatchEvent(new Event("change",{bubbles:true}));}
+ function matches(){if(kind==="category")return lookup.categoryMatches(input.value);
+ const q=input.value.trim().toLocaleLowerCase();
+ const regular=lookup.payeeMatches(input.value).filter(p=>!accounts.some(a=>a.name.toLocaleLowerCase()===p.toLocaleLowerCase()));
+ const accountOptions=accounts.filter(a=>a.name!==sourceAccount()&&(!q||a.name.toLocaleLowerCase().includes(q))).map(a=>({name:a.name,account:true}));
+ return [...regular,...accountOptions];}
+ function choose(value){input.value=typeof value==="string"?value:value.name;picked=input.value;list.hidden=true;input.setAttribute("aria-expanded","false");onPick(value);input.dispatchEvent(new Event("change",{bubbles:true}));}
  function update(){
-   const results=matches().slice(0,30);list.replaceChildren();
-   for(const item of results){const option=document.createElement("button");option.type="button";option.className="autocomplete-option";option.setAttribute("role","option");option.textContent=kind==="payee"?item:item.key;option.addEventListener("pointerdown",e=>e.preventDefault());option.onclick=()=>choose(item);list.append(option);}
+   const results=matches();list.replaceChildren();
+   for(const item of results){const option=document.createElement("button");option.type="button";option.className="autocomplete-option";option.setAttribute("role","option");option.textContent=kind==="payee"?(typeof item==="string"?item:"Transfer → "+item.name):item.key;option.addEventListener("pointerdown",e=>e.preventDefault());option.onclick=()=>choose(item);list.append(option);}
    list.hidden=!results.length;input.setAttribute("aria-expanded",String(!list.hidden));
  }
  input.addEventListener("input",()=>{picked="";update();});
@@ -39,70 +43,61 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  account.value=transaction?.account||defaultAccount||accounts[0]?.name||"";accountWrap.append(account);form.append(accountWrap);
  const date=field("Date","date",transaction?.date||new Date().toLocaleDateString("en-CA"),true);
  const payee=field("Payee","text",transaction?.payee||"",true);
- const payeeAutocomplete=attachAutocomplete(payee,"payee");
- const typeWrap=document.createElement("label");typeWrap.textContent="Transaction type";
- const type=document.createElement("select");for(const [v,label] of [["regular","Income / Expense"],["transfer","Transfer between accounts"]]){const opt=document.createElement("option");opt.value=v;opt.textContent=label;type.append(opt);}
- type.value=transaction?.type==="transfer"?"transfer":"regular";typeWrap.append(type);form.append(typeWrap);
- const transferWrap=document.createElement("label");transferWrap.textContent="Transfer to account";
- const transferTo=document.createElement("select");for(const a of accounts){const opt=document.createElement("option");opt.value=a.name;opt.textContent=a.name;transferTo.append(opt);}
- transferTo.value=transaction?.transferTo||accounts.find(a=>a.name!==account.value)?.name||"";transferWrap.append(transferTo);form.append(transferWrap);
+ attachAutocomplete(payee,"payee",accounts,()=>account.value);
  const category=field("Category","text",transaction?.splits?"":transaction?.category||"",false);
  const categoryAutocomplete=attachAutocomplete(category,"category");
  const amount=field("Amount (negative for spending, positive for income)","number",transaction?.amount??"",true);
  const approvedWrap=document.createElement("label");approvedWrap.className="editor-check";
  const approved=document.createElement("input");approved.type="checkbox";approved.checked=transaction?.approved??true;
  approvedWrap.append(approved,document.createTextNode(" Approved"));form.append(approvedWrap);
- const autoTransferHint=document.createElement("p");autoTransferHint.className="note";form.append(autoTransferHint);
- function accountForPayee(value){return accounts.find(a=>a.name.toLocaleLowerCase()===value.trim().replace(/^transfer\s*:\s*/i,"").toLocaleLowerCase()&&a.name!==account.value);}
- function detectPayeeTransfer(){const match=accountForPayee(payee.value);if(match&&type.value!=="transfer"&&!splitCheck.checked){type.value="transfer";transferTo.value=match.name;updateRequirements();}autoTransferHint.textContent=match?"Payee matches account: "+match.name+" (transfer suggested).":"";}
+ function accountForPayee(value){return accounts.find(a=>a.name!==account.value&&a.name.toLocaleLowerCase()===value.trim().replace(/^transfer\\s*:\\s*/i,"").toLocaleLowerCase());}
  const splitToggle=document.createElement("label");splitToggle.className="editor-check";
  const splitCheck=document.createElement("input");splitCheck.type="checkbox";splitCheck.checked=!!transaction?.splits;
- splitToggle.append(splitCheck,document.createTextNode(" Split across categories"));form.append(splitToggle);
+ splitToggle.append(splitCheck,document.createTextNode(" Split transaction"));form.append(splitToggle);
  const splitArea=document.createElement("div");splitArea.className="editor-splits";form.append(splitArea);
  function splitLine(cat="",amt="",kind="regular",destination=""){
-   const line=document.createElement("div");line.className="editor-split-line";
-   const mode=document.createElement("select");mode.setAttribute("aria-label","Split allocation type");
-   for(const [v,label] of [["regular","Income / Expense"],["transfer","Transfer"]]){const o=document.createElement("option");o.value=v;o.textContent=label;mode.append(o);}
-   mode.value=kind;
-   const categoryInput=document.createElement("input");categoryInput.placeholder="Category";categoryInput.setAttribute("aria-label","Split category");categoryInput.value=cat;
-   const destinationInput=document.createElement("select");destinationInput.setAttribute("aria-label","Split destination account");
-   for(const acct of accounts){const o=document.createElement("option");o.value=acct.name;o.textContent=acct.name;destinationInput.append(o);}
-   destinationInput.value=destination||accounts.find(acct=>acct.name!==account.value)?.name||"";
-   const amountInput=document.createElement("input");amountInput.type="number";amountInput.step="0.01";amountInput.inputMode="decimal";amountInput.placeholder="Amount";amountInput.setAttribute("aria-label","Split amount");amountInput.value=amt;
-   const remove=document.createElement("button");remove.type="button";remove.textContent="×";remove.setAttribute("aria-label","Remove split");remove.onclick=()=>{line.remove();showCategoryWarning();};
-   line.append(mode,categoryInput,destinationInput,amountInput,remove);splitArea.insertBefore(line,addSplit);
-   attachAutocomplete(categoryInput,"category");
-   function refresh(){categoryInput.parentElement.hidden=mode.value==="transfer";destinationInput.hidden=mode.value!=="transfer";if(form.querySelector(".category-warning"))showCategoryWarning();}
-   mode.onchange=refresh;refresh();return line;
+ const line=document.createElement("div");line.className="editor-split-line";
+ const recipient=document.createElement("input");recipient.type="text";recipient.placeholder="Payee / account";recipient.setAttribute("aria-label","Split payee or account");
+ recipient.value=kind==="transfer"?destination:cat;
+ const amountInput=document.createElement("input");amountInput.type="number";amountInput.step="0.01";amountInput.inputMode="decimal";amountInput.placeholder="Amount";amountInput.setAttribute("aria-label","Split amount");amountInput.value=amt;
+ const remove=document.createElement("button");remove.type="button";remove.textContent="×";remove.setAttribute("aria-label","Remove split");remove.onclick=()=>{line.remove();showCategoryWarning();};
+ line.append(recipient,amountInput,remove);splitArea.insertBefore(line,addSplit);
+ attachAutocomplete(recipient,"payee",accounts,()=>account.value,()=>showCategoryWarning());
+ recipient.addEventListener("input",showCategoryWarning);
+ return line;
  }
  const addSplit=document.createElement("button");addSplit.type="button";addSplit.textContent="+ Add split";addSplit.className="editor-secondary";splitArea.append(addSplit);
  addSplit.onclick=()=>splitLine();
  for(const s of transaction?.splits||[])splitLine(s.category||"",s.amount,s.type==="transfer"||s.transferTo?"transfer":"regular",s.transferTo||"");
- function toggleSplits(){splitArea.hidden=!splitCheck.checked;category.parentElement.hidden=splitCheck.checked;if(splitCheck.checked&&!splitArea.querySelector(".editor-split-line")){splitLine();splitLine();}}
  function updateRequirements(){
- const transfer=type.value==="transfer";const budget=accounts.find(a=>a.name===account.value)?.onBudget===true;
- transferWrap.hidden=!transfer;
- if(transfer)splitCheck.checked=false;
- category.parentElement.hidden=transfer||!budget||splitCheck.checked;
- splitToggle.hidden=transfer;
- splitArea.hidden=transfer||!splitCheck.checked;
+ const budget=accounts.find(a=>a.name===account.value)?.onBudget===true;
+ const transfer=!!accountForPayee(payee.value)&&!splitCheck.checked;
+ category.parentElement.hidden=!budget||transfer||splitCheck.checked;
+ splitArea.hidden=!splitCheck.checked;
+ splitToggle.hidden=false;
  category.required=false;
+ if(form.querySelector(".category-warning"))showCategoryWarning();
  }
- splitCheck.onchange=updateRequirements;account.onchange=()=>{updateRequirements();detectPayeeTransfer();};type.onchange=updateRequirements;payee.addEventListener("change",detectPayeeTransfer);payee.addEventListener("blur",detectPayeeTransfer);updateRequirements();
+ splitCheck.onchange=updateRequirements;account.onchange=updateRequirements;
+ payee.addEventListener("input",updateRequirements);payee.addEventListener("change",updateRequirements);
+ updateRequirements();
  const error=document.createElement("p");error.className="editor-error";error.setAttribute("role","alert");form.append(error);
  const warning=document.createElement("p");warning.className="category-warning";warning.setAttribute("role","status");form.append(warning);
  function showCategoryWarning(){
-   const budget=accounts.find(a=>a.name===account.value)?.onBudget;
-   if(!budget||type.value==="transfer"){warning.textContent="";category.removeAttribute("aria-invalid");return;}
-   const splits=splitCheck.checked?[...splitArea.querySelectorAll(".editor-split-line")].map(line=>({type:line.querySelector("select").value,category:line.querySelector('input[aria-label="Split category"]').value,transferTo:line.querySelector("select[aria-label='Split destination account']").value})) : null;
-   const problem=window.TransactionLookups.categoryProblem({account:account.value,type:type.value,category:category.value,splits},accounts);
-   warning.textContent=problem?"⚠ "+problem+" — you can save and fix it later.":"";
-   category.setAttribute("aria-invalid",String(!!problem&&!splits));
+ const budget=accounts.find(a=>a.name===account.value)?.onBudget;
+ if(!budget||(!splitCheck.checked&&accountForPayee(payee.value))){warning.textContent="";category.removeAttribute("aria-invalid");return;}
+ const splits=splitCheck.checked?[...splitArea.querySelectorAll(".editor-split-line")].map(line=>{
+ const name=line.querySelector('input[aria-label="Split payee or account"]').value;
+ return accountForPayee(name)?{type:"transfer",transferTo:accountForPayee(name).name}:{category:name};
+ }):null;
+ const problem=window.TransactionLookups.categoryProblem({account:account.value,category:category.value,splits},accounts);
+ warning.textContent=problem?"⚠ "+problem+" — you can save and fix it later.":"";
+ category.setAttribute("aria-invalid",String(!!problem&&!splits));
  }
  category.addEventListener("input",showCategoryWarning);category.addEventListener("change",showCategoryWarning);
  splitArea.addEventListener("input",showCategoryWarning);splitArea.addEventListener("change",showCategoryWarning);
  account.addEventListener("change",showCategoryWarning);
- type.addEventListener("change",showCategoryWarning);
+ payee.addEventListener("input",showCategoryWarning);
  splitCheck.addEventListener("change",showCategoryWarning);
  showCategoryWarning();
  const actions=document.createElement("div");actions.className="editor-actions";
@@ -118,24 +113,28 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
    if(!Number.isFinite(cents)||!amount.value){error.textContent="Enter a valid amount.";return;}
    const next={id:transaction?.id||"demo-new-"+Date.now()+"-"+Math.random().toString(36).slice(2),account:account.value,date:date.value,payee:payee.value.trim(),category:category.value.trim(),amount:cents/100,approved:approved.checked};
    if(!next.payee||!next.date||!next.account){error.textContent="Account, date and payee are required.";return;}
-   if(type.value!=="transfer"&&splitCheck.checked){
+   if(splitCheck.checked){
      const lines=[...splitArea.querySelectorAll(".editor-split-line")];
      if(!lines.length){error.textContent="Add at least one split.";return;}
      const splits=[];let sum=0;
-     for(const line of lines){const c=line.querySelector('input[aria-label="Split category"]');const a=line.querySelector('input[aria-label="Split amount"]');const kind=line.querySelector('select[aria-label="Split allocation type"]').value;const dest=line.querySelector('select[aria-label="Split destination account"]').value;const value=Math.round(Number(a.value)*100);
-       if(a.value===""||!Number.isFinite(value)){error.textContent="Every split needs a valid amount.";a.focus();return;}
-       if(kind==="transfer"){if(dest===account.value){error.textContent="A split transfer must go to a different account.";return;}splits.push({type:"transfer",transferTo:dest,amount:value/100});}
-       else splits.push({category:accounts.find(acct=>acct.name===account.value)?.onBudget?c.value.trim():"",amount:value/100});
+     for(const line of lines){
+       const p=line.querySelector('input[aria-label="Split payee or account"]');
+       const amt=line.querySelector('input[aria-label="Split amount"]');
+       const value=Math.round(Number(amt.value)*100);
+       if(amt.value===""||!Number.isFinite(value)){error.textContent="Every split needs a valid amount.";amt.focus();return;}
+       const dest=accountForPayee(p.value);
+       if(dest)splits.push({type:"transfer",transferTo:dest.name,amount:value/100});
+       else splits.push({category:accounts.find(acct=>acct.name===account.value)?.onBudget?p.value.trim():"",amount:value/100});
        sum+=value;
      }
      if(sum!==cents){error.textContent="Split amounts must add up to "+(cents/100).toFixed(2)+".";return;}
      next.category="Split";next.splits=splits;
-    }else if(type.value==="transfer"){
-     if(transferTo.value===account.value){error.textContent="Choose a different destination account for the transfer.";transferTo.focus();return;}
-     next.type="transfer";next.transferTo=transferTo.value;next.category="";
-   }else if(!accounts.find(a=>a.name===next.account)?.onBudget){next.category="";delete next.splits;}
-   
-   window.TransactionLookups.addPayee(next.payee);
+   }else{
+     const dest=accountForPayee(next.payee);
+     if(dest){next.type="transfer";next.transferTo=dest.name;next.category="";}
+     else if(!accounts.find(acct=>acct.name===next.account)?.onBudget)next.category="";
+   }
+   if(!accountForPayee(next.payee))window.TransactionLookups.addPayee(next.payee);
    onSave(next,transaction);close();
  };
  overlay.append(dialog);document.body.append(overlay);document.addEventListener("keydown",onKey);
