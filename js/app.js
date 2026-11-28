@@ -84,7 +84,6 @@ toggle.type="button";
 toggle.setAttribute("aria-pressed",selectedMonth==="all"?"true":"false");
 toggle.onclick=()=>{selectedMonth=selectedMonth==="all"?"2026-11":"all";renderRegister();};
 const tx=sampleTransactions.filter(t=>t.account===account.name).sort((a,b)=>a.date.localeCompare(b.date));
-const addButton=addText(container,"button","add-transaction","+ Add Transaction");addButton.type="button";addButton.onclick=()=>editTransaction(null,account.name);
 const tools=addText(container,"div","register-tools","");
 function toolControl(className,title,control){const wrap=addText(tools,"label",className,"");addText(wrap,"span","",title);wrap.append(control);return control;}
 const search=document.createElement("input");search.type="search";search.placeholder="Payee, category, amount…";search.value=registerSearch;search.setAttribute("aria-label","Search transactions");
@@ -203,6 +202,7 @@ if(t.splits){const splits=addText(row,"div","split-lines","");for(const s of t.s
 if(registerSort==="date-asc"&&registerCategory==="all"&&!registerSearch.trim())addText(row,"div","transaction-balance","Running balance: "+money(running));
 }
 refreshSelection();
+const addButton=addText(container,"button","add-transaction register-add-bottom","+ Add Transaction");addButton.type="button";addButton.onclick=()=>editTransaction(null,account.name);
 addText(container,"p","note","Demo only: adding, editing, bulk actions and deletions are temporary and reset when the page reloads. Nothing is saved to a financial database.");
 }
 function showRegister(account,fromHistory=false){if(!fromHistory)history.pushState({screen:"register",account:account.name},"","#account="+encodeURIComponent(account.name));
@@ -261,4 +261,7 @@ document.getElementById("back").addEventListener("click",()=>history.back());
 window.openPrototypeModal=function(overlay,onCancel){overlay.dataset.modalOpen="true";overlay._onModalCancel=onCancel;history.pushState({screen:"modal"},"",location.href);};
 window.closePrototypeModal=function(overlay){if(!overlay||!overlay.isConnected)return;overlay.dataset.modalOpen="";overlay.remove();if(history.state?.screen==="modal")history.back();};
 window.addEventListener("popstate",event=>{if(registerFilterOpen&&event.state?.screen!=="register-search"){registerFilterOpen=false;const panel=document.querySelector(".register-filter-panel");const button=document.querySelector(".filter-toggle");if(panel)panel.hidden=true;if(button)button.setAttribute("aria-expanded","false");if(activeAccount&&event.state?.screen==="register")return;}const active=document.querySelector('.editor-overlay[data-modal-open="true"]');if(active){active.dataset.modalOpen="";active.remove();active._onModalCancel?.();return;}const state=event.state||{screen:"home"};if(state.screen==="register-search"){registerFilterOpen=true;const panel=document.querySelector(".register-filter-panel");const button=document.querySelector(".filter-toggle");if(panel){panel.hidden=false;if(button)button.setAttribute("aria-expanded","true");return;}const account=sampleAccounts.find(a=>a.name===state.account);if(account){show("Accounts",true);showRegister(account,true);registerFilterOpen=true;renderRegister();}return;}if(state.screen==="register"){const account=sampleAccounts.find(a=>a.name===state.account);show("Accounts",true);if(account)showRegister(account,true);}else show(state.screen==="home"?null:state.screen,true);});
+function closeSearchWhenOutside(target){if(!registerFilterOpen||!activeAccount||document.querySelector('.editor-overlay[data-modal-open="true"]'))return;const panel=document.querySelector(".register-filter-panel");const toggle=document.querySelector(".filter-toggle");if(!panel||!toggle)return;if(target instanceof Node&&(panel.contains(target)||toggle.contains(target)))return;registerFilterOpen=false;panel.hidden=true;toggle.setAttribute("aria-expanded","false");if(history.state?.screen==="register-search")history.back();}
+document.addEventListener("pointerdown",event=>closeSearchWhenOutside(event.target),true);
+document.addEventListener("focusin",event=>closeSearchWhenOutside(event.target),true);
 if(!history.state)history.replaceState({screen:"home"},"",location.pathname+location.search);
