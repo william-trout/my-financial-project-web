@@ -1,10 +1,14 @@
 const sampleAccounts=[
-{name:"Checking",balance:2500,onBudget:true},
-{name:"Savings",balance:5000,onBudget:true},
-{name:"Credit Card",balance:-450,onBudget:true},
-{name:"Retirement Account",balance:35000,onBudget:false},
-{name:"Investment Account",balance:12000,onBudget:false}
+{name:"Checking",type:"checking",balance:2500,onBudget:true},
+{name:"Savings",type:"savings",balance:5000,onBudget:true},
+{name:"Credit Card",type:"credit",balance:-450,onBudget:true},
+{name:"Retirement Account",type:"investment",balance:35000,onBudget:false},
+{name:"Investment Account",type:"investment",balance:12000,onBudget:false}
 ];
+function editAccountSetup(a){
+const overlay=document.createElement("div");overlay.className="editor-overlay";const dialog=document.createElement("section");dialog.className="editor-dialog";dialog.setAttribute("role","dialog");dialog.setAttribute("aria-modal","true");
+const heading=document.createElement("h3");heading.textContent="Account Setup — "+a.name;dialog.append(heading);const form=document.createElement("form");form.className="transaction-form";const label=document.createElement("label");label.textContent="Account Type";const select=document.createElement("select");for(const [value,name] of [["checking","Checking"],["savings","Savings"],["credit","Credit Card"],["investment","Investment"],["other","Other"]]){const option=document.createElement("option");option.value=value;option.textContent=name;select.append(option);}select.value=a.type||"other";label.append(select);form.append(label);const actions=document.createElement("div");actions.className="editor-actions";const cancel=document.createElement("button");cancel.type="button";cancel.className="editor-secondary";cancel.textContent="Cancel";cancel.onclick=()=>overlay.remove();const save=document.createElement("button");save.type="submit";save.className="editor-primary";save.textContent="Save Account";actions.append(cancel,save);form.append(actions);form.onsubmit=e=>{e.preventDefault();a.type=select.value;overlay.remove();renderAccounts();};dialog.append(form);overlay.append(dialog);document.body.append(overlay);
+}
 const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(n);
 function renderAccounts(){
 const container=document.getElementById("accountContent");container.replaceChildren();
@@ -17,6 +21,7 @@ const button=document.createElement("button");button.type="button";button.classN
 const name=document.createElement("span");name.textContent=a.name;
 const amount=document.createElement("span");amount.className="amount";amount.textContent=money(a.balance);
 button.append(name,amount);button.addEventListener("click",()=>showRegister(a));section.append(button);
+const setup=document.createElement("button");setup.type="button";setup.className="account-setup-button";setup.textContent="Edit account settings";setup.onclick=()=>editAccountSetup(a);section.append(setup);
 }
 const subtotal=document.createElement("div");subtotal.className="subtotal";
 const label=document.createElement("span");label.textContent="Subtotal";
@@ -49,7 +54,7 @@ function applyTransactionBalance(t,multiplier){
  for(const s of t.splits||[]){if(s.type==="transfer"&&s.transferTo){const dest=sampleAccounts.find(a=>a.name===s.transferTo);if(dest)dest.balance-=multiplier*s.amount;}}
 }
 function saveTransaction(next,old){
- if(old){applyTransactionBalance(old,-1);Object.assign(old,next);applyTransactionBalance(old,1);}
+ if(old){applyTransactionBalance(old,-1);delete old.type;delete old.transferTo;delete old.splits;Object.assign(old,next);applyTransactionBalance(old,1);}
  else{sampleTransactions.push(next);applyTransactionBalance(next,1);}
  selectedTransactionIds.clear();
  if(activeAccount){selectedMonth=next.date.slice(0,7);registerSearch="";registerCategory="all";renderRegister();}
@@ -98,7 +103,7 @@ const baseline=account.balance-tx.reduce((s,t)=>s+t.amount,0);
 const before=selectedMonth==="all"?0:tx.filter(t=>t.date.slice(0,7)<selectedMonth).reduce((s,t)=>s+t.amount,0);
 const periodTx=selectedMonth==="all"?tx:tx.filter(t=>t.date.slice(0,7)===selectedMonth);
 const query=registerSearch.trim().toLowerCase();
-const visible=periodTx.filter(t=>(registerStatus==="all"||(registerStatus==="unapproved"&&!t.approved)||(registerStatus==="invalid"&&!!TransactionLookups.categoryProblem(t,sampleAccounts)))&&(registerCategory==="all"||(t.splits?t.splits.some(s=>s.category===registerCategory):t.category===registerCategory))&&(!query||[t.payee,t.category||"",t.date,String(t.amount),money(t.amount),...(t.splits||[]).map(s=>s.category||s.transferTo||"")].some(v=>v.toLowerCase().includes(query))));
+const visible=periodTx.filter(t=>(registerStatus==="all"||(registerStatus==="unapproved"&&!t.approved)||(registerStatus==="invalid"&&!!TransactionLookups.categoryProblem(t,sampleAccounts)))&&(!account.onBudget||registerCategory==="all"||(t.splits?t.splits.some(s=>s.category===registerCategory):t.category===registerCategory))&&(!query||[t.payee,t.category||"",t.date,String(t.amount),money(t.amount),...(t.splits||[]).map(s=>s.category||s.transferTo||"")].some(v=>v.toLowerCase().includes(query))));
 const comparators={"date-asc":(a,b)=>a.date.localeCompare(b.date),"date-desc":(a,b)=>b.date.localeCompare(a.date),"amount-asc":(a,b)=>a.amount-b.amount,"amount-desc":(a,b)=>b.amount-a.amount,"payee-asc":(a,b)=>a.payee.localeCompare(b.payee),"payee-desc":(a,b)=>b.payee.localeCompare(a.payee)};
 visible.sort(comparators[registerSort]);
 const actionPanel=document.createElement("details");actionPanel.className="selection-panel";actionPanel.hidden=true;container.append(actionPanel);
