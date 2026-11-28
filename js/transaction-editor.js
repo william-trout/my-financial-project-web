@@ -40,6 +40,12 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  const date=field("Date","date",transaction?.date||new Date().toLocaleDateString("en-CA"),true);
  const payee=field("Payee","text",transaction?.payee||"",true);
  const payeeAutocomplete=attachAutocomplete(payee,"payee");
+ const typeWrap=document.createElement("label");typeWrap.textContent="Transaction type";
+ const type=document.createElement("select");for(const [v,label] of [["regular","Income / Expense"],["transfer","Transfer between accounts"]]){const opt=document.createElement("option");opt.value=v;opt.textContent=label;type.append(opt);}
+ type.value=transaction?.type==="transfer"?"transfer":"regular";typeWrap.append(type);form.append(typeWrap);
+ const transferWrap=document.createElement("label");transferWrap.textContent="Transfer to account";
+ const transferTo=document.createElement("select");for(const a of accounts){const opt=document.createElement("option");opt.value=a.name;opt.textContent=a.name;transferTo.append(opt);}
+ transferTo.value=transaction?.transferTo||accounts.find(a=>a.name!==account.value)?.name||"";transferWrap.append(transferTo);form.append(transferWrap);
  const category=field("Category","text",transaction?.splits?"":transaction?.category||"",false);
  const categoryAutocomplete=attachAutocomplete(category,"category");
  const amount=field("Amount (negative for spending, positive for income)","number",transaction?.amount??"",true);
@@ -61,7 +67,14 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  addSplit.onclick=()=>splitLine();
  for(const s of transaction?.splits||[])splitLine(s.category,s.amount);
  function toggleSplits(){splitArea.hidden=!splitCheck.checked;category.parentElement.hidden=splitCheck.checked;if(splitCheck.checked&&!splitArea.querySelector(".editor-split-line")){splitLine();splitLine();}}
- splitCheck.onchange=toggleSplits;toggleSplits();
+ function updateRequirements(){
+ const transfer=type.value==="transfer";const budget=accounts.find(a=>a.name===account.value)?.onBudget===true;
+ transferWrap.hidden=!transfer;category.parentElement.hidden=transfer||splitCheck.checked;
+ splitToggle.hidden=transfer;splitArea.hidden=transfer||!splitCheck.checked;
+ category.required=budget&&!transfer&&!splitCheck.checked;
+ if(transfer){splitCheck.checked=false;splitArea.hidden=true;}
+ }
+ splitCheck.onchange=updateRequirements;account.onchange=updateRequirements;type.onchange=updateRequirements;updateRequirements();
  const error=document.createElement("p");error.className="editor-error";error.setAttribute("role","alert");form.append(error);
  const actions=document.createElement("div");actions.className="editor-actions";
  const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Cancel";cancel.className="editor-secondary";
@@ -76,7 +89,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
    if(!Number.isFinite(cents)||!amount.value){error.textContent="Enter a valid amount.";return;}
    const next={id:transaction?.id||"demo-new-"+Date.now()+"-"+Math.random().toString(36).slice(2),account:account.value,date:date.value,payee:payee.value.trim(),category:category.value.trim(),amount:cents/100,approved:approved.checked};
    if(!next.payee||!next.date||!next.account){error.textContent="Account, date and payee are required.";return;}
-   if(splitCheck.checked){
+   if(type.value!=="transfer"&&splitCheck.checked){
      const lines=[...splitArea.querySelectorAll(".editor-split-line")];
      if(!lines.length){error.textContent="Add at least one split.";return;}
      const splits=[];let sum=0;
@@ -86,7 +99,11 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
      }
      if(sum!==cents){error.textContent="Split amounts must add up to "+(cents/100).toFixed(2)+".";return;}
      next.category="Split";next.splits=splits;
-   }else if(!categoryAutocomplete.valid()){error.textContent="Invalid category. Choose an existing category from the matching list; this transaction was not saved.";category.focus();return;}
+    }else if(type.value==="transfer"){
+     if(transferTo.value===account.value){error.textContent="Choose a different destination account for the transfer.";transferTo.focus();return;}
+     next.type="transfer";next.transferTo=transferTo.value;next.category="";
+   }else if(next.category&&!categoryAutocomplete.valid()){error.textContent="Invalid category. Choose an existing category from the matching list; this transaction was not saved.";category.focus();return;}
+   else if(accounts.find(a=>a.name===next.account)?.onBudget&&!next.category){error.textContent="A category is required for ordinary transactions in budget accounts.";category.focus();return;}
    window.TransactionLookups.addPayee(next.payee);
    onSave(next,transaction);close();
  };
