@@ -1,0 +1,124 @@
+const sampleAccounts=[
+{name:"Checking",balance:2500,onBudget:true},
+{name:"Savings",balance:5000,onBudget:true},
+{name:"Credit Card",balance:-450,onBudget:true},
+{name:"Retirement Account",balance:35000,onBudget:false},
+{name:"Investment Account",balance:12000,onBudget:false}
+];
+const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(n);
+function renderAccounts(){
+const container=document.getElementById("accountContent");container.replaceChildren();
+for(const [title,onBudget] of [["On-Budget Accounts",true],["Off-Budget Accounts",false]]){
+const accounts=sampleAccounts.filter(a=>a.onBudget===onBudget);
+const section=document.createElement("section");section.className="account-group";
+const heading=document.createElement("h3");heading.textContent=title;section.append(heading);
+for(const a of accounts){
+const button=document.createElement("button");button.type="button";button.className="account-row";
+const name=document.createElement("span");name.textContent=a.name;
+const amount=document.createElement("span");amount.className="amount";amount.textContent=money(a.balance);
+button.append(name,amount);button.addEventListener("click",()=>showRegister(a));section.append(button);
+}
+const subtotal=document.createElement("div");subtotal.className="subtotal";
+const label=document.createElement("span");label.textContent="Subtotal";
+const amount=document.createElement("span");amount.className="amount";amount.textContent=money(accounts.reduce((sum,a)=>sum+a.balance,0));
+subtotal.append(label,amount);section.append(subtotal);container.append(section);
+}
+const total=document.createElement("div");total.className="overall";
+const label=document.createElement("span");label.textContent="All Accounts Total";
+const amount=document.createElement("span");amount.className="amount";amount.textContent=money(sampleAccounts.reduce((sum,a)=>sum+a.balance,0));
+total.append(label,amount);container.append(total);
+const note=document.createElement("p");note.className="note";note.textContent="Illustrative sample balances only — not your financial data.";container.append(note);
+}
+const sampleTransactions=[
+{account:"Checking",date:"2026-10-15",payee:"Paycheck",category:"Income",amount:2100},
+{account:"Checking",date:"2026-11-03",payee:"Grocery Store",category:"Groceries",amount:-86.42},
+{account:"Checking",date:"2026-11-08",payee:"Utility Company",category:"Utilities",amount:-123.50},
+{account:"Checking",date:"2026-11-12",payee:"Supermarket",category:"Split",amount:-75.00,splits:[{category:"Groceries",amount:-55},{category:"Household",amount:-20}]},
+{account:"Checking",date:"2026-11-18",payee:"Deposit",category:"Income",amount:450},
+{account:"Savings",date:"2026-11-05",payee:"Interest",category:"Interest Income",amount:8.25},
+{account:"Credit Card",date:"2026-11-09",payee:"Gas Station",category:"Transportation",amount:-48.25},
+{account:"Retirement Account",date:"2026-11-01",payee:"Sample Contribution",category:"Transfer",amount:500},
+{account:"Investment Account",date:"2026-11-20",payee:"Dividend",category:"Investment Income",amount:25}
+];
+const baseDate="2026-10-01";
+let activeAccount=null,selectedMonth="2026-11";
+let registerSearch="",registerSort="date-asc",registerCategory="all";
+function monthShift(month,delta){const [y,m]=month.split("-").map(Number);const d=new Date(Date.UTC(y,m-1+delta,1));return d.toISOString().slice(0,7);}
+function labelMonth(month){const [y,m]=month.split("-").map(Number);return new Date(Date.UTC(y,m-1,1)).toLocaleDateString("en-US",{month:"long",year:"numeric",timeZone:"UTC"});}
+function addText(parent,tag,cls,value){const el=document.createElement(tag);if(cls)el.className=cls;el.textContent=value;parent.append(el);return el;}
+function renderRegister(){
+const account=activeAccount,container=document.getElementById("accountContent");container.replaceChildren();
+document.getElementById("pageTitle").textContent=account.name;
+document.getElementById("pageText").textContent="Illustrative transactions only — no personal data.";
+const nav=addText(container,"div","register-nav","");
+const prev=addText(nav,"button","","‹ Prev");prev.type="button";prev.onclick=()=>{selectedMonth=monthShift(selectedMonth,-1);renderRegister();};
+const label=addText(nav,"strong","",selectedMonth==="all"?"All dates":labelMonth(selectedMonth));
+const next=addText(nav,"button","","Next ›");next.type="button";next.disabled=selectedMonth==="all";next.onclick=()=>{selectedMonth=monthShift(selectedMonth,1);renderRegister();};
+prev.disabled=selectedMonth==="all";
+const toggle=addText(nav,"button","range-toggle",selectedMonth==="all"?"Monthly View":"All Transactions");
+toggle.type="button";
+toggle.setAttribute("aria-pressed",selectedMonth==="all"?"true":"false");
+toggle.onclick=()=>{selectedMonth=selectedMonth==="all"?"2026-11":"all";renderRegister();};
+const tx=sampleTransactions.filter(t=>t.account===account.name).sort((a,b)=>a.date.localeCompare(b.date));
+const tools=addText(container,"div","register-tools","");
+function toolControl(className,title,control){const wrap=addText(tools,"label",className,"");addText(wrap,"span","",title);wrap.append(control);return control;}
+const search=document.createElement("input");search.type="search";search.placeholder="Payee, category, amount…";search.value=registerSearch;search.setAttribute("aria-label","Search transactions");toolControl("search-field","Search transactions",search);
+const sort=document.createElement("select");sort.setAttribute("aria-label","Sort transactions");
+for(const [value,title] of [["date-asc","Date: oldest first"],["date-desc","Date: newest first"],["amount-asc","Amount: low to high"],["amount-desc","Amount: high to low"],["payee-asc","Payee: A to Z"],["payee-desc","Payee: Z to A"]]){const o=document.createElement("option");o.value=value;o.textContent=title;sort.append(o);}sort.value=registerSort;toolControl("","Sort",sort);
+const category=document.createElement("select");category.setAttribute("aria-label","Filter by category");
+const categories=[...new Set(tx.flatMap(t=>t.splits?t.splits.map(s=>s.category):[t.category]))].sort();
+for(const value of ["all",...categories]){const o=document.createElement("option");o.value=value;o.textContent=value==="all"?"All categories":value;category.append(o);}category.value=registerCategory;toolControl("filter-field","Filter category",category);
+search.addEventListener("input",()=>{registerSearch=search.value;renderRegister();const input=document.querySelector(".register-tools input");input.focus();input.setSelectionRange(registerSearch.length,registerSearch.length);});
+sort.onchange=()=>{registerSort=sort.value;renderRegister();};
+category.onchange=()=>{registerCategory=category.value;renderRegister();};
+const baseline=account.balance-tx.reduce((s,t)=>s+t.amount,0);
+const before=selectedMonth==="all"?0:tx.filter(t=>t.date.slice(0,7)<selectedMonth).reduce((s,t)=>s+t.amount,0);
+const periodTx=selectedMonth==="all"?tx:tx.filter(t=>t.date.slice(0,7)===selectedMonth);
+const query=registerSearch.trim().toLowerCase();
+const visible=periodTx.filter(t=>(registerCategory==="all"||(t.splits?t.splits.some(s=>s.category===registerCategory):t.category===registerCategory))&&(!query||[t.payee,t.category,t.date,String(t.amount),money(t.amount),...(t.splits||[]).map(s=>s.category)].some(v=>v.toLowerCase().includes(query))));
+const comparators={"date-asc":(a,b)=>a.date.localeCompare(b.date),"date-desc":(a,b)=>b.date.localeCompare(a.date),"amount-asc":(a,b)=>a.amount-b.amount,"amount-desc":(a,b)=>b.amount-a.amount,"payee-asc":(a,b)=>a.payee.localeCompare(b.payee),"payee-desc":(a,b)=>b.payee.localeCompare(a.payee)};
+visible.sort(comparators[registerSort]);
+const beginning=baseline+before;
+const ending=beginning+periodTx.reduce((s,t)=>s+t.amount,0);
+const summary=addText(container,"div","register-summary","");
+for(const [label,value] of [["Beginning Balance",beginning],["Period Transactions",ending-beginning],["Ending Balance",ending]]){
+addText(summary,"span","",label);addText(summary,"strong","amount",money(value));
+}
+addText(container,"p","note","Showing "+visible.length+" of "+periodTx.length+" transactions in this period.");
+if(!visible.length)addText(container,"p","note","No matching sample transactions.");
+let running=beginning;
+for(const t of visible){
+running+=t.amount;
+const row=addText(container,"article","transaction","");
+const top=addText(row,"div","transaction-top","");
+const left=addText(top,"strong","",t.payee);
+addText(top,"strong","amount",money(t.amount));
+addText(row,"div","transaction-meta",new Date(t.date+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})+" · "+t.category);
+if(t.splits){const splits=addText(row,"div","split-lines","");for(const s of t.splits){const line=addText(splits,"div","split-line","");addText(line,"span","",s.category);addText(line,"span","amount",money(s.amount));}}
+if(registerSort==="date-asc"&&registerCategory==="all"&&!registerSearch.trim())addText(row,"div","transaction-balance","Running balance: "+money(running));
+}
+addText(container,"p","note","Prototype only. Editing, adding transactions, and secure local storage are not enabled yet.");
+}
+function showRegister(account){
+activeAccount=account;selectedMonth="2026-11";registerSearch="";registerSort="date-asc";registerCategory="all";
+document.getElementById("back").textContent="← Accounts";
+document.getElementById("back").onclick=()=>show("Accounts");
+renderRegister();
+}
+
+const descriptions={
+Accounts:"Account balances and individual account transaction registers will appear here.",
+Transactions:"Search, add, and manage transactions here.",
+Budget:"Category budgeting and monthly carryover will appear here.",
+Import:"Import tools for Empower and YNAB will appear here.",
+Reports:"Monthly summaries and reports will appear here.",
+Settings:"Local data, encrypted backups, and preferences will appear here."
+};
+function show(page){
+const home=!page;
+document.getElementById("home").hidden=!home;
+document.getElementById("detail").hidden=home;
+if(!home){document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":descriptions[page]||"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();document.getElementById("back").textContent="← Home";document.getElementById("back").onclick=()=>show(null);}
+}
+document.querySelectorAll("[data-page]").forEach(button=>button.addEventListener("click",()=>show(button.dataset.page)));
+document.getElementById("back").addEventListener("click",()=>show(null));
