@@ -15,3 +15,14 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 .register-tools .search-field{grid-column:1/-1}
 .register-tools .filter-field{grid-column:1/-1}
 @media(min-width:520px){.register-tools{grid-template-columns:2fr 1fr 1fr}.register-tools .search-field,.register-tools .filter-field{grid-column:auto}}
+
+.selection-bar{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:14px 0;padding:12px;background:#eef3f7;border-radius:10px}
+.selection-bar .selection-count{flex:1 0 100%;font-size:.9rem}
+.selection-bar button,.selection-bar select{font:inherit;font-size:.82rem;border-radius:8px;padding:9px 7px;border:1px solid #aebfcd;background:white;color:#173a59;max-width:100%}
+.selection-bar .action-primary{background:#173a59;color:white;border-color:#173a59}
+.selection-bar button:disabled,.selection-bar select:disabled{opacity:.45}
+.selection-bar select{flex:1 1 140px;min-width:0}
+.transaction-identity{display:flex;align-items:center;gap:10px;min-width:0}
+.transaction-identity input{width:19px;height:19px;flex-shrink:0;accent-color:#173a59}
+.needs-approval{font-size:.77rem;color:#965314;margin:5px 0 0 29px}
+.selection-status{font-size:.82rem;color:#526778;margin:4px 0}
