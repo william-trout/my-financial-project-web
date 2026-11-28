@@ -80,8 +80,9 @@ const query=registerSearch.trim().toLowerCase();
 const visible=periodTx.filter(t=>(registerCategory==="all"||(t.splits?t.splits.some(s=>s.category===registerCategory):t.category===registerCategory))&&(!query||[t.payee,t.category,t.date,String(t.amount),money(t.amount),...(t.splits||[]).map(s=>s.category)].some(v=>v.toLowerCase().includes(query))));
 const comparators={"date-asc":(a,b)=>a.date.localeCompare(b.date),"date-desc":(a,b)=>b.date.localeCompare(a.date),"amount-asc":(a,b)=>a.amount-b.amount,"amount-desc":(a,b)=>b.amount-a.amount,"payee-asc":(a,b)=>a.payee.localeCompare(b.payee),"payee-desc":(a,b)=>b.payee.localeCompare(a.payee)};
 visible.sort(comparators[registerSort]);
-const actionBar=addText(container,"div","selection-bar","");
-const count=addText(actionBar,"strong","selection-count","");
+const actionPanel=document.createElement("details");actionPanel.className="selection-panel";actionPanel.hidden=true;container.append(actionPanel);
+const count=addText(actionPanel,"summary","selection-count","");
+const actionBar=addText(actionPanel,"div","selection-bar","");
 const selectVisible=addText(actionBar,"button","action-secondary","Select shown");
 selectVisible.type="button";
 const clearSelection=addText(actionBar,"button","action-secondary","Clear");
@@ -94,7 +95,10 @@ const approveAction=addText(actionBar,"button","action-primary","Approve Selecte
 const deleteAction=addText(actionBar,"button","action-danger","Delete Selected");deleteAction.type="button";
 const selectionStatus=addText(container,"p","selection-status","");
 function refreshSelection(){
-const n=selectedTransactionIds.size;count.textContent=n+" selected";
+const n=selectedTransactionIds.size;
+actionPanel.hidden=n===0;
+if(n>0)actionPanel.open=true;
+count.textContent=n+" transaction"+(n===1?"":"s")+" selected";
 approveAction.disabled=!n;categoryAction.disabled=!n;clearSelection.disabled=!n;deleteAction.disabled=!n;
 for(const input of container.querySelectorAll("input[data-transaction-id]"))input.checked=selectedTransactionIds.has(input.dataset.transactionId);
 }
