@@ -72,7 +72,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
    const remove=document.createElement("button");remove.type="button";remove.textContent="×";remove.setAttribute("aria-label","Remove split");remove.onclick=()=>{line.remove();showCategoryWarning();};
    line.append(mode,categoryInput,destinationInput,amountInput,remove);splitArea.insertBefore(line,addSplit);
    attachAutocomplete(categoryInput,"category");
-   function refresh(){categoryInput.parentElement.hidden=mode.value==="transfer";destinationInput.hidden=mode.value!=="transfer";showCategoryWarning();}
+   function refresh(){categoryInput.parentElement.hidden=mode.value==="transfer";destinationInput.hidden=mode.value!=="transfer";if(form.querySelector(".category-warning"))showCategoryWarning();}
    mode.onchange=refresh;refresh();return line;
  }
  const addSplit=document.createElement("button");addSplit.type="button";addSplit.textContent="+ Add split";addSplit.className="editor-secondary";splitArea.append(addSplit);
