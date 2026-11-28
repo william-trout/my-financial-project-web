@@ -40,6 +40,8 @@ const sampleTransactions=[
 {account:"Retirement Account",date:"2026-11-01",payee:"Sample Contribution",category:"Transfer",amount:500},
 {account:"Investment Account",date:"2026-11-20",payee:"Dividend",category:"Investment Income",amount:25}
 ];
+sampleTransactions.forEach((t,i)=>{t.id="demo-"+i;t.approved=i%3!==1;});
+const selectedTransactionIds=new Set();
 const baseDate="2026-10-01";
 let activeAccount=null,selectedMonth="2026-11";
 let registerSearch="",registerSort="date-asc",registerCategory="all";
@@ -78,6 +80,38 @@ const query=registerSearch.trim().toLowerCase();
 const visible=periodTx.filter(t=>(registerCategory==="all"||(t.splits?t.splits.some(s=>s.category===registerCategory):t.category===registerCategory))&&(!query||[t.payee,t.category,t.date,String(t.amount),money(t.amount),...(t.splits||[]).map(s=>s.category)].some(v=>v.toLowerCase().includes(query))));
 const comparators={"date-asc":(a,b)=>a.date.localeCompare(b.date),"date-desc":(a,b)=>b.date.localeCompare(a.date),"amount-asc":(a,b)=>a.amount-b.amount,"amount-desc":(a,b)=>b.amount-a.amount,"payee-asc":(a,b)=>a.payee.localeCompare(b.payee),"payee-desc":(a,b)=>b.payee.localeCompare(a.payee)};
 visible.sort(comparators[registerSort]);
+const actionBar=addText(container,"div","selection-bar","");
+const count=addText(actionBar,"strong","selection-count","");
+const selectVisible=addText(actionBar,"button","action-secondary","Select shown");
+selectVisible.type="button";
+const clearSelection=addText(actionBar,"button","action-secondary","Clear");
+clearSelection.type="button";
+const categoryAction=document.createElement("select");categoryAction.setAttribute("aria-label","Change category for selected transactions");
+const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Change Category…";categoryAction.append(placeholder);
+for(const name of categories){const option=document.createElement("option");option.value=name;option.textContent=name;categoryAction.append(option);}
+actionBar.append(categoryAction);
+const approveAction=addText(actionBar,"button","action-primary","Approve Selected");approveAction.type="button";
+const selectionStatus=addText(container,"p","selection-status","");
+function refreshSelection(){
+const n=selectedTransactionIds.size;count.textContent=n+" selected";
+approveAction.disabled=!n;categoryAction.disabled=!n;clearSelection.disabled=!n;
+for(const input of container.querySelectorAll("input[data-transaction-id]"))input.checked=selectedTransactionIds.has(input.dataset.transactionId);
+}
+selectVisible.onclick=()=>{for(const t of visible)selectedTransactionIds.add(t.id);refreshSelection();};
+clearSelection.onclick=()=>{selectedTransactionIds.clear();refreshSelection();};
+categoryAction.onchange=()=>{
+const chosen=categoryAction.value;if(!chosen)return;
+const targets=sampleTransactions.filter(t=>selectedTransactionIds.has(t.id));
+if(targets.some(t=>t.splits)&&!confirm("This will replace the category splits on selected split transactions with one category. Continue?")){categoryAction.value="";return;}
+for(const t of targets){t.category=chosen;delete t.splits;}
+selectionStatus.textContent="Updated category for "+targets.length+" sample transaction(s).";
+selectedTransactionIds.clear();registerCategory="all";renderRegister();
+};
+approveAction.onclick=()=>{
+const targets=sampleTransactions.filter(t=>selectedTransactionIds.has(t.id));
+for(const t of targets)t.approved=true;
+selectedTransactionIds.clear();renderRegister();
+};
 const beginning=baseline+before;
 const ending=beginning+periodTx.reduce((s,t)=>s+t.amount,0);
 const summary=addText(container,"div","register-summary","");
@@ -91,16 +125,20 @@ for(const t of visible){
 running+=t.amount;
 const row=addText(container,"article","transaction","");
 const top=addText(row,"div","transaction-top","");
-const left=addText(top,"strong","",t.payee);
+const identity=addText(top,"label","transaction-identity","");
+const check=document.createElement("input");check.type="checkbox";check.dataset.transactionId=t.id;check.checked=selectedTransactionIds.has(t.id);check.setAttribute("aria-label","Select "+t.payee+" on "+t.date);check.onchange=()=>{if(check.checked)selectedTransactionIds.add(t.id);else selectedTransactionIds.delete(t.id);refreshSelection();};identity.append(check);
+const left=addText(identity,"strong","",t.payee);
+if(!t.approved)addText(row,"div","needs-approval","● Needs approval");
 addText(top,"strong","amount",money(t.amount));
 addText(row,"div","transaction-meta",new Date(t.date+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})+" · "+t.category);
 if(t.splits){const splits=addText(row,"div","split-lines","");for(const s of t.splits){const line=addText(splits,"div","split-line","");addText(line,"span","",s.category);addText(line,"span","amount",money(s.amount));}}
 if(registerSort==="date-asc"&&registerCategory==="all"&&!registerSearch.trim())addText(row,"div","transaction-balance","Running balance: "+money(running));
 }
-addText(container,"p","note","Prototype only. Editing, adding transactions, and secure local storage are not enabled yet.");
+refreshSelection();
+addText(container,"p","note","Demo only: bulk edits and approvals are temporary and reset when the page reloads. Nothing is saved to a financial database.");
 }
 function showRegister(account){
-activeAccount=account;selectedMonth="2026-11";registerSearch="";registerSort="date-asc";registerCategory="all";
+activeAccount=account;selectedMonth="2026-11";registerSearch="";registerSort="date-asc";registerCategory="all";selectedTransactionIds.clear();
 document.getElementById("back").textContent="← Accounts";
 document.getElementById("back").onclick=()=>show("Accounts");
 renderRegister();
