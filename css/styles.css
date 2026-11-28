@@ -63,3 +63,5 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 .editor-split-line .autocomplete-results{grid-column:1/-1}
 
 .invalid-category-row{border-left:3px solid #bb3e26;padding-left:9px}.invalid-category-label,.category-warning{color:#a12d1d;font-size:.84rem;font-weight:600;margin:5px 0}.transaction-form input[aria-invalid="true"]{border-color:#b42318!important;background:#fff6f4}.all-status{display:block;width:100%;padding:10px;border:1px solid #b9cbd8;border-radius:8px;background:white;font:inherit;margin:9px 0}
+
+.editor-split-line{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}.editor-split-line>select:first-child{grid-column:1/-1}.editor-split-line>input[aria-label="Split amount"]{grid-column:2}.editor-split-line>button{grid-column:3}.editor-split-line>select[aria-label="Split destination account"]{grid-column:1}.editor-split-line>.autocomplete-field{grid-column:1}
