@@ -34,3 +34,23 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 .selection-panel>summary{cursor:pointer;padding:12px 14px;font-weight:700;color:#173a59;list-style-position:inside}
 .selection-panel .selection-bar{margin:0;padding:0 12px 12px;background:transparent}
 .selection-panel[hidden]{display:none!important}
+
+.add-transaction,.editor-primary{background:#173a59;color:white;border:0;border-radius:8px;padding:11px 14px;font:inherit;font-weight:600;cursor:pointer}
+.add-transaction{margin:10px 0}
+.edit-transaction{border:1px solid #b9cbd8;border-radius:7px;background:white;color:#173a59;padding:4px 9px;font-size:.8rem;cursor:pointer;margin-left:auto}
+.transaction-top .amount{margin-left:5px}
+.all-search{width:100%;padding:11px;border:1px solid #b9cbd8;border-radius:8px;font:inherit}
+.editor-overlay{position:fixed;inset:0;background:#13293b9c;z-index:1000;display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:18px 10px}
+.editor-dialog{width:min(100%,520px);background:white;border-radius:14px;padding:20px;box-shadow:0 10px 40px #102b4260}
+.editor-dialog h3{margin:0 0 14px}
+.transaction-form{display:grid;gap:12px}
+.transaction-form>label:not(.editor-check){display:grid;gap:5px;font-size:.9rem;font-weight:600}
+.transaction-form input:not([type=checkbox]),.transaction-form select{width:100%;min-width:0;border:1px solid #b9cbd8;border-radius:8px;padding:10px;font:inherit}
+.editor-check{display:flex;align-items:center;gap:8px}
+.editor-check input{width:18px;height:18px}
+.editor-splits{display:grid;gap:8px}
+.editor-split-line{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;gap:6px}
+.editor-split-line button{border:1px solid #b9cbd8;background:white;border-radius:8px;padding:0 12px;font-size:1.3rem}
+.editor-actions{display:flex;justify-content:flex-end;gap:10px}
+.editor-secondary{background:white;border:1px solid #b9cbd8;color:#173a59;border-radius:8px;padding:10px 12px;font:inherit}
+.editor-error{color:#a5221c;margin:0;font-size:.88rem}
