@@ -81,12 +81,12 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
      if(!lines.length){error.textContent="Add at least one split.";return;}
      const splits=[];let sum=0;
      for(const line of lines){const [c,a]=line.querySelectorAll("input");const value=Math.round(Number(a.value)*100);
-       if(!window.TransactionLookups.findCategory(c.value)||a.value===""||!Number.isFinite(value)){error.textContent="Every split needs a category and amount.";return;}
+       if(!window.TransactionLookups.findCategory(c.value)){error.textContent="Invalid split category. Select an existing category; this transaction was not saved.";c.focus();return;}if(a.value===""||!Number.isFinite(value)){error.textContent="Every split needs a valid amount.";a.focus();return;}
        splits.push({category:c.value.trim(),amount:value/100});sum+=value;
      }
      if(sum!==cents){error.textContent="Split amounts must add up to "+(cents/100).toFixed(2)+".";return;}
      next.category="Split";next.splits=splits;
-   }else if(!categoryAutocomplete.valid()){error.textContent="Select a category from the matching list.";return;}
+   }else if(!categoryAutocomplete.valid()){error.textContent="Invalid category. Choose an existing category from the matching list; this transaction was not saved.";category.focus();return;}
    window.TransactionLookups.addPayee(next.payee);
    onSave(next,transaction);close();
  };
