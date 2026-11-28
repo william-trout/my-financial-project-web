@@ -91,10 +91,11 @@ const placeholder=document.createElement("option");placeholder.value="";placehol
 for(const name of categories){const option=document.createElement("option");option.value=name;option.textContent=name;categoryAction.append(option);}
 actionBar.append(categoryAction);
 const approveAction=addText(actionBar,"button","action-primary","Approve Selected");approveAction.type="button";
+const deleteAction=addText(actionBar,"button","action-danger","Delete Selected");deleteAction.type="button";
 const selectionStatus=addText(container,"p","selection-status","");
 function refreshSelection(){
 const n=selectedTransactionIds.size;count.textContent=n+" selected";
-approveAction.disabled=!n;categoryAction.disabled=!n;clearSelection.disabled=!n;
+approveAction.disabled=!n;categoryAction.disabled=!n;clearSelection.disabled=!n;deleteAction.disabled=!n;
 for(const input of container.querySelectorAll("input[data-transaction-id]"))input.checked=selectedTransactionIds.has(input.dataset.transactionId);
 }
 selectVisible.onclick=()=>{for(const t of visible)selectedTransactionIds.add(t.id);refreshSelection();};
@@ -110,6 +111,14 @@ selectedTransactionIds.clear();registerCategory="all";renderRegister();
 approveAction.onclick=()=>{
 const targets=sampleTransactions.filter(t=>selectedTransactionIds.has(t.id));
 for(const t of targets)t.approved=true;
+selectedTransactionIds.clear();renderRegister();
+};
+deleteAction.onclick=()=>{
+const targets=sampleTransactions.filter(t=>selectedTransactionIds.has(t.id));
+if(!targets.length)return;
+const total=targets.reduce((sum,t)=>sum+t.amount,0);
+if(!confirm("Delete "+targets.length+" selected sample transaction(s)? This will change their account balances by "+money(-total)+". This action cannot be undone in this session."))return;
+for(const t of targets){const i=sampleTransactions.indexOf(t);if(i!==-1)sampleTransactions.splice(i,1);const account=sampleAccounts.find(a=>a.name===t.account);if(account)account.balance-=t.amount;}
 selectedTransactionIds.clear();renderRegister();
 };
 const beginning=baseline+before;
@@ -135,7 +144,7 @@ if(t.splits){const splits=addText(row,"div","split-lines","");for(const s of t.s
 if(registerSort==="date-asc"&&registerCategory==="all"&&!registerSearch.trim())addText(row,"div","transaction-balance","Running balance: "+money(running));
 }
 refreshSelection();
-addText(container,"p","note","Demo only: bulk edits and approvals are temporary and reset when the page reloads. Nothing is saved to a financial database.");
+addText(container,"p","note","Demo only: bulk edits, approvals, and deletions are temporary and reset when the page reloads. Nothing is saved to a financial database.");
 }
 function showRegister(account){
 activeAccount=account;selectedMonth="2026-11";registerSearch="";registerSort="date-asc";registerCategory="all";selectedTransactionIds.clear();
