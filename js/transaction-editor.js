@@ -1,6 +1,26 @@
 /* Shared transaction editor: used by account registers and the all-accounts Transactions page.
    Prototype only: edits live in memory until reload. No user records are uploaded. */
 window.TransactionEditor=(()=>{
+function attachAutocomplete(input,kind){
+ const lookup=window.TransactionLookups;
+ const wrap=input.parentElement;wrap.classList.add("autocomplete-field");
+ input.setAttribute("autocomplete","off");input.setAttribute("role","combobox");input.setAttribute("aria-autocomplete","list");
+ const list=document.createElement("div");list.className="autocomplete-results";list.setAttribute("role","listbox");list.hidden=true;wrap.append(list);
+ let picked=kind==="category"?lookup.findCategory(input.value)?.name||"":input.value;
+ function matches(){return kind==="payee"?lookup.payeeMatches(input.value):lookup.categoryMatches(input.value);}
+ function choose(value){input.value=kind==="payee"?value:value.name;picked=input.value;list.hidden=true;input.setAttribute("aria-expanded","false");}
+ function update(){
+   const results=matches().slice(0,30);list.replaceChildren();
+   for(const item of results){const option=document.createElement("button");option.type="button";option.className="autocomplete-option";option.setAttribute("role","option");option.textContent=kind==="payee"?item:item.key;option.addEventListener("pointerdown",e=>e.preventDefault());option.onclick=()=>choose(item);list.append(option);}
+   list.hidden=!results.length;input.setAttribute("aria-expanded",String(!list.hidden));
+ }
+ input.addEventListener("input",()=>{picked="";update();});
+ input.addEventListener("focus",update);
+ input.addEventListener("blur",()=>setTimeout(()=>{list.hidden=true;input.setAttribute("aria-expanded","false");},150));
+ input.addEventListener("keydown",e=>{if(e.key==="Escape")list.hidden=true;if(e.key==="ArrowDown"&&!list.hidden){e.preventDefault();list.querySelector("button")?.focus();}});
+ list.addEventListener("keydown",e=>{if(e.key==="Escape"){list.hidden=true;input.focus();}});
+ return {valid:()=>kind!=="category"||!!lookup.findCategory(input.value),selected:()=>picked};
+}
 function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCancel}){
  const existing=document.getElementById("transaction-editor-overlay");if(existing)existing.remove();
  const overlay=document.createElement("div");overlay.className="editor-overlay";overlay.id="transaction-editor-overlay";
@@ -19,7 +39,9 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  account.value=transaction?.account||defaultAccount||accounts[0]?.name||"";accountWrap.append(account);form.append(accountWrap);
  const date=field("Date","date",transaction?.date||new Date().toLocaleDateString("en-CA"),true);
  const payee=field("Payee","text",transaction?.payee||"",true);
+ const payeeAutocomplete=attachAutocomplete(payee,"payee");
  const category=field("Category","text",transaction?.splits?"":transaction?.category||"",false);
+ const categoryAutocomplete=attachAutocomplete(category,"category");
  const amount=field("Amount (negative for spending, positive for income)","number",transaction?.amount??"",true);
  const approvedWrap=document.createElement("label");approvedWrap.className="editor-check";
  const approved=document.createElement("input");approved.type="checkbox";approved.checked=transaction?.approved??true;
@@ -33,7 +55,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
    const c=document.createElement("input");c.placeholder="Category";c.setAttribute("aria-label","Split category");c.value=cat;
    const a=document.createElement("input");a.type="number";a.step="0.01";a.inputMode="decimal";a.placeholder="Amount";a.setAttribute("aria-label","Split amount");a.value=amt;
    const remove=document.createElement("button");remove.type="button";remove.textContent="×";remove.setAttribute("aria-label","Remove split");remove.onclick=()=>line.remove();
-   line.append(c,a,remove);splitArea.insertBefore(line,addSplit);return line;
+   line.append(c,a,remove);splitArea.insertBefore(line,addSplit);attachAutocomplete(c,"category");return line;
  }
  const addSplit=document.createElement("button");addSplit.type="button";addSplit.textContent="+ Add split";addSplit.className="editor-secondary";splitArea.append(addSplit);
  addSplit.onclick=()=>splitLine();
@@ -59,12 +81,13 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
      if(!lines.length){error.textContent="Add at least one split.";return;}
      const splits=[];let sum=0;
      for(const line of lines){const [c,a]=line.querySelectorAll("input");const value=Math.round(Number(a.value)*100);
-       if(!c.value.trim()||a.value===""||!Number.isFinite(value)){error.textContent="Every split needs a category and amount.";return;}
+       if(!window.TransactionLookups.findCategory(c.value)||a.value===""||!Number.isFinite(value)){error.textContent="Every split needs a category and amount.";return;}
        splits.push({category:c.value.trim(),amount:value/100});sum+=value;
      }
      if(sum!==cents){error.textContent="Split amounts must add up to "+(cents/100).toFixed(2)+".";return;}
      next.category="Split";next.splits=splits;
-   }else if(!next.category){error.textContent="Enter a category or enable splits.";return;}
+   }else if(!categoryAutocomplete.valid()){error.textContent="Select a category from the matching list.";return;}
+   window.TransactionLookups.addPayee(next.payee);
    onSave(next,transaction);close();
  };
  overlay.append(dialog);document.body.append(overlay);document.addEventListener("keydown",onKey);
