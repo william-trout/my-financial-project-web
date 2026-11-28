@@ -15,7 +15,7 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 .symbol{font-size:1.8rem}.tile strong{font-size:1.03rem}.tile small{font-size:.8rem;color:#617487}
 .panel{background:white;border:1px solid #d9e3eb;border-radius:14px;padding:22px;margin-top:20px}
 .back{border:0;border-radius:9px;background:#173a59;color:white;padding:12px 18px;font:inherit;cursor:pointer}
-.account-group{margin:18px 0;border:1px solid #d9e3eb;border-radius:12px;overflow:hidden;background:white}.account-group h3{font-size:1rem;margin:0;padding:14px;background:#e8eff5}.account-row{display:flex;width:100%;align-items:center;justify-content:space-between;gap:8px;border:0;border-top:1px solid #e5ebef;background:white;padding:15px;font:inherit;text-align:left;color:#183247;cursor:pointer}.account-row:focus-visible{outline:3px solid #2376b9}.amount{font-variant-numeric:tabular-nums;white-space:nowrap}.subtotal{display:flex;justify-content:space-between;padding:13px 15px;font-weight:700;background:#f4f7fa}.overall{display:flex;justify-content:space-between;font-weight:700;font-size:1.1rem;padding:16px 2px}.note{font-size:.85rem;margin-top:22px}footer{text-align:center;color:#748390;font-size:.78rem;padding:18px}
+.account-group{margin:18px 0;border:1px solid #d9e3eb;border-radius:12px;overflow:hidden;background:white}.account-group h3{font-size:1rem;margin:0;padding:14px;background:#e8eff5}.account-row{display:flex;width:100%;align-items:center;justify-content:space-between;gap:8px;border:0;border-top:1px solid #e5ebef;background:white;padding:15px;font:inherit;text-align:left;color:#183247;cursor:pointer}.account-row:focus-visible{outline:3px solid #2376b9}.amount{font-variant-numeric:tabular-nums;white-space:nowrap}.subtotal{display:flex;justify-content:space-between;padding:13px 15px;font-weight:700;background:#f4f7fa}.overall{display:flex;justify-content:space-between;font-weight:700;font-size:1.1rem;padding:16px 2px}.register-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:18px 0;flex-wrap:wrap}.register-nav button,.register-nav select{font:inherit;border:1px solid #b9cbd8;border-radius:8px;background:white;padding:10px;color:#183247}.register-nav button{cursor:pointer}.register-summary{display:grid;grid-template-columns:1fr auto;gap:9px;padding:14px;background:#eef3f7;border-radius:10px;font-size:.95rem}.transaction{padding:13px 0;border-bottom:1px solid #e3e9ee}.transaction-top{display:flex;justify-content:space-between;gap:8px}.transaction-meta{color:#607383;font-size:.82rem;margin-top:4px}.transaction-balance{text-align:right;color:#526778;font-size:.82rem;margin-top:4px}.split-lines{margin:7px 0 0 12px;padding-left:12px;border-left:2px solid #d7e3ec;font-size:.82rem;color:#526778}.split-line{display:flex;justify-content:space-between;gap:8px;margin:4px 0}.note{font-size:.85rem;margin-top:22px}footer{text-align:center;color:#748390;font-size:.78rem;padding:18px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -72,13 +72,65 @@ const amount=document.createElement("span");amount.className="amount";amount.tex
 total.append(label,amount);container.append(total);
 const note=document.createElement("p");note.className="note";note.textContent="Illustrative sample balances only — not your financial data.";container.append(note);
 }
-function showRegister(account){
+const sampleTransactions=[
+{account:"Checking",date:"2026-10-15",payee:"Paycheck",category:"Income",amount:2100},
+{account:"Checking",date:"2026-11-03",payee:"Grocery Store",category:"Groceries",amount:-86.42},
+{account:"Checking",date:"2026-11-08",payee:"Utility Company",category:"Utilities",amount:-123.50},
+{account:"Checking",date:"2026-11-12",payee:"Supermarket",category:"Split",amount:-75.00,splits:[{category:"Groceries",amount:-55},{category:"Household",amount:-20}]},
+{account:"Checking",date:"2026-11-18",payee:"Deposit",category:"Income",amount:450},
+{account:"Savings",date:"2026-11-05",payee:"Interest",category:"Interest Income",amount:8.25},
+{account:"Credit Card",date:"2026-11-09",payee:"Gas Station",category:"Transportation",amount:-48.25},
+{account:"Retirement Account",date:"2026-11-01",payee:"Sample Contribution",category:"Transfer",amount:500},
+{account:"Investment Account",date:"2026-11-20",payee:"Dividend",category:"Investment Income",amount:25}
+];
+const baseDate="2026-10-01";
+let activeAccount=null,selectedMonth="2026-11";
+function monthShift(month,delta){const [y,m]=month.split("-").map(Number);const d=new Date(Date.UTC(y,m-1+delta,1));return d.toISOString().slice(0,7);}
+function labelMonth(month){const [y,m]=month.split("-").map(Number);return new Date(Date.UTC(y,m-1,1)).toLocaleDateString("en-US",{month:"long",year:"numeric",timeZone:"UTC"});}
+function addText(parent,tag,cls,value){const el=document.createElement(tag);if(cls)el.className=cls;el.textContent=value;parent.append(el);return el;}
+function renderRegister(){
+const account=activeAccount,container=document.getElementById("accountContent");container.replaceChildren();
 document.getElementById("pageTitle").textContent=account.name;
-document.getElementById("pageText").textContent="Sample balance: "+money(account.balance)+". The individual transaction register will be built next.";
-document.getElementById("accountContent").replaceChildren();
+document.getElementById("pageText").textContent="Illustrative transactions only — no personal data.";
+const nav=addText(container,"div","register-nav","");
+const prev=addText(nav,"button","","← Previous");prev.type="button";prev.onclick=()=>{selectedMonth=monthShift(selectedMonth,-1);renderRegister();};
+const select=document.createElement("select");select.setAttribute("aria-label","Transaction date range");
+for(const [value,label] of [["month",labelMonth(selectedMonth)],["all","All Transactions"]]){const option=document.createElement("option");option.value=value;option.textContent=label;select.append(option);}
+select.value=selectedMonth==="all"?"all":"month";
+select.onchange=()=>{if(select.value==="all"){selectedMonth="all";renderRegister();}};nav.append(select);
+const next=addText(nav,"button","","Next →");next.type="button";next.onclick=()=>{selectedMonth=monthShift(selectedMonth==="all"?"2026-11":selectedMonth,1);renderRegister();};
+if(selectedMonth==="all"){prev.disabled=true;next.disabled=true;const month=addText(nav,"button","","Monthly View");month.type="button";month.onclick=()=>{selectedMonth="2026-11";renderRegister();};}
+const tx=sampleTransactions.filter(t=>t.account===account.name).sort((a,b)=>a.date.localeCompare(b.date));
+const baseline=account.balance-tx.reduce((s,t)=>s+t.amount,0);
+const before=selectedMonth==="all"?0:tx.filter(t=>t.date.slice(0,7)<selectedMonth).reduce((s,t)=>s+t.amount,0);
+const visible=selectedMonth==="all"?tx:tx.filter(t=>t.date.slice(0,7)===selectedMonth);
+const beginning=baseline+before;
+const ending=beginning+visible.reduce((s,t)=>s+t.amount,0);
+const summary=addText(container,"div","register-summary","");
+for(const [label,value] of [["Beginning Balance",beginning],["Transactions",ending-beginning],["Ending Balance",ending]]){
+addText(summary,"span","",label);addText(summary,"strong","amount",money(value));
+}
+if(!visible.length)addText(container,"p","note","No sample transactions for this period.");
+let running=beginning;
+for(const t of visible){
+running+=t.amount;
+const row=addText(container,"article","transaction","");
+const top=addText(row,"div","transaction-top","");
+const left=addText(top,"strong","",t.payee);
+addText(top,"strong","amount",money(t.amount));
+addText(row,"div","transaction-meta",new Date(t.date+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})+" · "+t.category);
+if(t.splits){const splits=addText(row,"div","split-lines","");for(const s of t.splits){const line=addText(splits,"div","split-line","");addText(line,"span","",s.category);addText(line,"span","amount",money(s.amount));}}
+addText(row,"div","transaction-balance","Running balance: "+money(running));
+}
+addText(container,"p","note","Prototype only. Editing, adding transactions, and secure local storage are not enabled yet.");
+}
+function showRegister(account){
+activeAccount=account;selectedMonth="2026-11";
 document.getElementById("back").textContent="← Accounts";
 document.getElementById("back").onclick=()=>show("Accounts");
+renderRegister();
 }
+
 const descriptions={
 Accounts:"Account balances and individual account transaction registers will appear here.",
 Transactions:"Search, add, and manage transactions here.",
