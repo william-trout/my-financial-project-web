@@ -29,3 +29,8 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 
 .selection-bar .action-danger{background:#fff1f0;border-color:#b42318;color:#912018;font-weight:600}
 .selection-bar .action-danger:disabled{opacity:.45}
+
+.selection-panel{margin:14px 0;border:1px solid #c7d8e5;border-radius:10px;background:#eef3f7;overflow:hidden}
+.selection-panel>summary{cursor:pointer;padding:12px 14px;font-weight:700;color:#173a59;list-style-position:inside}
+.selection-panel .selection-bar{margin:0;padding:0 12px 12px;background:transparent}
+.selection-panel[hidden]{display:none!important}
