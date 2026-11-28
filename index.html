@@ -1,36 +1,62 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport"
-        content="width=device-width, initial-scale=1">
-  <title>My Financial Project</title>
-  <style>
-    body {
-      font-family: Arial, sans-serif;
-      margin: 20px;
-      background: #f4f6f8;
-    }
-    h1 { color: #234b70; }
-    .card {
-      background: white;
-      padding: 20px;
-      border-radius: 10px;
-      margin-top: 15px;
-    }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#173a59">
+<title>My Financial Project</title>
+<style>
+:root{font-family:system-ui,-apple-system,Arial,sans-serif;color:#183247;background:#f3f6fa}
+*{box-sizing:border-box}body{margin:0}header{background:#173a59;color:white;padding:20px 18px;display:flex;align-items:center;justify-content:space-between}
+h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}h2{font-size:1.25rem;margin:0 0 8px}p{color:#526778;line-height:1.5}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:20px}
+.tile{border:1px solid #d9e3eb;background:white;border-radius:14px;padding:20px 12px;min-height:140px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;text-align:center;color:#173a59;cursor:pointer;box-shadow:0 2px 6px #1d35420d}
+.tile:focus-visible,.back:focus-visible{outline:3px solid #2376b9;outline-offset:2px}
+.symbol{font-size:1.8rem}.tile strong{font-size:1.03rem}.tile small{font-size:.8rem;color:#617487}
+.panel{background:white;border:1px solid #d9e3eb;border-radius:14px;padding:22px;margin-top:20px}
+.back{border:0;border-radius:9px;background:#173a59;color:white;padding:12px 18px;font:inherit;cursor:pointer}
+.note{font-size:.85rem;margin-top:22px}footer{text-align:center;color:#748390;font-size:.78rem;padding:18px}
+[hidden]{display:none!important}
+</style>
 </head>
 <body>
-  <h1>My Financial Project</h1>
-  <div class="card">
-    <h2>Accounts</h2>
-    <p>Your account register is coming soon.</p>
-  </div>
-  <div class="card">
-    <h2>Transactions</h2>
-    <p>Select an account to view its transactions.</p>
-  </div>
+<header><h1>My Financial Project</h1><span aria-hidden="true">☰</span></header>
+<main>
+<section id="home">
+<h2>Main Menu</h2><p>Choose what you'd like to do.</p>
+<div class="grid">
+<button class="tile" data-page="Accounts"><span class="symbol">💼</span><strong>Accounts</strong><small>Balances &amp; registers</small></button>
+<button class="tile" data-page="Transactions"><span class="symbol">↔️</span><strong>Transactions</strong><small>Search &amp; manage</small></button>
+<button class="tile" data-page="Budget"><span class="symbol">📊</span><strong>Budget</strong><small>Categories &amp; balances</small></button>
+<button class="tile" data-page="Import"><span class="symbol">📥</span><strong>Import</strong><small>Empower &amp; YNAB</small></button>
+<button class="tile" data-page="Reports"><span class="symbol">📅</span><strong>Reports</strong><small>Monthly summaries</small></button>
+<button class="tile" data-page="Settings"><span class="symbol">⚙️</span><strong>Settings</strong><small>Backups &amp; preferences</small></button>
+</div>
+<p class="note">This is a navigation preview. No financial records are stored or published by this page.</p>
+</section>
+<section id="detail" hidden>
+<button class="back" id="back" type="button">← Home</button>
+<div class="panel"><h2 id="pageTitle"></h2><p id="pageText"></p></div>
+</section>
+</main>
+<footer>My Financial Project · Early prototype</footer>
+<script>
+const descriptions={
+Accounts:"Account balances and individual account transaction registers will appear here.",
+Transactions:"Search, add, and manage transactions here.",
+Budget:"Category budgeting and monthly carryover will appear here.",
+Import:"Import tools for Empower and YNAB will appear here.",
+Reports:"Monthly summaries and reports will appear here.",
+Settings:"Local data, encrypted backups, and preferences will appear here."
+};
+function show(page){
+const home=!page;
+document.getElementById("home").hidden=!home;
+document.getElementById("detail").hidden=home;
+if(!home){document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=descriptions[page]||"";}
+}
+document.querySelectorAll("[data-page]").forEach(button=>button.addEventListener("click",()=>show(button.dataset.page)));
+document.getElementById("back").addEventListener("click",()=>show(null));
+</script>
 </body>
 </html>
-  
