@@ -46,6 +46,7 @@ function applyTransactionBalance(t,multiplier){
  const source=sampleAccounts.find(a=>a.name===t.account);
  if(source)source.balance+=multiplier*t.amount;
  if(t.type==="transfer"&&t.transferTo){const dest=sampleAccounts.find(a=>a.name===t.transferTo);if(dest)dest.balance-=multiplier*t.amount;}
+ for(const s of t.splits||[]){if(s.type==="transfer"&&s.transferTo){const dest=sampleAccounts.find(a=>a.name===s.transferTo);if(dest)dest.balance-=multiplier*s.amount;}}
 }
 function saveTransaction(next,old){
  if(old){applyTransactionBalance(old,-1);Object.assign(old,next);applyTransactionBalance(old,1);}
@@ -192,7 +193,7 @@ const categoryProblem=TransactionLookups.categoryProblem(t,sampleAccounts);
 if(categoryProblem){row.classList.add("invalid-category-row");addText(row,"div","invalid-category-label","⚠ "+categoryProblem);}
 addText(top,"strong","amount",money(t.amount));
 addText(row,"div","transaction-meta",new Date(t.date+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})+" · "+t.category);
-if(t.splits){const splits=addText(row,"div","split-lines","");for(const s of t.splits){const line=addText(splits,"div","split-line","");addText(line,"span","",s.category);addText(line,"span","amount",money(s.amount));}}
+if(t.splits){const splits=addText(row,"div","split-lines","");for(const s of t.splits){const line=addText(splits,"div","split-line","");addText(line,"span","",s.type==="transfer"?"Transfer → "+s.transferTo:s.category);addText(line,"span","amount",money(s.amount));}}
 if(registerSort==="date-asc"&&registerCategory==="all"&&!registerSearch.trim())addText(row,"div","transaction-balance","Running balance: "+money(running));
 }
 refreshSelection();
@@ -225,7 +226,7 @@ const list=addText(container,"div","all-transactions","");
      const top=addText(row,"div","transaction-top","");
      addText(top,"strong","",t.payee);addText(top,"strong","amount",money(t.amount));
      addText(row,"div","transaction-meta",t.date+" · "+t.account+" · "+t.category);
-     if(t.splits)for(const s of t.splits)addText(row,"div","transaction-meta","↳ "+s.category+": "+money(s.amount));
+     if(t.splits)for(const s of t.splits)addText(row,"div","transaction-meta","↳ "+(s.type==="transfer"?"Transfer → "+s.transferTo:s.category)+": "+money(s.amount));
      if(!t.approved)addText(row,"div","needs-approval","● Needs approval");
      const edit=addText(row,"button","edit-transaction","Edit");edit.type="button";edit.onclick=()=>editTransaction(t);
    }
