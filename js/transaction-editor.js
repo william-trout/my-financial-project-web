@@ -60,20 +60,20 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  const splitCheck=document.createElement("input");splitCheck.type="checkbox";splitCheck.checked=!!transaction?.splits;
  splitToggle.append(splitCheck,document.createTextNode(" Split transaction"));form.append(splitToggle);
  const splitArea=document.createElement("div");splitArea.className="editor-splits";form.append(splitArea);
- function splitLine(cat="",amt="",kind="regular",destination=""){
+ function splitLine(cat="",amt="",kind="regular",destination="",splitPayee=""){
  const line=document.createElement("div");line.className="editor-split-line";
- const recipient=document.createElement("input");recipient.type="text";recipient.placeholder="Category / account";recipient.setAttribute("aria-label","Split category or account");
+ const payeeInput=document.createElement("input");payeeInput.type="text";payeeInput.placeholder="Split payee";payeeInput.setAttribute("aria-label","Split payee");payeeInput.value=splitPayee;const recipient=document.createElement("input");recipient.type="text";recipient.placeholder="Category / account";recipient.setAttribute("aria-label","Split category or account");
  recipient.value=kind==="transfer"?destination:cat;
  const amountInput=document.createElement("input");amountInput.type="number";amountInput.step="0.01";amountInput.inputMode="decimal";amountInput.placeholder="Amount";amountInput.setAttribute("aria-label","Split amount");amountInput.value=amt;
  const remove=document.createElement("button");remove.type="button";remove.textContent="×";remove.setAttribute("aria-label","Remove split");remove.onclick=()=>{line.remove();showCategoryWarning();};
- line.append(recipient,amountInput,remove);splitArea.insertBefore(line,addSplit);
- attachAutocomplete(recipient,"split",accounts,()=>account.value,()=>showCategoryWarning());
+ line.append(payeeInput,recipient,amountInput,remove);splitArea.insertBefore(line,addSplit);
+ attachAutocomplete(payeeInput,"payee",accounts,()=>account.value);attachAutocomplete(recipient,"split",accounts,()=>account.value,()=>showCategoryWarning());
  recipient.addEventListener("input",showCategoryWarning);
  return line;
  }
  const addSplit=document.createElement("button");addSplit.type="button";addSplit.textContent="+ Add split";addSplit.className="editor-secondary";splitArea.append(addSplit);
  addSplit.onclick=()=>splitLine();
- for(const s of transaction?.splits||[])splitLine(s.category||"",Math.abs(s.amount),s.type==="transfer"||s.transferTo?"transfer":"regular",s.transferTo||"");
+ for(const s of transaction?.splits||[])splitLine(s.category||"",Math.abs(s.amount),s.type==="transfer"||s.transferTo?"transfer":"regular",s.transferTo||"",s.payee||"");
  function updateRequirements(){
  const budget=accounts.find(a=>a.name===account.value)?.onBudget===true;
  const transfer=!!accountForPayee(payee.value)&&!splitCheck.checked;
@@ -127,10 +127,10 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
        const amt=line.querySelector('input[aria-label="Split amount"]');
        const value=(direction.value==="out"?-1:1)*Math.round(Number(amt.value)*100);
        if(amt.value===""||!Number.isFinite(value)||Number(amt.value)<0){error.textContent="Every split needs a valid amount.";amt.focus();return;}
-       const dest=accountForPayee(p.value);
-       if(dest)splits.push({type:"transfer",transferTo:dest.name,amount:value/100});
-       else splits.push({category:accounts.find(acct=>acct.name===account.value)?.onBudget?p.value.trim():"",amount:value/100});
-       sum+=value;
+       const splitPayee=line.querySelector('input[aria-label="Split payee"]').value.trim();const dest=accountForPayee(p.value)||accountForPayee(splitPayee);
+       if(dest)splits.push({type:"transfer",transferTo:dest.name,payee:splitPayee||dest.name,amount:value/100});
+       else splits.push({payee:splitPayee,category:accounts.find(acct=>acct.name===account.value)?.onBudget?p.value.trim():"",amount:value/100});
+       if(splitPayee&&!accountForPayee(splitPayee))window.TransactionLookups.addPayee(splitPayee);sum+=value;
      }
      if(sum!==cents){error.textContent="Split amounts must add up to "+(cents/100).toFixed(2)+".";return;}
      next.category="Split";next.splits=splits;
