@@ -12,7 +12,7 @@ const heading=document.createElement("h3");heading.textContent=creating?"Add Acc
 const categoryLabel=name=>{const c=window.TransactionLookups.findCategory(name||"");return c?c.key:(name||"");};
 const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(n);
 function renderAccounts(){
-const container=document.getElementById("accountContent");container.replaceChildren();const addAccount=document.createElement("button");addAccount.type="button";addAccount.className="add-transaction";addAccount.textContent="+ Add Account";addAccount.onclick=()=>editAccountSetup();container.append(addAccount);
+const container=document.getElementById("accountContent");container.replaceChildren();const addAccount=document.createElement("button");addAccount.type="button";addAccount.className="add-transaction";addAccount.textContent="+ Add Account";addAccount.onclick=()=>editAccountSetup();
 for(const [title,onBudget] of [["On-Budget Accounts",true],["Off-Budget Accounts",false]]){
 const accounts=sampleAccounts.filter(a=>a.onBudget===onBudget);
 const section=document.createElement("section");section.className="account-group";
@@ -32,7 +32,7 @@ subtotal.append(label,amount);section.append(subtotal);container.append(section)
 const total=document.createElement("div");total.className="overall";
 const label=document.createElement("span");label.textContent="All Accounts Total";
 const amount=document.createElement("span");amount.className="amount";amount.textContent=money(sampleAccounts.reduce((sum,a)=>sum+a.balance,0));
-total.append(label,amount);container.append(total);
+total.append(label,amount);container.append(total);container.append(addAccount);
 const note=document.createElement("p");note.className="note";note.textContent="Illustrative sample balances only — not your financial data.";container.append(note);
 }
 const sampleTransactions=[
