@@ -66,7 +66,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  recipient.value=kind==="transfer"?destination:cat;
  const amountInput=document.createElement("input");amountInput.type="number";amountInput.step="0.01";amountInput.inputMode="decimal";amountInput.placeholder="Amount";amountInput.setAttribute("aria-label","Split amount");amountInput.value=amt;
  const remove=document.createElement("button");remove.type="button";remove.textContent="×";remove.setAttribute("aria-label","Remove split");remove.onclick=()=>{line.remove();showCategoryWarning();};
- line.append(payeeInput,recipient,amountInput,remove);splitArea.insertBefore(line,addSplit);
+ const payeeWrap=document.createElement("div");payeeWrap.className="split-payee-wrap";payeeWrap.append(payeeInput);const categoryWrap=document.createElement("div");categoryWrap.className="split-category-wrap";categoryWrap.append(recipient);line.append(payeeWrap,categoryWrap,amountInput,remove);splitArea.insertBefore(line,addSplit);
  attachAutocomplete(payeeInput,"payee",accounts,()=>account.value);attachAutocomplete(recipient,"split",accounts,()=>account.value,()=>showCategoryWarning());
  recipient.addEventListener("input",showCategoryWarning);
  return line;
