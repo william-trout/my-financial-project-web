@@ -14,7 +14,7 @@ function findCategory(name){return categories.find(c=>c.name===name||c.key===nam
 function categoryProblem(t,accounts){
  const account=accounts.find(a=>a.name===t.account);
  if(!account?.onBudget||t.type==="transfer")return "";
- if(t.splits){const bad=t.splits.filter(s=>!findCategory(s.category));return bad.length?"Invalid split category: "+bad.map(s=>s.category||"(missing)").join(", "):"";}
+ if(t.splits){const bad=t.splits.filter(s=>s.type!=="transfer"&&!s.transferTo&&!findCategory(s.category));return bad.length?"Invalid split category: "+bad.map(s=>s.category||"(missing)").join(", "):"";}
  return !t.category?"Missing category":!findCategory(t.category)?"Invalid category: "+t.category:"";
 }
 return {payeeMatches,categoryMatches,addPayee,findCategory,categoryProblem};
