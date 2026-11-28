@@ -102,6 +102,10 @@ const categoryAction=document.createElement("select");categoryAction.setAttribut
 const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Change Category…";categoryAction.append(placeholder);
 for(const name of categories){const option=document.createElement("option");option.value=name;option.textContent=name;categoryAction.append(option);}
 actionBar.append(categoryAction);
+const moveAccount=document.createElement("select");moveAccount.setAttribute("aria-label","Move selected transactions to account");
+const movePrompt=document.createElement("option");movePrompt.value="";movePrompt.textContent="Move to Account…";moveAccount.append(movePrompt);
+for(const a of sampleAccounts){const opt=document.createElement("option");opt.value=a.name;opt.textContent=a.name;moveAccount.append(opt);}
+actionBar.append(moveAccount);
 const approveAction=addText(actionBar,"button","action-primary","Approve Selected");approveAction.type="button";
 const deleteAction=addText(actionBar,"button","action-danger","Delete Selected");deleteAction.type="button";
 const selectionStatus=addText(container,"p","selection-status","");
@@ -110,7 +114,7 @@ const n=selectedTransactionIds.size;
 actionPanel.hidden=n===0;
 if(n>0)actionPanel.open=true;
 count.textContent=n+" transaction"+(n===1?"":"s")+" selected";
-approveAction.disabled=!n;categoryAction.disabled=!n;clearSelection.disabled=!n;deleteAction.disabled=!n;
+approveAction.disabled=!n;categoryAction.disabled=!n;moveAccount.disabled=!n;clearSelection.disabled=!n;deleteAction.disabled=!n;
 for(const input of container.querySelectorAll("input[data-transaction-id]"))input.checked=selectedTransactionIds.has(input.dataset.transactionId);
 }
 selectVisible.onclick=()=>{for(const t of visible)selectedTransactionIds.add(t.id);refreshSelection();};
@@ -122,6 +126,20 @@ if(targets.some(t=>t.splits)&&!confirm("This will replace the category splits on
 for(const t of targets){t.category=chosen;delete t.splits;}
 selectionStatus.textContent="Updated category for "+targets.length+" sample transaction(s).";
 selectedTransactionIds.clear();registerCategory="all";renderRegister();
+};
+moveAccount.onchange=()=>{
+ const destination=moveAccount.value;if(!destination)return;
+ const targets=sampleTransactions.filter(t=>selectedTransactionIds.has(t.id)&&t.account!==destination);
+ if(!targets.length){moveAccount.value="";return;}
+ if(!confirm("Move "+targets.length+" selected transaction(s) to "+destination+"? Account balances will be updated.")){moveAccount.value="";return;}
+ const dest=sampleAccounts.find(a=>a.name===destination);
+ if(!dest){moveAccount.value="";return;}
+ for(const t of targets){
+   const source=sampleAccounts.find(a=>a.name===t.account);
+   if(source)source.balance-=t.amount;
+   dest.balance+=t.amount;t.account=destination;
+ }
+ selectedTransactionIds.clear();renderRegister();
 };
 approveAction.onclick=()=>{
 const targets=sampleTransactions.filter(t=>selectedTransactionIds.has(t.id));
