@@ -74,10 +74,25 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  category.parentElement.hidden=transfer||!budget||splitCheck.checked;
  splitToggle.hidden=transfer||!budget;
  splitArea.hidden=transfer||!budget||!splitCheck.checked;
- category.required=budget&&!transfer&&!splitCheck.checked;
+ category.required=false;
  }
  splitCheck.onchange=updateRequirements;account.onchange=updateRequirements;type.onchange=updateRequirements;updateRequirements();
  const error=document.createElement("p");error.className="editor-error";error.setAttribute("role","alert");form.append(error);
+ const warning=document.createElement("p");warning.className="category-warning";warning.setAttribute("role","status");form.append(warning);
+ function showCategoryWarning(){
+   const budget=accounts.find(a=>a.name===account.value)?.onBudget;
+   if(!budget||type.value==="transfer"){warning.textContent="";category.removeAttribute("aria-invalid");return;}
+   const splits=splitCheck.checked?[...splitArea.querySelectorAll(".editor-split-line")].map(line=>({category:line.querySelector("input").value})) : null;
+   const problem=window.TransactionLookups.categoryProblem({account:account.value,type:type.value,category:category.value,splits},accounts);
+   warning.textContent=problem?"⚠ "+problem+" — you can save and fix it later.":"";
+   category.setAttribute("aria-invalid",String(!!problem&&!splits));
+ }
+ category.addEventListener("input",showCategoryWarning);
+ splitArea.addEventListener("input",showCategoryWarning);
+ account.addEventListener("change",showCategoryWarning);
+ type.addEventListener("change",showCategoryWarning);
+ splitCheck.addEventListener("change",showCategoryWarning);
+ showCategoryWarning();
  const actions=document.createElement("div");actions.className="editor-actions";
  const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Cancel";cancel.className="editor-secondary";
  const save=document.createElement("button");save.type="submit";save.textContent="Save Transaction";save.className="editor-primary";
@@ -96,7 +111,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
      if(!lines.length){error.textContent="Add at least one split.";return;}
      const splits=[];let sum=0;
      for(const line of lines){const [c,a]=line.querySelectorAll("input");const value=Math.round(Number(a.value)*100);
-       if(!window.TransactionLookups.findCategory(c.value)){error.textContent="Invalid split category. Select an existing category; this transaction was not saved.";c.focus();return;}if(a.value===""||!Number.isFinite(value)){error.textContent="Every split needs a valid amount.";a.focus();return;}
+       if(a.value===""||!Number.isFinite(value)){error.textContent="Every split needs a valid amount.";a.focus();return;}
        splits.push({category:c.value.trim(),amount:value/100});sum+=value;
      }
      if(sum!==cents){error.textContent="Split amounts must add up to "+(cents/100).toFixed(2)+".";return;}
@@ -105,8 +120,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
      if(transferTo.value===account.value){error.textContent="Choose a different destination account for the transfer.";transferTo.focus();return;}
      next.type="transfer";next.transferTo=transferTo.value;next.category="";
    }else if(!accounts.find(a=>a.name===next.account)?.onBudget){next.category="";delete next.splits;}
-   else if(next.category&&!categoryAutocomplete.valid()){error.textContent="Invalid category. Choose an existing category from the matching list; this transaction was not saved.";category.focus();return;}
-   else if(accounts.find(a=>a.name===next.account)?.onBudget&&!next.category){error.textContent="A category is required for ordinary transactions in budget accounts.";category.focus();return;}
+   
    window.TransactionLookups.addPayee(next.payee);
    onSave(next,transaction);close();
  };
