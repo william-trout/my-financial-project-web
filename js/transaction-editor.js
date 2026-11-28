@@ -109,7 +109,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Cancel";cancel.className="editor-secondary";
  const save=document.createElement("button");save.type="submit";save.textContent="Save Transaction";save.className="editor-primary";
  actions.append(cancel,save);form.append(actions);
- function close(){overlay.remove();document.removeEventListener("keydown",onKey);}
+ function close(){document.removeEventListener("keydown",onKey);window.closePrototypeModal(overlay);}
  function onKey(e){if(e.key==="Escape"){close();onCancel?.();}}
  cancel.onclick=()=>{close();onCancel?.();};
  form.onsubmit=e=>{
@@ -142,7 +142,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
    if(!accountForPayee(next.payee))window.TransactionLookups.addPayee(next.payee);
    onSave(next,transaction);close();
  };
- overlay.append(dialog);document.body.append(overlay);document.addEventListener("keydown",onKey);
+ overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay,()=>{document.removeEventListener("keydown",onKey);onCancel?.();});document.addEventListener("keydown",onKey);
  payee.focus();
 }
 return {open};
