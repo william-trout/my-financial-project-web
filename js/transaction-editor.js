@@ -8,7 +8,7 @@ function attachAutocomplete(input,kind){
  const list=document.createElement("div");list.className="autocomplete-results";list.setAttribute("role","listbox");list.hidden=true;wrap.append(list);
  let picked=kind==="category"?lookup.findCategory(input.value)?.name||"":input.value;
  function matches(){return kind==="payee"?lookup.payeeMatches(input.value):lookup.categoryMatches(input.value);}
- function choose(value){input.value=kind==="payee"?value:value.name;picked=input.value;list.hidden=true;input.setAttribute("aria-expanded","false");}
+ function choose(value){input.value=kind==="payee"?value:value.name;picked=input.value;list.hidden=true;input.setAttribute("aria-expanded","false");input.dispatchEvent(new Event("change",{bubbles:true}));}
  function update(){
    const results=matches().slice(0,30);list.replaceChildren();
    for(const item of results){const option=document.createElement("button");option.type="button";option.className="autocomplete-option";option.setAttribute("role","option");option.textContent=kind==="payee"?item:item.key;option.addEventListener("pointerdown",e=>e.preventDefault());option.onclick=()=>choose(item);list.append(option);}
@@ -87,8 +87,8 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
    warning.textContent=problem?"⚠ "+problem+" — you can save and fix it later.":"";
    category.setAttribute("aria-invalid",String(!!problem&&!splits));
  }
- category.addEventListener("input",showCategoryWarning);
- splitArea.addEventListener("input",showCategoryWarning);
+ category.addEventListener("input",showCategoryWarning);category.addEventListener("change",showCategoryWarning);
+ splitArea.addEventListener("input",showCategoryWarning);splitArea.addEventListener("change",showCategoryWarning);
  account.addEventListener("change",showCategoryWarning);
  type.addEventListener("change",showCategoryWarning);
  splitCheck.addEventListener("change",showCategoryWarning);
