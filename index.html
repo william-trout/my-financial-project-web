@@ -94,12 +94,13 @@ document.getElementById("pageTitle").textContent=account.name;
 document.getElementById("pageText").textContent="Illustrative transactions only — no personal data.";
 const nav=addText(container,"div","register-nav","");
 const prev=addText(nav,"button","","← Previous");prev.type="button";prev.onclick=()=>{selectedMonth=monthShift(selectedMonth,-1);renderRegister();};
-const select=document.createElement("select");select.setAttribute("aria-label","Transaction date range");
-for(const [value,label] of [["month",labelMonth(selectedMonth)],["all","All Transactions"]]){const option=document.createElement("option");option.value=value;option.textContent=label;select.append(option);}
-select.value=selectedMonth==="all"?"all":"month";
-select.onchange=()=>{if(select.value==="all"){selectedMonth="all";renderRegister();}};nav.append(select);
-const next=addText(nav,"button","","Next →");next.type="button";next.onclick=()=>{selectedMonth=monthShift(selectedMonth==="all"?"2026-11":selectedMonth,1);renderRegister();};
-if(selectedMonth==="all"){prev.disabled=true;next.disabled=true;const month=addText(nav,"button","","Monthly View");month.type="button";month.onclick=()=>{selectedMonth="2026-11";renderRegister();};}
+const label=addText(nav,"strong","",selectedMonth==="all"?"All dates":labelMonth(selectedMonth));
+const next=addText(nav,"button","","Next →");next.type="button";next.disabled=selectedMonth==="all";next.onclick=()=>{selectedMonth=monthShift(selectedMonth,1);renderRegister();};
+prev.disabled=selectedMonth==="all";
+const toggle=addText(nav,"button","",selectedMonth==="all"?"Monthly View":"All Transactions");
+toggle.type="button";
+toggle.setAttribute("aria-pressed",selectedMonth==="all"?"true":"false");
+toggle.onclick=()=>{selectedMonth=selectedMonth==="all"?"2026-11":"all";renderRegister();};
 const tx=sampleTransactions.filter(t=>t.account===account.name).sort((a,b)=>a.date.localeCompare(b.date));
 const baseline=account.balance-tx.reduce((s,t)=>s+t.amount,0);
 const before=selectedMonth==="all"?0:tx.filter(t=>t.date.slice(0,7)<selectedMonth).reduce((s,t)=>s+t.amount,0);
