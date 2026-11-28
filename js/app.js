@@ -42,6 +42,16 @@ const sampleTransactions=[
 ];
 sampleTransactions.forEach((t,i)=>{t.id="demo-"+i;t.approved=i%3!==1;});
 const selectedTransactionIds=new Set();
+function saveTransaction(next,old){
+ if(old){const previousAccount=sampleAccounts.find(a=>a.name===old.account);if(previousAccount)previousAccount.balance-=old.amount;Object.assign(old,next);const newAccount=sampleAccounts.find(a=>a.name===next.account);if(newAccount)newAccount.balance+=next.amount;}
+ else{sampleTransactions.push(next);const a=sampleAccounts.find(a=>a.name===next.account);if(a)a.balance+=next.amount;}
+ selectedTransactionIds.clear();
+ if(activeAccount){selectedMonth=next.date.slice(0,7);registerSearch="";registerCategory="all";renderRegister();}
+ else renderAllTransactions();
+}
+function editTransaction(t=null,defaultAccount=null){
+ TransactionEditor.open({transaction:t,accounts:sampleAccounts,transactions:sampleTransactions,defaultAccount:defaultAccount||activeAccount?.name,onSave:saveTransaction});
+}
 const baseDate="2026-10-01";
 let activeAccount=null,selectedMonth="2026-11";
 let registerSearch="",registerSort="date-asc",registerCategory="all";
@@ -62,6 +72,7 @@ toggle.type="button";
 toggle.setAttribute("aria-pressed",selectedMonth==="all"?"true":"false");
 toggle.onclick=()=>{selectedMonth=selectedMonth==="all"?"2026-11":"all";renderRegister();};
 const tx=sampleTransactions.filter(t=>t.account===account.name).sort((a,b)=>a.date.localeCompare(b.date));
+const addButton=addText(container,"button","add-transaction","+ Add Transaction");addButton.type="button";addButton.onclick=()=>editTransaction(null,account.name);
 const tools=addText(container,"div","register-tools","");
 function toolControl(className,title,control){const wrap=addText(tools,"label",className,"");addText(wrap,"span","",title);wrap.append(control);return control;}
 const search=document.createElement("input");search.type="search";search.placeholder="Payee, category, amount…";search.value=registerSearch;search.setAttribute("aria-label","Search transactions");toolControl("search-field","Search transactions",search);
@@ -148,6 +159,7 @@ const shift=row.getBoundingClientRect().top-rowTop;
 if(shift)window.scrollBy(0,shift);
 };identity.append(check);
 const left=addText(identity,"strong","",t.payee);
+const editButton=addText(top,"button","edit-transaction","Edit");editButton.type="button";editButton.setAttribute("aria-label","Edit "+t.payee);editButton.onclick=()=>editTransaction(t);
 if(!t.approved)addText(row,"div","needs-approval","● Needs approval");
 addText(top,"strong","amount",money(t.amount));
 addText(row,"div","transaction-meta",new Date(t.date+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})+" · "+t.category);
@@ -155,7 +167,7 @@ if(t.splits){const splits=addText(row,"div","split-lines","");for(const s of t.s
 if(registerSort==="date-asc"&&registerCategory==="all"&&!registerSearch.trim())addText(row,"div","transaction-balance","Running balance: "+money(running));
 }
 refreshSelection();
-addText(container,"p","note","Demo only: bulk edits, approvals, and deletions are temporary and reset when the page reloads. Nothing is saved to a financial database.");
+addText(container,"p","note","Demo only: adding, editing, bulk actions and deletions are temporary and reset when the page reloads. Nothing is saved to a financial database.");
 }
 function showRegister(account){
 activeAccount=account;selectedMonth="2026-11";registerSearch="";registerSort="date-asc";registerCategory="all";selectedTransactionIds.clear();
@@ -164,6 +176,31 @@ document.getElementById("back").onclick=()=>show("Accounts");
 renderRegister();
 }
 
+function renderAllTransactions(){
+ activeAccount=null;selectedTransactionIds.clear();
+ const container=document.getElementById("accountContent");container.replaceChildren();
+ document.getElementById("pageTitle").textContent="Transactions";
+ document.getElementById("pageText").textContent="All accounts · sample transactions only.";
+ const add=addText(container,"button","add-transaction","+ Add Transaction");add.type="button";add.onclick=()=>editTransaction();
+ const filter=document.createElement("input");filter.type="search";filter.className="all-search";filter.placeholder="Search payee, account or category…";filter.setAttribute("aria-label","Search all transactions");container.append(filter);
+ const list=addText(container,"div","all-transactions","");
+ function populate(){
+   list.replaceChildren();const query=filter.value.trim().toLowerCase();
+   const tx=sampleTransactions.filter(t=>[t.payee,t.account,t.category,t.date,...(t.splits||[]).map(s=>s.category)].some(v=>v.toLowerCase().includes(query))).sort((a,b)=>b.date.localeCompare(a.date));
+   addText(list,"p","note",tx.length+" transaction(s) across all accounts.");
+   for(const t of tx){
+     const row=addText(list,"article","transaction","");
+     const top=addText(row,"div","transaction-top","");
+     addText(top,"strong","",t.payee);addText(top,"strong","amount",money(t.amount));
+     addText(row,"div","transaction-meta",t.date+" · "+t.account+" · "+t.category);
+     if(t.splits)for(const s of t.splits)addText(row,"div","transaction-meta","↳ "+s.category+": "+money(s.amount));
+     if(!t.approved)addText(row,"div","needs-approval","● Needs approval");
+     const edit=addText(row,"button","edit-transaction","Edit");edit.type="button";edit.onclick=()=>editTransaction(t);
+   }
+ }
+ filter.oninput=populate;populate();
+ addText(container,"p","note","Prototype: changes reset when the page reloads.");
+}
 const descriptions={
 Accounts:"Account balances and individual account transaction registers will appear here.",
 Transactions:"Search, add, and manage transactions here.",
@@ -176,7 +213,7 @@ function show(page){
 const home=!page;
 document.getElementById("home").hidden=!home;
 document.getElementById("detail").hidden=home;
-if(!home){document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":descriptions[page]||"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();document.getElementById("back").textContent="← Home";document.getElementById("back").onclick=()=>show(null);}
+if(!home){document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":descriptions[page]||"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();document.getElementById("back").textContent="← Home";document.getElementById("back").onclick=()=>show(null);}
 }
 document.querySelectorAll("[data-page]").forEach(button=>button.addEventListener("click",()=>show(button.dataset.page)));
 document.getElementById("back").addEventListener("click",()=>show(null));
