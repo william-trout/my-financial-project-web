@@ -3,7 +3,7 @@
 window.TransactionEditor=(()=>{
 function attachAutocomplete(input,kind,accounts=[],sourceAccount=()=>"",onPick=()=>{}){
  const lookup=window.TransactionLookups;
- const wrap=input.parentElement;wrap.classList.add("autocomplete-field");
+ const wrap=input.closest(".clearable-input")?.parentElement||input.parentElement;wrap.classList.add("autocomplete-field");
  input.setAttribute("autocomplete","off");input.setAttribute("role","combobox");input.setAttribute("aria-autocomplete","list");
  const list=document.createElement("div");list.className="autocomplete-results";list.setAttribute("role","listbox");list.hidden=true;wrap.append(list);
  let picked=kind==="category"?lookup.findCategory(input.value)?.name||"":input.value;
@@ -78,7 +78,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  function updateRequirements(){
  const budget=accounts.find(a=>a.name===account.value)?.onBudget===true;
  const transfer=!!accountForPayee(payee.value)&&!splitCheck.checked;
- const categoryField=category.closest("label");categoryField.hidden=!budget||splitCheck.checked;
+ const categoryField=category.closest("label");categoryField.hidden=splitCheck.checked;
  splitArea.hidden=!splitCheck.checked;
  splitToggle.hidden=false;
  category.required=false;
