@@ -3,20 +3,28 @@ let liveGrids=[];
 function destroyGrids(){for(const g of liveGrids)g.destroy();liveGrids=[];}
 function gridButton(title,fn){const b=document.createElement("button");b.type="button";b.textContent=title;b.onclick=fn;return b;}
 function makeGrid(parent,key,data,columns,sorter){
+ const toolbar=addText(parent,"div","grid-toolbar","");
+ const dialog=document.createElement("dialog");dialog.className="grid-columns-dialog";parent.append(dialog);
+ const storageKey="financial-ag-grid-v2-"+key;let saved=null;try{saved=JSON.parse(localStorage.getItem(storageKey)||"null");}catch(e){}
+ let ready=false,resetting=false;
  const status=addText(parent,"div","grid-diagnostic","AG Grid: "+data.length+" input records; waiting for layout.");
  const host=addText(parent,"div","financial-grid ag-theme-quartz","");
  host.style.height=key==="accounts"?Math.min(340,85+data.length*45)+"px":"55vh";
  let api=null,cancelled=false;
- liveGrids.push({destroy:()=>{cancelled=true;if(api)api.destroy();}});
+ liveGrids.push({destroy:()=>{cancelled=true;if(api)api.destroy();dialog.remove();}});
  requestAnimationFrame(()=>{
  if(cancelled||!host.isConnected)return;
  try{
  if(!window.agGrid||typeof window.agGrid.createGrid!=="function")throw new Error("AG Grid library did not load");
- const defs=columns.filter(c=>!c.locked).map(c=>({field:c.field,headerName:c.title,width:c.width}));
+ const defs=columns.filter(c=>!c.locked).map(c=>({field:c.field,headerName:c.title,width:c.width,minWidth:65,resizable:true,sort:sorter?.column===c.field?sorter.dir:undefined}));
  const report=e=>{status.textContent="AG Grid: "+data.length+" input records; "+e.api.getDisplayedRowCount()+" displayed rows; container "+host.clientWidth+" × "+host.clientHeight+" px.";};
- api=window.agGrid.createGrid(host,{theme:"legacy",columnDefs:defs,rowData:data,defaultColDef:{sortable:true,resizable:true},onGridReady:report,onFirstDataRendered:report,onModelUpdated:report});
+ api=window.agGrid.createGrid(host,{theme:"legacy",columnDefs:defs,rowData:data,defaultColDef:{sortable:true,resizable:true},onGridReady:report,onFirstDataRendered:e=>{report(e);if(saved)e.api.applyColumnState({state:saved,applyOrder:true});else e.api.autoSizeAllColumns();ready=true;},onModelUpdated:report,onColumnResized:e=>{if(e.finished)save();},onColumnMoved:e=>{if(e.finished)save();},onColumnVisible:save,onSortChanged:save});
  if(!api)throw new Error("createGrid returned no API");
  report({api});
+ function save(){if(!ready||resetting||!api)return;try{localStorage.setItem(storageKey,JSON.stringify(api.getColumnState()));}catch(e){}}
+ function panel(){dialog.replaceChildren();addText(dialog,"h3","","Configure columns");const list=addText(dialog,"div","grid-column-list","");const state=api.getColumnState();state.forEach((c,i)=>{const row=addText(list,"div","grid-column-option","");const label=addText(row,"label","","");const check=document.createElement("input");check.type="checkbox";check.checked=!c.hide;check.onchange=()=>{api.setColumnsVisible([c.colId],check.checked);save();};label.append(check,document.createTextNode(" "+defs.find(d=>d.field===c.colId).headerName));const width=document.createElement("input");width.type="number";width.min="65";width.max="1500";width.value=c.width;width.style.width="72px";width.setAttribute("aria-label","Column width in pixels");width.onchange=()=>{const n=Number(width.value);if(Number.isFinite(n)&&n>=65&&n<=1500){api.setColumnWidths([{key:c.colId,newWidth:n}]);save();}};function move(j){const s=api.getColumnState();[s[i],s[j]]=[s[j],s[i]];api.applyColumnState({state:s,applyOrder:true});save();panel();}const up=gridButton("↑",()=>move(i-1));up.disabled=i===0;const down=gridButton("↓",()=>move(i+1));down.disabled=i===state.length-1;row.append(width,up,down);});dialog.append(gridButton("Reset defaults",()=>{resetting=true;api.resetColumnState();api.autoSizeAllColumns();if(data.length)api.ensureIndexVisible(0,"top");try{localStorage.removeItem(storageKey);}catch(e){}resetting=false;panel();}),gridButton("Done",()=>dialog.close()));}
+ toolbar.append(gridButton("Columns",()=>{panel();dialog.showModal();}));
+
  }catch(error){status.textContent="AG Grid error: "+error.message+" ("+data.length+" input records)";console.error(error);}
  });
  return null;
