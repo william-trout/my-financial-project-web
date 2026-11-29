@@ -112,7 +112,7 @@ async function saveTransaction(next,old){if(window.MFPRealData){await window.MFP
  if(activeAccount){selectedMonth=next.date.slice(0,7);registerSearch="";registerCategory="all";renderRegister();}
  else renderAllTransactions();
 }
-function editTransaction(t=null,defaultAccount=null){if(window.MFPRealData&&t&&(t.splits?.length||t.reconciled)){alert("Splits and reconciled transactions are protected for now.");return;}
+function editTransaction(t=null,defaultAccount=null){if(window.MFPRealData&&t&&(t.splits?.length||t.splitCounterpart||t.reconciled)){alert("Existing splits, split counterparts and reconciled transactions are protected for now.");return;}
  TransactionEditor.open({transaction:t,accounts:accountsInDisplayOrder(),transactions:sampleTransactions,defaultAccount:defaultAccount||activeAccount?.name,onSave:saveTransaction,onDelete:window.MFPRealData?t=>window.MFPInstalledDatabase.ordinaryTransaction(null,t,true):null});
 }
 const baseDate="2026-10-01";
