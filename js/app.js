@@ -270,7 +270,7 @@ function renderAllTransactions(){
  const search=document.createElement("input");search.type="search";search.value=allSearch;search.placeholder="Payee, account, category, amount…";search.setAttribute("aria-label","Search all transactions");field("Search transactions",search);clearableInput(search);
  const category=document.createElement("select");category.setAttribute("aria-label","Filter by category");
  const cats=[...new Set(sampleTransactions.flatMap(t=>t.splits?t.splits.map(s=>s.category):[t.category]).filter(c=>c&&c!=="Split"&&TransactionLookups.isVisibleCategory(c)))].sort();
- for(const value of ["all",...cats]){const o=document.createElement("option");o.value=value;o.textContent=value==="all"?"All categories":categoryLabel(value);category.append(o);}category.value=allCategory;field("Category",category);
+ for(const value of ["all",...cats]){const o=document.createElement("option");o.value=value;o.textContent=value==="all"?"All categories":categoryLabel(value);category.append(o);}category.value=allCategory;field("Category",category);customCategoryPicker(category);
  const status=document.createElement("select");status.setAttribute("aria-label","Filter by transaction status");
  for(const [value,label] of [["all","All statuses"],["unapproved","Needs approval"],["invalid","Invalid category"],["cleared-or-reconciled","Cleared or reconciled"],["uncleared","Uncleared"],["cleared","Cleared"],["reconciled","Reconciled"]]){const o=document.createElement("option");o.value=value;o.textContent=label;status.append(o);}status.value=allStatus;field("Status",status);
  const accountFilter=addText(panel,"fieldset","account-filter-list","");
