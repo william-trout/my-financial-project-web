@@ -230,9 +230,10 @@ const targets=sampleTransactions.filter(t=>selectedTransactionIds.has(t.id));
 for(const t of targets)t.approved=true;
 selectedTransactionIds.clear();renderRegister();
 };
-deleteAction.onclick=()=>{
+deleteAction.onclick=async()=>{
 const targets=sampleTransactions.filter(t=>selectedTransactionIds.has(t.id));
 if(!targets.length)return;
+if(window.MFPRealData){if(!confirm("Delete "+targets.length+" selected transaction(s), including any linked transfers? You can Undo this operation."))return;deleteAction.disabled=true;try{await window.MFPInstalledDatabase.deleteSelectedTransactions(targets.map(t=>t.id));selectedTransactionIds.clear();}catch(e){alert("Delete failed: "+e.message);deleteAction.disabled=false;}return;}
 const total=targets.reduce((sum,t)=>sum+t.amount,0);
 if(!confirm("Delete "+targets.length+" selected sample transaction(s)? This will change their account balances by "+money(-total)+". This action cannot be undone in this session."))return;
 for(const t of targets){const i=sampleTransactions.indexOf(t);if(i!==-1)sampleTransactions.splice(i,1);const account=sampleAccounts.find(a=>a.name===t.account);if(account)account.balance-=t.amount;}
@@ -244,7 +245,7 @@ if(!visible.length)addText(container,"p","note","No matching sample transactions
 let running=beginning;const balances=new Map();for(const t of periodTx){running+=t.amount;balances.set(t.id,running);}transactionGrid(container,"register",visible,{refresh:refreshSelection,balances,sort:registerSort,searchButton:filterButton,sortSelect:sort});
 refreshSelection();
 const addButton=addText(container,"button","add-transaction register-add-bottom","+ Add Transaction");addButton.type="button";addButton.onclick=()=>editTransaction(null,account.name);
-addText(container,"p","note","Demo only: adding, editing, bulk actions and deletions are temporary and reset when the page reloads. Nothing is saved to a financial database.");
+if(!window.MFPRealData)addText(container,"p","note","Demo only: changes reset when the page reloads.");
 }
 function showRegister(account,fromHistory=false){if(!fromHistory)history.pushState({screen:"register",account:account.name},"","#account="+encodeURIComponent(account.name));
 activeAccount=account;selectedMonth="2026-11";registerSearch="";registerSort="date-asc";registerCategory="all";registerStatus="all";registerFilterOpen=false;selectedTransactionIds.clear();
