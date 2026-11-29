@@ -128,24 +128,37 @@ const id=t=>/INT/i.test(cols(t).find(c=>c.name==="entity_id")?.type||"")?q("SELE
 const row=old?q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[old.id])[0]:null;
 if(old&&!row)throw Error("Transaction not found");
 if(row&&q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_split_transfers'").length&&q("SELECT 1 FROM mfp_split_transfers WHERE counterpart_id=?",[old.id]).length)throw Error("Split transfer counterpart is protected; edit the parent split.");
-if(row&&(q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[old.id]).length||/reconciled/i.test(row.cleared||"")))throw Error("Transfers, splits and reconciled transactions are protected for now.");
+if(row&&/reconciled/i.test(row.cleared||""))throw Error("Reconciled transactions cannot be edited.");
 const linked=row?.transfer_transaction_id?q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[row.transfer_transaction_id])[0]:null;
 if(row?.target_account_id&&(!linked||linked.transfer_transaction_id!==row.entity_id||linked.account_id!==row.target_account_id||linked.target_account_id!==row.account_id||Math.round((linked.amount_milliunits+row.amount_milliunits)*100)!==0||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[linked.entity_id]).length))throw Error("Split or inconsistent transfer link; no changes saved.");
 if(linked&&/reconciled/i.test(linked.cleared||""))throw Error("The other side is reconciled.");
 if(remove){db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[old.id]);if(linked)db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[linked.entity_id]);return;}
 if(next?.splits?.length){
- if(row)throw Error("Editing existing split transactions is not enabled yet.");
+ if(row&&/reconciled/i.test(row.cleared||""))throw Error("Reconciled splits cannot be edited.");
+ if(row&&row.account_id!==q("SELECT entity_id FROM accounts WHERE name=?",[next.account])[0]?.entity_id)throw Error("Changing the source account of an existing split is not supported.");
+ if(row){
+  const existing=q("SELECT * FROM transaction_splits WHERE parent_transaction_id=?",[row.entity_id]);
+  if(!existing.length)throw Error("Cannot convert an ordinary transaction into a split yet.");
+  if(existing.reduce((n,l)=>n+Math.round(Number(l.amount_milliunits)*100),0)!==Math.round(Number(row.amount_milliunits)*100))throw Error("Existing split total mismatch.");
+  const hasLinks=q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_split_transfers'").length>0;
+  for(const line of existing){
+   const link=hasLinks?q("SELECT * FROM mfp_split_transfers WHERE split_id=?",[line.entity_id])[0]:null;
+   if(link){const other=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[link.counterpart_id])[0];if(!other||other.account_id!==link.target_account_id||Math.round((Number(other.amount_milliunits)+Number(line.amount_milliunits))*100)!==0)throw Error("Existing split transfer linkage mismatch.");if(/reconciled/i.test(other.cleared||""))throw Error("Receiving split transfer is reconciled.");db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[other.entity_id]);db.run("DELETE FROM mfp_split_transfers WHERE split_id=?",[line.entity_id]);}
+   db.run("DELETE FROM transaction_splits WHERE entity_id=?",[line.entity_id]);
+  }
+ }
  const account=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.account])[0];
  if(!account||!next.payee?.trim()||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(next.date))throw Error("Invalid split transaction.");
  const cents=n=>Math.round(Number(n)*100);
  if(next.splits.reduce((n,line)=>n+cents(line.amount),0)!==cents(next.amount))throw Error("Split total does not match transaction amount.");
  const payeeName=next.payee.trim();let payee=q("SELECT entity_id FROM payees WHERE name=? COLLATE NOCASE",[payeeName])[0]?.entity_id;
  if(!payee){payee=id("payees");insert("payees",{entity_id:payee,name:payeeName});}
- const parent=id("transactions"),saved=[];
+ const parent=row?.entity_id||id("transactions"),saved=[];
  const cats=q("SELECT * FROM categories WHERE COALESCE(deleted,0)=0");
  const groupNames=new Map(q("SELECT * FROM category_groups").map(g=>[g.entity_id,g.name]));
  const resolveCategory=name=>{const found=cats.filter(c=>{const g=groupNames.get(c.group_id)||"";return (g&&g!==c.name?g+" → "+c.name:c.name)===name||c.name===name;});if(found.length!==1)throw Error("Select an existing, unambiguous category for each split: "+name);return found[0].entity_id;};
- insert("transactions",{entity_id:parent,account_id:account.entity_id,payee_id:payee,category_id:null,amount_milliunits:next.amount,txn_date:next.date,cleared:next.cleared?"Cleared":"Uncleared",accepted:Number(next.approved),deleted:0});
+ if(row)db.run("UPDATE transactions SET payee_id=?,category_id=NULL,amount_milliunits=?,txn_date=?,cleared=?,accepted=? WHERE entity_id=?",[payee,next.amount,next.date,next.cleared?"Cleared":"Uncleared",Number(next.approved),parent]);
+ else insert("transactions",{entity_id:parent,account_id:account.entity_id,payee_id:payee,category_id:null,amount_milliunits:next.amount,txn_date:next.date,cleared:next.cleared?"Cleared":"Uncleared",accepted:Number(next.approved),deleted:0});
  db.run("CREATE TABLE IF NOT EXISTS mfp_split_transfers (split_id TEXT PRIMARY KEY, counterpart_id TEXT NOT NULL, target_account_id TEXT NOT NULL)");
  for(const line of next.splits){
   if(!Number.isFinite(line.amount)||!line.amount)throw Error("Split lines require a nonzero amount.");
