@@ -78,7 +78,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  function updateRequirements(){
  const budget=accounts.find(a=>a.name===account.value)?.onBudget===true;
  const transfer=!!accountForPayee(payee.value)&&!splitCheck.checked;
- const categoryField=category.closest("label");categoryField.hidden=!budget||transfer||splitCheck.checked;
+ const categoryField=category.closest("label");categoryField.hidden=!budget||splitCheck.checked;
  splitArea.hidden=!splitCheck.checked;
  splitToggle.hidden=false;
  category.required=false;
