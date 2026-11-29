@@ -99,5 +99,8 @@ const transactions=rows("SELECT entity_id AS id,account_id,category_id,payee_id,
 return {categoryNames:[...new Set(categories.values())],visibleCategoryNames:[...categoryVisible],accounts:accounts.map(a=>({name:a.name,type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,balance:byBalance.get(a.id)||0})),transactions};
 }finally{db.close();}}
 window.MFPInstalledDatabase={getFile,inspect,loadRecords,commitWorkingCopy};
+async function refreshCurrentVersion(){let banner=document.getElementById("mfp-current-version");if(!banner){banner=document.createElement("div");banner.id="mfp-current-version";banner.style.cssText="padding:8px 12px;font-size:13px;overflow-wrap:anywhere;background:#e8eff5;color:#173852";const detail=document.getElementById("detail");if(!detail)return;detail.parentNode.insertBefore(banner,detail);}try{const filename=await getFilename(),version=await getVersion();banner.textContent="Current database: "+(version||filename||"No recorded filename");}catch(e){banner.textContent="Current database: unavailable";}}
+window.addEventListener("mfp-database-installed",refreshCurrentVersion);
+document.addEventListener("DOMContentLoaded",refreshCurrentVersion);
 const observer=new MutationObserver(()=>installPanel());document.addEventListener("DOMContentLoaded",()=>{observer.observe(document.getElementById("detail"),{subtree:true,childList:true,characterData:true});installPanel();});
 })();
