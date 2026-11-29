@@ -111,3 +111,10 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 .editor-split-line>.split-amount-wrap{grid-column:2;min-width:0}
 .editor-split-line>.split-amount-wrap input{width:100%;min-width:0}
 .editor-split-line .clearable-input{min-width:0}
+
+/* Keep category input structurally separate from its autocomplete suggestions. */
+.transaction-form .category-editor-field{display:grid;gap:5px;font-size:.9rem;font-weight:600;min-width:0}
+.transaction-form .category-editor-field>label{display:block}
+.transaction-form .category-editor-field>.clearable-input{display:block}
+.transaction-form .category-editor-field .autocomplete-results{position:relative;display:block;font-weight:400}
+.transaction-form .category-editor-field .autocomplete-results[hidden]{display:none!important}
