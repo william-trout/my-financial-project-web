@@ -121,3 +121,20 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 
 /* Limit checkbox hit area to the checkbox and its text, not the full editor width. */
 .transaction-form>label.editor-check{display:inline-flex;justify-self:start;align-self:start;width:max-content;max-width:100%;cursor:pointer}
+
+/* Version 40: inline calculator for transaction and split dollar amounts. */
+.amount-input-tools{display:flex;align-items:stretch;gap:5px;min-width:0;width:100%}
+.amount-input-tools>.clearable-input{flex:1 1 auto;min-width:0}
+.amount-input-tools>.clearable-input input{min-width:0}
+.amount-calculator-button{flex:0 0 34px;width:34px;min-height:39px;border:1px solid #aab7c5;border-radius:7px;background:#eef4fa;color:#173a59;font-size:23px;line-height:1;cursor:pointer}
+.amount-calculator-overlay{position:fixed;inset:0;z-index:1200;background:#102b4280;display:flex;align-items:center;justify-content:center;padding:16px}
+.amount-calculator{width:min(100%,340px);max-height:calc(100dvh - 32px);overflow:auto;background:white;border-radius:14px;padding:17px;box-shadow:0 12px 40px #102b4260}
+.amount-calculator>strong{display:block;font-size:1.1rem;margin-bottom:10px}
+.calculator-expression{height:20px;text-align:right;color:#617487;font-size:.85rem}
+.calculator-display{display:block;min-height:52px;margin:3px 0 12px;padding:7px 10px;text-align:right;border:1px solid #b9cbd8;border-radius:8px;background:#f7f9fc;color:#173a59;font-size:1.65rem;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.calculator-display.calculator-error{color:#b42318}
+.calculator-keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.calculator-key{min-height:46px;padding:5px;border:1px solid #c7d7e3;border-radius:8px;background:white;color:#173a59;font-size:1.25rem;cursor:pointer}
+.calculator-operator{background:#e8f0f7;font-weight:700}
+.calculator-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:14px}
+.calculator-actions button{min-width:85px}
