@@ -16,7 +16,7 @@ function attachAutocomplete(input,kind,accounts=[],sourceAccount=()=>"",onPick=(
  const regular=lookup.payeeMatches(input.value).filter(p=>!accounts.some(a=>a.name.toLocaleLowerCase()===p.toLocaleLowerCase()));
  const accountOptions=accounts.filter(a=>a.name!==sourceAccount()&&(!q||a.name.toLocaleLowerCase().includes(q))).map(a=>({name:a.name,account:true}));
  return [...regular,...accountOptions];}
- function choose(value){input.value=typeof value==="string"?value:value.name;picked=input.value;list.hidden=true;input.setAttribute("aria-expanded","false");onPick(value);input.dispatchEvent(new Event("change",{bubbles:true}));}
+ function choose(value){input.value=typeof value==="string"?value:value.account&&kind==="split"?"Transfer : "+value.name:value.key||value.name;picked=input.value;list.hidden=true;input.setAttribute("aria-expanded","false");onPick(value);input.dispatchEvent(new Event("change",{bubbles:true}));}
  function update(){
    const results=matches();list.replaceChildren();
    for(const item of results){const option=document.createElement("button");option.type="button";option.className="autocomplete-option";option.setAttribute("role","option");option.textContent=kind==="payee"?(typeof item==="string"?item:"Transfer → "+item.name):kind==="split"?(item.account?"Transfer → "+item.name:item.key):item.key;option.addEventListener("pointerdown",e=>e.preventDefault());option.onclick=()=>choose(item);list.append(option);}
@@ -86,12 +86,12 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  for(const a of accounts){const opt=document.createElement("option");opt.value=a.name;opt.textContent=a.name;account.append(opt);}
  account.value=transaction?.account||defaultAccount||accounts[0]?.name||"";accountWrap.append(account);form.append(accountWrap);
  const date=field("Date","date",transaction?.date||new Date().toLocaleDateString("en-CA"),true);
- const payee=field("Payee","text",transaction?.transferTo||transaction?.payee||"",true);
- attachAutocomplete(payee,"payee",accounts,()=>account.value);
- const category=field("Category","text",transaction?.splits?"":transaction?.category||"",false);
+ const payee=field("Payee","text",transaction?.payee||"",true);
+ attachAutocomplete(payee,"payee");
+ const category=field("Category","text",transaction?.splits?"":transaction?.transferTo?"Transfer : "+transaction.transferTo:transaction?.category||"",false);
  // Use a non-label container so tapping autocomplete suggestions cannot activate the field label.
  const categoryField=category.closest("label");const categoryTitle=document.createElement("label");categoryTitle.textContent="Category";category.id="transaction-category-input";categoryTitle.htmlFor=category.id;categoryField.replaceChild(categoryTitle,categoryField.firstChild);const categoryContainer=document.createElement("div");categoryContainer.className="category-editor-field";categoryField.replaceWith(categoryContainer);categoryContainer.append(categoryTitle,categoryField.querySelector(".clearable-input"));
- const categoryAutocomplete=attachAutocomplete(category,"category");
+ const categoryAutocomplete=attachAutocomplete(category,"split",accounts,()=>account.value);
  const amountWrap=document.createElement("div");amountWrap.className="editor-amount-row";const amountLabel=document.createElement("label");amountLabel.textContent="Amount";const amount=document.createElement("input");amount.type="number";amount.step="0.01";amount.min="0";amount.inputMode="decimal";amount.required=true;amount.placeholder="0.00";amount.value=transaction?Math.abs(transaction.amount).toFixed(2):"";amountLabel.append(amount);makeClearable(amount);addAmountCalculator(amount);const directionLabel=document.createElement("label");directionLabel.textContent="Transaction";const direction=document.createElement("select");direction.setAttribute("aria-label","Transaction direction");directionLabel.append(direction);amountWrap.append(amountLabel,directionLabel);form.append(amountWrap);
 function updateDirection(reset=false){const credit=accounts.find(a=>a.name===account.value)?.type==="credit";const previous=reset?"out":direction.value||(transaction?.amount>=0?"in":"out");direction.replaceChildren();for(const [value,label] of [["out",credit?"Purchase":"Expense"],["in",credit?"Payment":"Deposit"]]){const opt=document.createElement("option");opt.value=value;opt.textContent=label;direction.append(opt);}direction.value=previous;}updateDirection();
  const approvedWrap=document.createElement("label");approvedWrap.className="editor-check";
@@ -118,7 +118,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  for(const s of transaction?.splits||[])splitLine(s.category||"",Math.abs(s.amount),s.type==="transfer"||s.transferTo?"transfer":"regular",s.transferTo||"",s.payee||"");
  function updateRequirements(){
  const budget=accounts.find(a=>a.name===account.value)?.onBudget===true;
- const transfer=!!accountForPayee(payee.value)&&!splitCheck.checked;
+ const transfer=!!accountForPayee(category.value)&&!splitCheck.checked;
  categoryContainer.hidden=splitCheck.checked;
  splitArea.hidden=!splitCheck.checked;
  splitToggle.hidden=false;
@@ -132,7 +132,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  const warning=document.createElement("p");warning.className="category-warning";warning.setAttribute("role","status");form.append(warning);
  function showCategoryWarning(){
  const budget=accounts.find(a=>a.name===account.value)?.onBudget;
- if(!budget||(!splitCheck.checked&&accountForPayee(payee.value))){warning.textContent="";category.removeAttribute("aria-invalid");return;}
+ if(!budget||(!splitCheck.checked&&accountForPayee(category.value))){warning.textContent="";category.removeAttribute("aria-invalid");return;}
  const splits=splitCheck.checked?[...splitArea.querySelectorAll(".editor-split-line")].map(line=>{
  const name=line.querySelector('input[aria-label="Split category or account"]').value;
  return accountForPayee(name)?{type:"transfer",transferTo:accountForPayee(name).name}:{category:name};
@@ -177,11 +177,11 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
      if(sum!==cents){error.textContent="Split amounts must add up to "+(cents/100).toFixed(2)+".";return;}
      next.category="Split";next.splits=splits;
    }else{
-     const dest=accountForPayee(next.payee);
+     const dest=/^transfer\s*:/i.test(next.category||"")?accountForPayee(next.category):null;
      if(dest){next.type="transfer";next.transferTo=dest.name;next.category="";}
      
    }
-   save.disabled=cancel.disabled=true;try{await onSave(next,transaction);if(!accountForPayee(next.payee))window.TransactionLookups.addPayee(next.payee);close();}catch(e){error.textContent=e.message;}finally{save.disabled=cancel.disabled=false;}
+   save.disabled=cancel.disabled=true;try{await onSave(next,transaction);window.TransactionLookups.addPayee(next.payee);close();}catch(e){error.textContent=e.message;}finally{save.disabled=cancel.disabled=false;}
  };
  overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay,()=>{document.removeEventListener("keydown",onKey);onCancel?.();});document.addEventListener("keydown",onKey);
  payee.focus();
