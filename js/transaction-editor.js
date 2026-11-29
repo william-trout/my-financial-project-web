@@ -29,6 +29,7 @@ function attachAutocomplete(input,kind,accounts=[],sourceAccount=()=>"",onPick=(
  list.addEventListener("keydown",e=>{if(e.key==="Escape"){list.hidden=true;input.focus();}});
  return {valid:()=>kind!=="category"||!!lookup.findCategory(input.value),selected:()=>picked};
 }
+function makeClearable(input){if(input.dataset.clearable)return;input.dataset.clearable="true";const parent=input.parentNode;const wrap=document.createElement("span");wrap.className="clearable-input";parent.insertBefore(wrap,input);wrap.append(input);const button=document.createElement("button");button.type="button";button.className="clear-input-button";button.textContent="×";button.setAttribute("aria-label","Clear "+(input.getAttribute("aria-label")||input.placeholder||"field"));wrap.append(button);const update=()=>{button.hidden=!input.value;};button.onclick=()=>{input.value="";input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));input.focus();update();};input.addEventListener("input",update);input.addEventListener("change",update);update();}
 function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCancel}){
  const existing=document.getElementById("transaction-editor-overlay");if(existing)existing.remove();
  const overlay=document.createElement("div");overlay.className="editor-overlay";overlay.id="transaction-editor-overlay";
@@ -39,7 +40,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
    const wrap=document.createElement("label");wrap.textContent=label;
    const input=document.createElement("input");input.type=type;input.value=value??"";input.required=required;
    if(type==="number"){input.step="0.01";input.inputMode="decimal";}
-   wrap.append(input);form.append(wrap);return input;
+   wrap.append(input);form.append(wrap);if(type==="text"||type==="number")makeClearable(input);return input;
  }
  const accountWrap=document.createElement("label");accountWrap.textContent="Account";
  const account=document.createElement("select");account.required=true;
@@ -50,7 +51,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  attachAutocomplete(payee,"payee",accounts,()=>account.value);
  const category=field("Category","text",transaction?.splits?"":transaction?.category||"",false);
  const categoryAutocomplete=attachAutocomplete(category,"category");
- const amountWrap=document.createElement("div");amountWrap.className="editor-amount-row";const amountLabel=document.createElement("label");amountLabel.textContent="Amount";const amount=document.createElement("input");amount.type="number";amount.step="0.01";amount.min="0";amount.inputMode="decimal";amount.required=true;amount.placeholder="0.00";amount.value=transaction?Math.abs(transaction.amount).toFixed(2):"";amountLabel.append(amount);const directionLabel=document.createElement("label");directionLabel.textContent="Transaction";const direction=document.createElement("select");direction.setAttribute("aria-label","Transaction direction");directionLabel.append(direction);amountWrap.append(amountLabel,directionLabel);form.append(amountWrap);
+ const amountWrap=document.createElement("div");amountWrap.className="editor-amount-row";const amountLabel=document.createElement("label");amountLabel.textContent="Amount";const amount=document.createElement("input");amount.type="number";amount.step="0.01";amount.min="0";amount.inputMode="decimal";amount.required=true;amount.placeholder="0.00";amount.value=transaction?Math.abs(transaction.amount).toFixed(2):"";amountLabel.append(amount);makeClearable(amount);const directionLabel=document.createElement("label");directionLabel.textContent="Transaction";const direction=document.createElement("select");direction.setAttribute("aria-label","Transaction direction");directionLabel.append(direction);amountWrap.append(amountLabel,directionLabel);form.append(amountWrap);
 function updateDirection(reset=false){const credit=accounts.find(a=>a.name===account.value)?.type==="credit";const previous=reset?"out":direction.value||(transaction?.amount>=0?"in":"out");direction.replaceChildren();for(const [value,label] of [["out",credit?"Purchase":"Expense"],["in",credit?"Payment":"Deposit"]]){const opt=document.createElement("option");opt.value=value;opt.textContent=label;direction.append(opt);}direction.value=previous;}updateDirection();
  const approvedWrap=document.createElement("label");approvedWrap.className="editor-check";
  const approved=document.createElement("input");approved.type="checkbox";approved.checked=transaction?.approved??true;
@@ -66,7 +67,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  recipient.value=kind==="transfer"?destination:cat;
  const amountInput=document.createElement("input");amountInput.type="number";amountInput.step="0.01";amountInput.inputMode="decimal";amountInput.placeholder="Amount";amountInput.setAttribute("aria-label","Split amount");amountInput.value=amt;
  const remove=document.createElement("button");remove.type="button";remove.textContent="×";remove.setAttribute("aria-label","Remove split");remove.onclick=()=>{line.remove();showCategoryWarning();};
- const payeeWrap=document.createElement("div");payeeWrap.className="split-payee-wrap";payeeWrap.append(payeeInput);const categoryWrap=document.createElement("div");categoryWrap.className="split-category-wrap";categoryWrap.append(recipient);line.append(payeeWrap,categoryWrap,amountInput,remove);splitArea.insertBefore(line,addSplit);
+ const payeeWrap=document.createElement("div");payeeWrap.className="split-payee-wrap";payeeWrap.append(payeeInput);const categoryWrap=document.createElement("div");categoryWrap.className="split-category-wrap";categoryWrap.append(recipient);const amountWrap=document.createElement("div");amountWrap.className="split-amount-wrap";amountWrap.append(amountInput);line.append(payeeWrap,categoryWrap,amountWrap,remove);makeClearable(payeeInput);makeClearable(recipient);makeClearable(amountInput);splitArea.insertBefore(line,addSplit);
  attachAutocomplete(payeeInput,"payee",accounts,()=>account.value);attachAutocomplete(recipient,"split",accounts,()=>account.value,()=>showCategoryWarning());
  recipient.addEventListener("input",showCategoryWarning);
  return line;
@@ -77,7 +78,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  function updateRequirements(){
  const budget=accounts.find(a=>a.name===account.value)?.onBudget===true;
  const transfer=!!accountForPayee(payee.value)&&!splitCheck.checked;
- category.parentElement.hidden=!budget||transfer||splitCheck.checked;
+ category.closest("label").hidden=!budget||transfer||splitCheck.checked;
  splitArea.hidden=!splitCheck.checked;
  splitToggle.hidden=false;
  category.required=false;
