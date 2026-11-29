@@ -91,3 +91,7 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 .register-filter-panel select[aria-label="Filter by category"]{font-size:.78rem;line-height:1.2;padding:7px 5px;letter-spacing:-.01em}
 .transaction-identity input[type="checkbox"]{width:15px;height:15px;min-width:15px;flex-shrink:0}
 @media(max-width:480px){.register-filter-panel select[aria-label="Filter by category"]{font-size:.75rem}}
+
+/* Match Search category dropdown to transaction category autocomplete. Explicit font size overrides inherited label styles. */
+.register-filter-panel select[aria-label="Filter by category"],.register-filter-panel select[aria-label="Filter by category"] option,.autocomplete-results .autocomplete-option{font-family:inherit;font-size:13px;line-height:1.3;font-weight:400;letter-spacing:normal}
+.register-filter-panel select[aria-label="Filter by category"]{width:100%;padding:8px 5px}
