@@ -28,11 +28,21 @@ const categories=new Map(categoryRows.map(r=>{
  const name=r.name||"";
  return [r.entity_id??r.id,groupName&&groupName!==name?groupName+" → "+name:name];
 }));
+const categoryVisible=new Set(categoryRows.filter(r=>{
+ const hidden=r.hidden??r.is_hidden??r.isHidden??0;
+ const deleted=r.deleted??r.is_deleted??r.isDeleted??0;
+ const parentId=r.parent_category_id??r.parent_id??r.master_category_id??r.category_group_id??r.group_id;
+ const parent=groupRows.find(g=>(g.entity_id??g.id)===parentId)||categoryRows.find(g=>(g.entity_id??g.id)===parentId);
+ const parentHidden=parent?(parent.hidden??parent.is_hidden??parent.isHidden??0):0;
+ const parentDeleted=parent?(parent.deleted??parent.is_deleted??parent.isDeleted??0):0;
+ const active=v=>v===true||v===1||String(v).toLowerCase()==="true";
+ return !active(hidden)&&!active(deleted)&&!active(parentHidden)&&!active(parentDeleted);
+}).map(r=>categories.get(r.entity_id??r.id)).filter(Boolean));
 const payees=new Map(rows("SELECT entity_id,name FROM payees").map(r=>[r.entity_id,r.name]));
 const splits=new Map();
 for(const r of rows("SELECT parent_transaction_id,category_id,amount_milliunits FROM transaction_splits")){if(!splits.has(r.parent_transaction_id))splits.set(r.parent_transaction_id,[]);splits.get(r.parent_transaction_id).push({category:categories.get(r.category_id)||"",amount:r.amount_milliunits});}
 const transactions=rows("SELECT entity_id AS id,account_id,category_id,payee_id,amount_milliunits,txn_date,cleared,accepted,target_account_id FROM transactions WHERE COALESCE(deleted,0)=0").filter(r=>byAccount.has(r.account_id)).map(r=>({id:r.id,account:byAccount.get(r.account_id),date:r.txn_date,payee:payees.get(r.payee_id)||"",category:categories.get(r.category_id)||"",amount:r.amount_milliunits,approved:r.accepted===1,cleared:/cleared|reconciled/i.test(r.cleared||""),reconciled:/reconciled/i.test(r.cleared||""),transferTo:byAccount.get(r.target_account_id)||null,type:r.target_account_id?"transfer":undefined,splits:splits.get(r.id)||undefined}));
-return {accounts:accounts.map(a=>({name:a.name,type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,balance:byBalance.get(a.id)||0})),transactions};
+return {categoryNames:[...new Set(categories.values())],visibleCategoryNames:[...categoryVisible],accounts:accounts.map(a=>({name:a.name,type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,balance:byBalance.get(a.id)||0})),transactions};
 }finally{db.close();}}
 window.MFPInstalledDatabase={getFile,inspect,loadRecords};
 const observer=new MutationObserver(()=>installPanel());document.addEventListener("DOMContentLoaded",()=>{observer.observe(document.getElementById("detail"),{subtree:true,childList:true,characterData:true});installPanel();});
