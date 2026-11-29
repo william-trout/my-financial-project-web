@@ -2,20 +2,31 @@
 let liveGrids=[];
 function destroyGrids(){for(const g of liveGrids)g.destroy();liveGrids=[];}
 function gridButton(title,fn){const b=document.createElement("button");b.type="button";b.textContent=title;b.onclick=fn;return b;}
+
 function makeGrid(parent,key,data,columns,sorter){
  const toolbar=addText(parent,"div","grid-toolbar","");
- const host=addText(parent,"div","financial-grid","");
+ const host=addText(parent,"div","financial-grid slick-financial-grid","");
+ host.style.height=key==="accounts"?Math.min(340,70+data.length*40)+"px":"55vh";
  const dialog=document.createElement("dialog");dialog.className="grid-columns-dialog";parent.append(dialog);
- const storageKey="financial-grid-v2-"+key;let saved={};try{saved=JSON.parse(localStorage.getItem(storageKey)||"{}");}catch(e){}
- const fixed=columns.filter(c=>c.locked);const movable=columns.filter(c=>!c.locked);
- const ordered=[...fixed,...(saved.order||[]).map(f=>movable.find(c=>c.field===f)).filter(Boolean),...movable.filter(c=>!(saved.order||[]).includes(c.field))];
- function definition(c,state={}){const {locked,width,...def}=c;return {...def,visible:locked||state.visibility?.[c.field]!==false,...(locked?{width}:state.widths?.[c.field]?{width:state.widths[c.field]}:{minWidth:65})};}
- const definitions=ordered.map(c=>definition(c,saved));
- const grid=new Tabulator(host,{data,columns:definitions,layout:"fitData",height:key==="accounts"?Math.min(340,85+data.length*45):"55vh",movableColumns:true,placeholder:"No matching records",initialSort:sorter?[sorter]:[],columnDefaults:{resizable:true,headerSort:true}});
+ const storageKey="financial-slick-v1-"+key;let state={};try{state=JSON.parse(localStorage.getItem(storageKey)||"{}");}catch(e){}
+ const fixed=columns.filter(c=>c.locked), movable=columns.filter(c=>!c.locked);
+ const canvas=document.createElement("canvas"),ctx=canvas.getContext("2d");ctx.font="14px Arial";
+ function ordered(){return [...fixed,...(state.order||[]).map(f=>movable.find(c=>c.field===f)).filter(Boolean),...movable.filter(c=>!(state.order||[]).includes(c.field))];}
+ function rendered(c,item){return c.formatter?c.formatter({getValue:()=>item[c.field],getRow:()=>({getData:()=>item})}):String(item[c.field]??"");}
+ function width(c){if(c.locked)return c.width||70;if(state.widths?.[c.field])return state.widths[c.field];let w=ctx.measureText(c.title).width+36;for(const item of data){const v=rendered(c,item);w=Math.max(w,ctx.measureText(v instanceof Node?v.textContent:String(v)).width+24);}return Math.max(65,Math.min(600,Math.ceil(w)));}
+ function escapeHtml(v){const span=document.createElement("span");span.textContent=String(v??"");return span.innerHTML;}
+ function definitions(){return ordered().filter(c=>c.locked||state.visibility?.[c.field]!==false).map(c=>({id:c.field,field:c.field,name:c.title,width:width(c),minWidth:45,resizable:!c.locked,sortable:c.headerSort!==false,cssClass:c.hozAlign==="right"?"slick-money":"",formatter:(row,cell,value,col,item)=>{const v=rendered(c,item);if(v instanceof Node){if(c.field==="selected")return '<input type="checkbox" data-transaction-id="'+escapeHtml(item.id).replace(/"/g,"&quot;")+'" aria-label="Select transaction" '+(selectedTransactionIds.has(item.id)?"checked":"")+'>';return '<button type="button" class="slick-action">'+escapeHtml(v.textContent)+'</button>';}return escapeHtml(v);}}));}
+ const grid=new Slick.Grid(host,data,definitions(),{enableCellNavigation:true,enableColumnReorder:true,forceFitColumns:false,rowHeight:38,headerRowHeight:30,explicitInitialization:false});
  liveGrids.push(grid);
- function save(){const cols=grid.getColumns();const state={order:cols.map(c=>c.getField()),visibility:{},widths:{}};for(const c of cols){state.visibility[c.getField()]=c.isVisible();state.widths[c.getField()]=c.getWidth();}try{localStorage.setItem(storageKey,JSON.stringify(state));}catch(e){}}
- function panel(){dialog.replaceChildren();addText(dialog,"h3","","Configure columns");const list=addText(dialog,"div","grid-column-list","");const cols=grid.getColumns().filter(c=>!fixed.some(f=>f.field===c.getField()));cols.forEach((c,i)=>{const row=addText(list,"div","grid-column-option","");const label=addText(row,"label","","");const check=document.createElement("input");check.type="checkbox";check.checked=c.isVisible();check.onchange=()=>{check.checked?c.show():c.hide();save();};label.append(check,document.createTextNode(" "+c.getDefinition().title));const up=gridButton("↑",()=>{grid.moveColumn(c.getField(),cols[i-1].getField(),false);save();panel();});up.disabled=i===0;const down=gridButton("↓",()=>{grid.moveColumn(c.getField(),cols[i+1].getField(),true);save();panel();});down.disabled=i===cols.length-1;row.append(up,down);});dialog.append(gridButton("Reset defaults",()=>{grid.setColumns(columns.map(c=>definition(c)));try{localStorage.removeItem(storageKey);}catch(e){}panel();}),gridButton("Done",()=>dialog.close()));}
- toolbar.append(gridButton("Columns",()=>{panel();dialog.showModal();}));dialog.addEventListener("click",e=>{if(e.target===dialog)dialog.close();});grid.on("columnMoved",save);grid.on("columnResized",save);grid.on("columnVisibilityChanged",save);return grid;
+ function save(){try{localStorage.setItem(storageKey,JSON.stringify(state));}catch(e){}}
+ function capture(){const current=grid.getColumns();state.widths={...state.widths,...Object.fromEntries(current.map(c=>[c.id,c.width]))};const visible=current.map(c=>c.id);state.order=[...visible,...ordered().map(c=>c.field).filter(f=>!visible.includes(f))];save();}
+ grid.onColumnsResized.subscribe(capture);grid.onColumnsReordered.subscribe(capture);
+ grid.onClick.subscribe((e,args)=>{const col=grid.getColumns()[args.cell];const item=data[args.row];const original=columns.find(c=>c.field===col?.id);if(!original||!item)return;const target=e.target;if(target.closest("button")||target.matches('input[type="checkbox"]')){const node=rendered(original,item);if(node instanceof HTMLInputElement){node.checked=target.checked;node.onchange?.();}else if(node instanceof HTMLButtonElement)node.onclick?.();}});
+ grid.onSort.subscribe((e,args)=>{const f=args.sortCol.field;data.sort((a,b)=>{const x=a[f],y=b[f];return (typeof x==="number"&&typeof y==="number"?x-y:String(x??"").localeCompare(String(y??"")))*(args.sortAsc?1:-1);});grid.invalidate();grid.render();});
+ if(sorter)grid.setSortColumn(sorter.column,sorter.dir==="asc");
+ function apply(){grid.setColumns(definitions());grid.invalidate();grid.render();save();}
+ function panel(){dialog.replaceChildren();addText(dialog,"h3","","Configure columns");const list=addText(dialog,"div","grid-column-list","");const cols=ordered().filter(c=>!c.locked);cols.forEach((c,i)=>{const row=addText(list,"div","grid-column-option","");const label=addText(row,"label","","");const check=document.createElement("input");check.type="checkbox";check.checked=state.visibility?.[c.field]!==false;check.onchange=()=>{state.visibility={...state.visibility,[c.field]:check.checked};apply();};label.append(check,document.createTextNode(" "+c.title));function move(delta){const a=cols.map(x=>x.field);[a[i],a[i+delta]]=[a[i+delta],a[i]];state.order=a;apply();panel();}const up=gridButton("↑",()=>move(-1));up.disabled=i===0;const down=gridButton("↓",()=>move(1));down.disabled=i===cols.length-1;row.append(up,down);});dialog.append(gridButton("Reset defaults",()=>{state={};apply();panel();}),gridButton("Done",()=>dialog.close()));}
+ toolbar.append(gridButton("Columns",()=>{panel();dialog.showModal();}));dialog.addEventListener("click",e=>{if(e.target===dialog)dialog.close();});return grid;
 }
 function transactionGrid(parent,key,items,options={}){
  const rows=items.map(t=>({id:t.id,date:t.date,payee:t.payee,account:t.account,category:sampleAccounts.find(a=>a.name===t.account)?.onBudget?(t.type==="transfer"?"Transfer → "+t.transferTo:categoryLabel(t.category)):"",amount:t.amount,status:[!t.approved?"Needs approval":"",TransactionLookups.categoryProblem(t,sampleAccounts)||""].filter(Boolean).join(" · "),splits:(t.splits||[]).map(s=>(s.type==="transfer"?"Transfer → "+s.transferTo:categoryLabel(s.category))+": "+money(s.amount)).join(" | "),balance:options.balances?.get(t.id)}));
