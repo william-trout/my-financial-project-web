@@ -131,6 +131,35 @@ const linked=row?.transfer_transaction_id?q("SELECT * FROM transactions WHERE en
 if(row?.target_account_id&&(!linked||linked.transfer_transaction_id!==row.entity_id||linked.account_id!==row.target_account_id||linked.target_account_id!==row.account_id||Math.round((linked.amount_milliunits+row.amount_milliunits)*100)!==0||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[linked.entity_id]).length))throw Error("Split or inconsistent transfer link; no changes saved.");
 if(linked&&/reconciled/i.test(linked.cleared||""))throw Error("The other side is reconciled.");
 if(remove){db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[old.id]);if(linked)db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[linked.entity_id]);return;}
+if(next?.splits?.length){
+ if(row)throw Error("Editing existing split transactions is not enabled yet.");
+ const account=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.account])[0];
+ if(!account||!next.payee?.trim()||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(next.date))throw Error("Invalid split transaction.");
+ const cents=n=>Math.round(Number(n)*100);
+ if(next.splits.reduce((n,line)=>n+cents(line.amount),0)!==cents(next.amount))throw Error("Split total does not match transaction amount.");
+ const payeeName=next.payee.trim();let payee=q("SELECT entity_id FROM payees WHERE name=? COLLATE NOCASE",[payeeName])[0]?.entity_id;
+ if(!payee){payee=id("payees");insert("payees",{entity_id:payee,name:payeeName});}
+ const parent=id("transactions"),saved=[];
+ const cats=q("SELECT * FROM categories WHERE COALESCE(deleted,0)=0");
+ const groupNames=new Map(q("SELECT * FROM category_groups").map(g=>[g.entity_id,g.name]));
+ const resolveCategory=name=>{const found=cats.filter(c=>{const g=groupNames.get(c.group_id)||"";return (g&&g!==c.name?g+" → "+c.name:c.name)===name||c.name===name;});if(found.length!==1)throw Error("Select an existing, unambiguous category for each split: "+name);return found[0].entity_id;};
+ insert("transactions",{entity_id:parent,account_id:account.entity_id,payee_id:payee,category_id:null,amount_milliunits:next.amount,txn_date:next.date,cleared:next.cleared?"Cleared":"Uncleared",accepted:Number(next.approved),deleted:0});
+ db.run("CREATE TABLE IF NOT EXISTS mfp_split_transfers (split_id TEXT PRIMARY KEY, counterpart_id TEXT NOT NULL, target_account_id TEXT NOT NULL)");
+ for(const line of next.splits){
+  if(!Number.isFinite(line.amount)||!line.amount)throw Error("Split lines require a nonzero amount.");
+  const splitId=id("transaction_splits");
+  if(line.type==="transfer"||line.transferTo){
+   const target=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[line.transferTo])[0];
+   if(!target||target.entity_id===account.entity_id)throw Error("Invalid split transfer destination.");
+   if(!!target.on_budget!==!!account.on_budget)throw Error("Cross-budget split transfers are not enabled yet.");
+   const counterpart=id("transactions");
+   insert("transactions",{entity_id:counterpart,account_id:target.entity_id,target_account_id:account.entity_id,payee_id:payee,category_id:null,amount_milliunits:-line.amount,txn_date:next.date,cleared:"Uncleared",accepted:Number(next.approved),deleted:0});
+   insert("transaction_splits",{entity_id:splitId,parent_transaction_id:parent,category_id:null,amount_milliunits:line.amount,payload_json:JSON.stringify({mfpTransferTo:target.entity_id})});
+   db.run("INSERT INTO mfp_split_transfers VALUES (?,?,?)",[splitId,counterpart,target.entity_id]);saved.push(counterpart);
+  }else insert("transaction_splits",{entity_id:splitId,parent_transaction_id:parent,category_id:resolveCategory(line.category),amount_milliunits:line.amount});
+ }
+ if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");return;
+}
 if(next?.type==="transfer"||next?.transferTo){
 if(next.splits?.length)throw Error("Splits are not enabled yet.");
 const a=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.account])[0],b=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.transferTo])[0];
