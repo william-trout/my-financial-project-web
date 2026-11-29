@@ -3,19 +3,23 @@ let liveGrids=[];
 function destroyGrids(){for(const g of liveGrids)g.destroy();liveGrids=[];}
 function gridButton(title,fn){const b=document.createElement("button");b.type="button";b.textContent=title;b.onclick=fn;return b;}
 function makeGrid(parent,key,data,columns,sorter){
- const toolbar=addText(parent,"div","grid-toolbar","");
+ const status=addText(parent,"div","grid-diagnostic","AG Grid: "+data.length+" input records; waiting for layout.");
  const host=addText(parent,"div","financial-grid ag-theme-quartz","");
  host.style.height=key==="accounts"?Math.min(340,85+data.length*45)+"px":"55vh";
- const dialog=document.createElement("dialog");dialog.className="grid-columns-dialog";parent.append(dialog);
- const storageKey="financial-ag-grid-v1-"+key;let saved=null;try{saved=JSON.parse(localStorage.getItem(storageKey)||"null");}catch(e){}
- const fixed=columns.filter(c=>c.locked);let ready=false,resetting=false;
- const defs=columns.map(c=>({colId:c.field,field:c.field,headerName:c.title,width:c.width,minWidth:c.locked?c.width:65,resizable:!c.locked,sortable:c.headerSort!==false,suppressMovable:!!c.locked,lockPosition:c.locked?"left":undefined,pinned:c.frozen?"left":undefined,lockVisible:!!c.locked,cellStyle:c.hozAlign==="right"?{textAlign:"right"}:undefined,sort:sorter?.column===c.field?sorter.dir:undefined,cellRenderer:c.formatter?(p)=>c.formatter({getValue:()=>p.value,getRow:()=>({getData:()=>p.data})}):undefined}));
- function save(){if(!ready||resetting)return;try{localStorage.setItem(storageKey,JSON.stringify(api.getColumnState()));}catch(e){}}
- function fit(){api.autoSizeColumns(columns.filter(c=>!c.locked).map(c=>c.field),false);}
- const api=agGrid.createGrid(host,{theme:"legacy",columnDefs:defs,rowData:data,rowHeight:44,headerHeight:40,suppressColumnVirtualisation:true,overlayNoRowsTemplate:"No matching records",onFirstDataRendered:()=>{if(saved)api.applyColumnState({state:saved,applyOrder:true});else fit();ready=true;},onColumnMoved:e=>{if(e.finished)save();},onColumnResized:e=>{if(e.finished)save();},onColumnVisible:save,onSortChanged:save});
- liveGrids.push({destroy:()=>{api.destroy();dialog.remove();}});
- function panel(){dialog.replaceChildren();addText(dialog,"h3","","Configure columns");const list=addText(dialog,"div","grid-column-list","");const cols=api.getColumnState().filter(c=>!fixed.some(f=>f.field===c.colId));cols.forEach((c,i)=>{const row=addText(list,"div","grid-column-option","");const label=addText(row,"label","","");const check=document.createElement("input");check.type="checkbox";check.checked=!c.hide;check.onchange=()=>{api.setColumnsVisible([c.colId],check.checked);save();};label.append(check,document.createTextNode(" "+columns.find(f=>f.field===c.colId).title));function move(j){const state=api.getColumnState();const a=state.findIndex(x=>x.colId===c.colId),b=state.findIndex(x=>x.colId===cols[j].colId);[state[a],state[b]]=[state[b],state[a]];api.applyColumnState({state,applyOrder:true});save();panel();}const up=gridButton("↑",()=>move(i-1));up.disabled=i===0;const down=gridButton("↓",()=>move(i+1));down.disabled=i===cols.length-1;row.append(up,down);});dialog.append(gridButton("Reset defaults",()=>{resetting=true;api.resetColumnState();fit();if(data.length)api.ensureIndexVisible(0,"top");api.ensureColumnVisible(columns[0].field,"start");try{localStorage.removeItem(storageKey);}catch(e){}resetting=false;panel();}),gridButton("Done",()=>dialog.close()));}
- toolbar.append(gridButton("Columns",()=>{panel();dialog.showModal();}));dialog.addEventListener("click",e=>{if(e.target===dialog)dialog.close();});return api;
+ let api=null,cancelled=false;
+ liveGrids.push({destroy:()=>{cancelled=true;if(api)api.destroy();}});
+ requestAnimationFrame(()=>{
+ if(cancelled||!host.isConnected)return;
+ try{
+ if(!window.agGrid||typeof window.agGrid.createGrid!=="function")throw new Error("AG Grid library did not load");
+ const defs=columns.filter(c=>!c.locked).map(c=>({field:c.field,headerName:c.title,width:c.width}));
+ const report=e=>{status.textContent="AG Grid: "+data.length+" input records; "+e.api.getDisplayedRowCount()+" displayed rows; container "+host.clientWidth+" × "+host.clientHeight+" px.";};
+ api=window.agGrid.createGrid(host,{theme:"legacy",columnDefs:defs,rowData:data,defaultColDef:{sortable:true,resizable:true},onGridReady:report,onFirstDataRendered:report,onModelUpdated:report});
+ if(!api)throw new Error("createGrid returned no API");
+ report({api});
+ }catch(error){status.textContent="AG Grid error: "+error.message+" ("+data.length+" input records)";console.error(error);}
+ });
+ return null;
 }
 function transactionGrid(parent,key,items,options={}){
  const rows=items.map(t=>({id:t.id,date:t.date,payee:t.payee,account:t.account,category:sampleAccounts.find(a=>a.name===t.account)?.onBudget?(t.type==="transfer"?"Transfer → "+t.transferTo:categoryLabel(t.category)):"",amount:t.amount,status:[!t.approved?"Needs approval":"",TransactionLookups.categoryProblem(t,sampleAccounts)||""].filter(Boolean).join(" · "),splits:(t.splits||[]).map(s=>(s.type==="transfer"?"Transfer → "+s.transferTo:categoryLabel(s.category))+": "+money(s.amount)).join(" | "),balance:options.balances?.get(t.id)}));
