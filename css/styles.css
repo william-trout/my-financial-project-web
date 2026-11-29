@@ -118,3 +118,6 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 .transaction-form .category-editor-field>.clearable-input{display:block}
 .transaction-form .category-editor-field .autocomplete-results{position:relative;display:block;font-weight:400}
 .transaction-form .category-editor-field .autocomplete-results[hidden]{display:none!important}
+
+/* Limit checkbox hit area to the checkbox and its text, not the full editor width. */
+.transaction-form>label.editor-check{display:inline-flex;justify-self:start;align-self:start;width:max-content;max-width:100%;cursor:pointer}
