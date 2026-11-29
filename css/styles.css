@@ -145,3 +145,12 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 .selection-panel .selection-header button{font:inherit;font-size:.82rem;padding:8px 11px;border:1px solid #aebfcd;border-radius:8px;background:white;color:#173a59}
 .selection-panel .selection-bar[hidden]{display:none!important}
 .selection-panel .selection-bar{margin-top:0}
+
+/* Account selection in All Transactions search */
+.account-filter-list{border:1px solid #b9cbd8;border-radius:8px;padding:10px;max-height:240px;overflow:auto;width:100%;box-sizing:border-box}
+.account-filter-list legend{font-weight:600;padding:0 5px}
+.account-filter-buttons{display:flex;gap:8px;margin-bottom:8px}
+.account-filter-item{display:flex;align-items:center;gap:7px;padding:5px 2px;font-size:.9rem}
+.account-filter-item input{width:17px;height:17px;flex:none}
+.account-order-controls{display:flex;align-items:center;gap:2px}
+.account-order-controls button{border:1px solid #aebfcd;border-radius:5px;background:white;color:#173a59;min-width:26px;height:28px;cursor:pointer;padding:0}
