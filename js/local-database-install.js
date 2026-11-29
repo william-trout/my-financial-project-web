@@ -16,7 +16,18 @@ const accounts=rows("SELECT entity_id AS id,name,account_type AS type,on_budget 
 const balances=rows("SELECT account_id,SUM(amount_milliunits) AS balance FROM transactions WHERE COALESCE(deleted,0)=0 GROUP BY account_id");
 const byBalance=new Map(balances.map(r=>[r.account_id,r.balance]));
 const byAccount=new Map(accounts.map(r=>[r.id,r.name]));
-const categories=new Map(rows("SELECT entity_id,name FROM categories").map(r=>[r.entity_id,r.name]));
+const categoryRows=rows("SELECT * FROM categories");
+const categoryColumns=new Set(categoryRows.length?Object.keys(categoryRows[0]):[]);
+const groupTable=["category_groups","master_categories","category_group"].find(name=>rows("SELECT name FROM sqlite_master WHERE type='table' AND name='"+name+"'").length);
+const groupRows=groupTable?rows('SELECT * FROM "'+groupTable+'"'):[];
+const groupNames=new Map(groupRows.map(r=>[r.entity_id??r.id,r.name]));
+const categoryNames=new Map(categoryRows.map(r=>[r.entity_id??r.id,r.name]));
+const categories=new Map(categoryRows.map(r=>{
+ const parentId=r.parent_category_id??r.parent_id??r.master_category_id??r.category_group_id??r.group_id;
+ const groupName=(r.group_name??r.master_category_name??r.category_group_name??groupNames.get(parentId)??(parentId!==undefined?categoryNames.get(parentId):null))||"";
+ const name=r.name||"";
+ return [r.entity_id??r.id,groupName&&groupName!==name?groupName+" → "+name:name];
+}));
 const payees=new Map(rows("SELECT entity_id,name FROM payees").map(r=>[r.entity_id,r.name]));
 const splits=new Map();
 for(const r of rows("SELECT parent_transaction_id,category_id,amount_milliunits FROM transaction_splits")){if(!splits.has(r.parent_transaction_id))splits.set(r.parent_transaction_id,[]);splits.get(r.parent_transaction_id).push({category:categories.get(r.category_id)||"",amount:r.amount_milliunits});}
