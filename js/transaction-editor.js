@@ -69,7 +69,7 @@ function addAmountCalculator(input){
  const tools=document.createElement("div");tools.className="amount-input-tools";wrap.before(tools);tools.append(wrap);
  const button=document.createElement("button");button.type="button";button.className="amount-calculator-button";button.setAttribute("aria-label","Open calculator for "+(input.getAttribute("aria-label")||"amount"));button.title="Calculator";button.textContent="▦";button.onclick=()=>openAmountCalculator(input);tools.append(button);
 }
-function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCancel}){
+function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCancel,onDelete}){
  const existing=document.getElementById("transaction-editor-overlay");if(existing)existing.remove();
  const overlay=document.createElement("div");overlay.className="editor-overlay";overlay.id="transaction-editor-overlay";
  const dialog=document.createElement("section");dialog.className="editor-dialog";dialog.setAttribute("role","dialog");dialog.setAttribute("aria-modal","true");dialog.setAttribute("aria-label",transaction?"Edit transaction":"Add transaction");
@@ -150,11 +150,11 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  const actions=document.createElement("div");actions.className="editor-actions";
  const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Cancel";cancel.className="editor-secondary";
  const save=document.createElement("button");save.type="submit";save.textContent="Save Transaction";save.className="editor-primary";
- actions.append(cancel,save);form.append(actions);
+ if(onDelete&&transaction){const del=document.createElement('button');del.type='button';del.textContent='Delete';del.className='editor-secondary';del.onclick=async()=>{if(!confirm('Delete this transaction?'))return;del.disabled=save.disabled=cancel.disabled=true;try{await onDelete(transaction);close();}catch(e){error.textContent=e.message;}finally{del.disabled=save.disabled=cancel.disabled=false;}};actions.append(del);}actions.append(cancel,save);form.append(actions);
  function close(){document.removeEventListener("keydown",onKey);window.closePrototypeModal(overlay);}
  function onKey(e){if(e.key==="Escape"){close();onCancel?.();}}
  cancel.onclick=()=>{close();onCancel?.();};
- form.onsubmit=e=>{
+ form.onsubmit=async e=>{
    e.preventDefault();error.textContent="";
    const magnitude=Math.round(Number(amount.value)*100);const cents=(direction.value==="out"?-1:1)*magnitude;
    if(!Number.isFinite(cents)||!amount.value||Number(amount.value)<0){error.textContent="Enter a valid amount.";return;}
@@ -181,8 +181,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
      if(dest){next.type="transfer";next.transferTo=dest.name;next.category="";}
      else if(!accounts.find(acct=>acct.name===next.account)?.onBudget)next.category="";
    }
-   if(!accountForPayee(next.payee))window.TransactionLookups.addPayee(next.payee);
-   onSave(next,transaction);close();
+   save.disabled=cancel.disabled=true;try{await onSave(next,transaction);if(!accountForPayee(next.payee))window.TransactionLookups.addPayee(next.payee);close();}catch(e){error.textContent=e.message;}finally{save.disabled=cancel.disabled=false;}
  };
  overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay,()=>{document.removeEventListener("keydown",onKey);onCancel?.();});document.addEventListener("keydown",onKey);
  payee.focus();
