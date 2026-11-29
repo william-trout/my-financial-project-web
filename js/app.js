@@ -277,7 +277,7 @@ function renderAllTransactions(){
  const actionBar=addText(selectionPanel,"div","selection-bar","");actionBar.hidden=true;
  const clear=addText(actionBar,"button","action-secondary","Clear");clear.type="button";
  const changeCategory=document.createElement("select");changeCategory.setAttribute("aria-label","Change category for selected transactions");
- changeCategory.add(new Option("Change Category…",""));for(const name of categories)changeCategory.add(new Option(name,name));actionBar.append(changeCategory);
+ changeCategory.add(new Option("Change Category…",""));const availableCategories=[...new Set(sampleTransactions.flatMap(t=>t.splits?.length?t.splits.filter(part=>part.type!=="transfer").map(part=>part.category):[t.type==="transfer"?"":t.category]).filter(Boolean))].sort();for(const name of availableCategories)changeCategory.add(new Option(categoryLabel(name),name));actionBar.append(changeCategory);
  const move=document.createElement("select");move.setAttribute("aria-label","Move selected transactions to account");
  move.add(new Option("Move to Account…",""));for(const a of sampleAccounts)move.add(new Option(a.name,a.name));actionBar.append(move);
  const approve=addText(actionBar,"button","action-primary","Approve Selected");approve.type="button";
