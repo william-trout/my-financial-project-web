@@ -159,7 +159,14 @@ const query=registerSearch.trim().toLowerCase();
 const visible=periodTx.filter(t=>(registerStatus==="all"||(registerStatus==="unapproved"&&!t.approved)||(registerStatus==="invalid"&&!!TransactionLookups.categoryProblem(t,sampleAccounts))||matchesBankStatus(t,registerStatus))&&(!account.onBudget||registerCategory==="all"||(t.splits?t.splits.some(s=>s.category===registerCategory):t.category===registerCategory))&&(!query||[t.payee,t.category||"",t.date,String(t.amount),money(t.amount),...(t.splits||[]).map(s=>s.category||s.transferTo||"")].some(v=>v.toLowerCase().includes(query))));
 const comparators={"date-asc":(a,b)=>a.date.localeCompare(b.date),"date-desc":(a,b)=>b.date.localeCompare(a.date),"amount-asc":(a,b)=>a.amount-b.amount,"amount-desc":(a,b)=>b.amount-a.amount,"payee-asc":(a,b)=>a.payee.localeCompare(b.payee),"payee-desc":(a,b)=>b.payee.localeCompare(a.payee)};
 if(comparators[registerSort])visible.sort(comparators[registerSort]);
-const registerCriteria=[];if(registerSearch.trim())registerCriteria.push('Text: "'+registerSearch.trim()+'"');if(account.onBudget&&registerCategory!=="all")registerCriteria.push("Category: "+categoryLabel(registerCategory));if(registerStatus!=="all")registerCriteria.push("Status: "+statusFilterLabel(registerStatus));updateFilterToggle(filterButton,registerCriteria.length>0);filterDescription(container,visible.length,periodTx.length,registerCriteria,()=>{registerSearch="";registerCategory="all";registerStatus="all";renderRegister();});
+const registerCriteria=[];if(registerSearch.trim())registerCriteria.push('Text: "'+registerSearch.trim()+'"');if(account.onBudget&&registerCategory!=="all")registerCriteria.push("Category: "+categoryLabel(registerCategory));if(registerStatus!=="all")registerCriteria.push("Status: "+statusFilterLabel(registerStatus));updateFilterToggle(filterButton,registerCriteria.length>0);
+const beginning=baseline+before;
+const ending=beginning+periodTx.reduce((s,t)=>s+t.amount,0);
+const summary=addText(container,"div","register-summary","");
+for(const [label,value] of [["Beginning Balance",beginning],["Period Transactions",ending-beginning],["Ending Balance",ending]]){
+addText(summary,"span","",label);addText(summary,"strong","amount",money(value));
+}
+nav.after(summary);
 const actionPanel=document.createElement("div");actionPanel.className="selection-panel";container.append(actionPanel);
 const selectionHeader=addText(actionPanel,"div","selection-header","");
 const count=addText(selectionHeader,"strong","selection-count","0 selected");
@@ -224,12 +231,7 @@ if(!confirm("Delete "+targets.length+" selected sample transaction(s)? This will
 for(const t of targets){const i=sampleTransactions.indexOf(t);if(i!==-1)sampleTransactions.splice(i,1);const account=sampleAccounts.find(a=>a.name===t.account);if(account)account.balance-=t.amount;}
 selectedTransactionIds.clear();renderRegister();
 };
-const beginning=baseline+before;
-const ending=beginning+periodTx.reduce((s,t)=>s+t.amount,0);
-const summary=addText(container,"div","register-summary","");
-for(const [label,value] of [["Beginning Balance",beginning],["Period Transactions",ending-beginning],["Ending Balance",ending]]){
-addText(summary,"span","",label);addText(summary,"strong","amount",money(value));
-}
+filterDescription(container,visible.length,periodTx.length,registerCriteria,()=>{registerSearch="";registerCategory="all";registerStatus="all";renderRegister();});
 addText(container,"p","note","Showing "+visible.length+" of "+periodTx.length+" transactions in this period.");
 if(!visible.length)addText(container,"p","note","No matching sample transactions.");
 let running=beginning;const balances=new Map();for(const t of periodTx){running+=t.amount;balances.set(t.id,running);}transactionGrid(container,"register",visible,{refresh:refreshSelection,balances,sort:registerSort,searchButton:filterButton,sortSelect:sort});
