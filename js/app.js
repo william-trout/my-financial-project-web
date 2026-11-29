@@ -36,7 +36,7 @@ function makeGrid(parent,key,data,columns,sorter,searchButton,sortSelect){
  return null;
 }
 function transactionGrid(parent,key,items,options={}){
- const rows=items.map(t=>({id:t.id,date:t.date,payee:t.payee,account:t.account,approved:!!t.approved,cleared:t.cleared===true||t.reconciled===true||t.reconciliation_id!=null,reconciled:t.reconciled===true||t.reconciliation_id!=null,invalidAccount:!sampleAccounts.some(a=>a.name===t.account),invalidCategory:TransactionLookups.categoryProblem(t,sampleAccounts),category:sampleAccounts.find(a=>a.name===t.account)?.onBudget?(t.type==="transfer"?"Transfer → "+t.transferTo:(t.category?categoryLabel(t.category):Number(t.amount)>0?"Income (assignment not yet identified)":"")):"",amount:t.amount,status:[!t.approved?"Needs approval":"",TransactionLookups.categoryProblem(t,sampleAccounts)||""].filter(Boolean).join(" · "),splits:(t.splits||[]).map(s=>(s.type==="transfer"?"Transfer → "+s.transferTo:categoryLabel(s.category))+": "+money(s.amount)).join(" | "),balance:options.balances?.get(t.id)}));
+ const rows=items.map(t=>({id:t.id,date:t.date,payee:t.payee,account:t.account,approved:!!t.approved,cleared:t.cleared===true||t.reconciled===true||t.reconciliation_id!=null,reconciled:t.reconciled===true||t.reconciliation_id!=null,invalidAccount:!sampleAccounts.some(a=>a.name===t.account),invalidCategory:TransactionLookups.categoryProblem(t,sampleAccounts),category:sampleAccounts.find(a=>a.name===t.account)?.onBudget?(t.type==="transfer"?"Transfer → "+t.transferTo:(t.category?categoryLabel(t.category):Number(t.amount)>0?"Income Available This Month":"")):"",amount:t.amount,status:[!t.approved?"Needs approval":"",TransactionLookups.categoryProblem(t,sampleAccounts)||""].filter(Boolean).join(" · "),splits:(t.splits||[]).map(s=>(s.type==="transfer"?"Transfer → "+s.transferTo:categoryLabel(s.category))+": "+money(s.amount)).join(" | "),balance:options.balances?.get(t.id)}));
  const lookup=id=>items.find(t=>t.id===id);
  const columns=[];
  if(options.refresh)columns.push({title:"",field:"selected",locked:true,width:28,headerSort:false,frozen:true,formatter:cell=>{const input=document.createElement("input");input.type="checkbox";input.dataset.transactionId=cell.getRow().getData().id;input.checked=selectedTransactionIds.has(input.dataset.transactionId);input.setAttribute("aria-label","Select transaction");input.onchange=()=>{input.checked?selectedTransactionIds.add(input.dataset.transactionId):selectedTransactionIds.delete(input.dataset.transactionId);options.refresh();};return input;}});
@@ -273,15 +273,18 @@ function renderAllTransactions(){
  for(const value of ["all",...cats]){const o=document.createElement("option");o.value=value;o.textContent=value==="all"?"All categories":categoryLabel(value);category.append(o);}category.value=allCategory;field("Category",category);customCategoryPicker(category);
  const status=document.createElement("select");status.setAttribute("aria-label","Filter by transaction status");
  for(const [value,label] of [["all","All statuses"],["unapproved","Needs approval"],["invalid","Invalid category"],["cleared-or-reconciled","Cleared or reconciled"],["uncleared","Uncleared"],["cleared","Cleared"],["reconciled","Reconciled"]]){const o=document.createElement("option");o.value=value;o.textContent=label;status.append(o);}status.value=allStatus;field("Status",status);
- const accountFilter=addText(panel,"fieldset","account-filter-list","");
- addText(accountFilter,"legend","","Accounts (none checked = all)");
- const accountButtons=addText(accountFilter,"div","account-filter-buttons","");
- const selectEvery=addText(accountButtons,"button","action-secondary","Select all");selectEvery.type="button";
- const clearEvery=addText(accountButtons,"button","action-secondary","Clear");clearEvery.type="button";
+ const accountField=addText(panel,"div","filter-field","");addText(accountField,"span","","Accounts");
+ const accountWrap=addText(accountField,"div","custom-category-picker","");
+ const accountTrigger=addText(accountWrap,"button","custom-category-trigger","");accountTrigger.type="button";accountTrigger.setAttribute("aria-expanded","false");
+ const accountFilter=addText(accountWrap,"div","custom-category-menu","");accountFilter.hidden=true;
+ const clearEvery=addText(accountFilter,"button","custom-category-option","Clear");clearEvery.type="button";
  const accountChecks=new Map();
- for(const account of sampleAccounts){const label=addText(accountFilter,"label","account-filter-item","");const checkbox=document.createElement("input");checkbox.type="checkbox";checkbox.checked=allAccountFilter.includes(account.name);label.append(checkbox,document.createTextNode(" "+account.name));accountChecks.set(account.name,checkbox);checkbox.onchange=()=>{allAccountFilter=[...accountChecks].filter(([,box])=>box.checked).map(([name])=>name);populate();};}
- selectEvery.onclick=()=>{allAccountFilter=sampleAccounts.map(a=>a.name);for(const box of accountChecks.values())box.checked=true;populate();};
- clearEvery.onclick=()=>{allAccountFilter=[];for(const box of accountChecks.values())box.checked=false;populate();};
+ function refreshAccounts(){accountTrigger.textContent=allAccountFilter.length?allAccountFilter.length===1?allAccountFilter[0]:allAccountFilter.length+" accounts selected":"All accounts";}
+ function closeAccounts(){accountFilter.hidden=true;accountTrigger.setAttribute("aria-expanded","false");}
+ accountTrigger.onclick=()=>{accountFilter.hidden=!accountFilter.hidden;accountTrigger.setAttribute("aria-expanded",String(!accountFilter.hidden));};
+ document.addEventListener("pointerdown",event=>{if(accountWrap.isConnected&&!accountWrap.contains(event.target))closeAccounts();},true);
+ for(const account of sampleAccounts){const label=addText(accountFilter,"label","custom-category-option account-filter-item","");label.style.display="flex";label.style.whiteSpace="normal";label.style.boxSizing="border-box";const checkbox=document.createElement("input");checkbox.type="checkbox";checkbox.checked=allAccountFilter.includes(account.name);label.append(checkbox,document.createTextNode(" "+account.name));accountChecks.set(account.name,checkbox);checkbox.onchange=()=>{allAccountFilter=[...accountChecks].filter(([,box])=>box.checked).map(([name])=>name);refreshAccounts();populate();};}
+ clearEvery.onclick=()=>{allAccountFilter=[];for(const box of accountChecks.values())box.checked=false;refreshAccounts();populate();};refreshAccounts();
  const selectionPanel=addText(container,"div","selection-panel","");
  const selectionHeader=addText(selectionPanel,"div","selection-header","");
  const selectedCount=addText(selectionHeader,"strong","selection-count","0 selected");
