@@ -78,7 +78,7 @@ const total=document.createElement("div");total.className="overall";
 const label=document.createElement("span");label.textContent="All Accounts Total";
 const amount=document.createElement("span");amount.className="amount";amount.textContent=money(sampleAccounts.reduce((sum,a)=>sum+a.balance,0));
 total.append(label,amount);container.append(total);container.append(addAccount);
-const note=document.createElement("p");note.className="note";note.textContent=window.MFPRealData?"Balances calculated from installed SQLite transactions. Account maintenance enabled; transaction editing remains read-only.":"Illustrative sample balances only — not your financial data.";container.append(note);
+const note=document.createElement("p");note.className="note";note.textContent=window.MFPRealData?"Balances calculated from installed SQLite transactions. Account and ordinary transaction maintenance enabled.":"Illustrative sample balances only — not your financial data.";container.append(note);
 }
 const sampleTransactions=[
 {account:"Checking",date:"2026-10-15",payee:"Paycheck",category:"Income",amount:2100},
@@ -103,15 +103,15 @@ function applyTransactionBalance(t,multiplier){
  if(t.type==="transfer"&&t.transferTo){const dest=sampleAccounts.find(a=>a.name===t.transferTo);if(dest)dest.balance-=multiplier*t.amount;}
  for(const s of t.splits||[]){if(s.type==="transfer"&&s.transferTo){const dest=sampleAccounts.find(a=>a.name===s.transferTo);if(dest)dest.balance-=multiplier*s.amount;}}
 }
-function saveTransaction(next,old){if(window.MFPRealData){alert("Database records are currently read-only.");return;}
+async function saveTransaction(next,old){if(window.MFPRealData){await window.MFPInstalledDatabase.ordinaryTransaction(next,old);return;}
  if(old){applyTransactionBalance(old,-1);delete old.type;delete old.transferTo;delete old.splits;Object.assign(old,next);applyTransactionBalance(old,1);}
  else{sampleTransactions.push(next);applyTransactionBalance(next,1);}
  selectedTransactionIds.clear();
  if(activeAccount){selectedMonth=next.date.slice(0,7);registerSearch="";registerCategory="all";renderRegister();}
  else renderAllTransactions();
 }
-function editTransaction(t=null,defaultAccount=null){if(window.MFPRealData){alert("Database records are currently read-only while safe SQLite editing is being implemented.");return;}
- TransactionEditor.open({transaction:t,accounts:accountsInDisplayOrder(),transactions:sampleTransactions,defaultAccount:defaultAccount||activeAccount?.name,onSave:saveTransaction});
+function editTransaction(t=null,defaultAccount=null){if(window.MFPRealData&&t&&(t.type==="transfer"||t.transferTo||t.splits?.length||t.reconciled)){alert("Transfers, splits and reconciled transactions are protected for now.");return;}
+ TransactionEditor.open({transaction:t,accounts:accountsInDisplayOrder(),transactions:sampleTransactions,defaultAccount:defaultAccount||activeAccount?.name,onSave:saveTransaction,onDelete:window.MFPRealData?t=>window.MFPInstalledDatabase.ordinaryTransaction(null,t,true):null});
 }
 const baseDate="2026-10-01";
 let activeAccount=null,selectedMonth="2026-11";
@@ -324,7 +324,7 @@ function renderAllTransactions(){
  sort.onchange=()=>{allSort=sort.value;populate();};
  populate();
  const add=addText(container,"button","add-transaction register-add-bottom","+ Add Transaction");add.type="button";add.onclick=()=>editTransaction();
- addText(container,"p","note",window.MFPRealData?"Installed SQLite records — read-only while persistent editing is implemented.":"Prototype: changes reset when the page reloads.");
+ addText(container,"p","note",window.MFPRealData?"Ordinary transactions can be edited. Transfers, splits and bulk operations are not enabled yet.":"Prototype: changes reset when the page reloads.");
 }
 const descriptions={
 Accounts:"Account balances and individual account transaction registers will appear here.",
