@@ -51,7 +51,7 @@ const sampleAccounts=[
 {name:"Retirement Account",type:"investment",balance:35000,onBudget:false},
 {name:"Investment Account",type:"investment",balance:12000,onBudget:false}
 ];
-function editAccountSetup(a=null){const creating=!a;
+function editAccountSetup(a=null){if(window.MFPRealData){alert("Database records are currently read-only while safe SQLite editing is being implemented.");return;}const creating=!a;
 const overlay=document.createElement("div");overlay.className="editor-overlay";const dialog=document.createElement("section");dialog.className="editor-dialog";dialog.setAttribute("role","dialog");dialog.setAttribute("aria-modal","true");
 const heading=document.createElement("h3");heading.textContent=creating?"Add Account":"Account Setup — "+a.name;dialog.append(heading);const form=document.createElement("form");form.className="transaction-form";const nameLabel=document.createElement("label");nameLabel.textContent="Account Name";const nameInput=document.createElement("input");nameInput.type="text";nameInput.required=true;nameInput.value=a?.name||"";nameLabel.append(nameInput);form.append(nameLabel);const label=document.createElement("label");label.textContent="Account Type";const select=document.createElement("select");for(const [value,name] of [["checking","Checking"],["savings","Savings"],["credit","Credit Card"],["investment","Investment"],["other","Other"]]){const option=document.createElement("option");option.value=value;option.textContent=name;select.append(option);}select.value=a?.type||"checking";label.append(select);form.append(label);const budgetLabel=document.createElement("label");budgetLabel.textContent="Budget Status";const budgetSelect=document.createElement("select");for(const [value,title] of [["yes","On-Budget"],["no","Off-Budget"]]){const option=document.createElement("option");option.value=value;option.textContent=title;budgetSelect.append(option);}budgetSelect.value=a?.onBudget===false?"no":"yes";budgetLabel.append(budgetSelect);form.append(budgetLabel);const balanceLabel=document.createElement("label");balanceLabel.textContent=creating?"Beginning Balance":"Current Balance (display only)";const balanceInput=document.createElement("input");balanceInput.type="number";balanceInput.step="0.01";balanceInput.value=creating?"0.00":String(a.balance);balanceInput.readOnly=!creating;balanceLabel.append(balanceInput);form.append(balanceLabel);if(creating)window.TransactionEditor.attachAmountCalculator(balanceInput);const actions=document.createElement("div");actions.className="editor-actions";const cancel=document.createElement("button");cancel.type="button";cancel.className="editor-secondary";cancel.textContent="Cancel";cancel.onclick=()=>window.closePrototypeModal(overlay);const save=document.createElement("button");save.type="submit";save.className="editor-primary";save.textContent=creating?"Add Account":"Save Account";actions.append(cancel,save);form.append(actions);form.onsubmit=e=>{e.preventDefault();const newName=nameInput.value.trim();if(!newName)return;if(sampleAccounts.some(other=>other!==a&&other.name.toLowerCase()===newName.toLowerCase())){alert("Another account already has that name.");return;}if(creating){const balance=Number(balanceInput.value);if(!Number.isFinite(balance)){alert("Enter a valid beginning balance.");return;}sampleAccounts.push({name:newName,type:select.value,balance,onBudget:budgetSelect.value==="yes"});window.closePrototypeModal(overlay);renderAccounts();return;}const oldName=a.name;for(const t of sampleTransactions){if(t.account===oldName)t.account=newName;if(t.transferTo===oldName)t.transferTo=newName;for(const split of t.splits||[]){if(split.transferTo===oldName)split.transferTo=newName;if(split.type==="transfer"&&split.payee===oldName)split.payee=newName;}}a.name=newName;a.type=select.value;a.onBudget=budgetSelect.value==="yes";window.closePrototypeModal(overlay);renderAccounts();};dialog.append(form);overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay);
 }
@@ -74,7 +74,7 @@ const total=document.createElement("div");total.className="overall";
 const label=document.createElement("span");label.textContent="All Accounts Total";
 const amount=document.createElement("span");amount.className="amount";amount.textContent=money(sampleAccounts.reduce((sum,a)=>sum+a.balance,0));
 total.append(label,amount);container.append(total);container.append(addAccount);
-const note=document.createElement("p");note.className="note";note.textContent="Illustrative sample balances only — not your financial data.";container.append(note);
+const note=document.createElement("p");note.className="note";note.textContent=window.MFPRealData?"Balances calculated from installed SQLite transactions. Read-only until editing is enabled.":"Illustrative sample balances only — not your financial data.";container.append(note);
 }
 const sampleTransactions=[
 {account:"Checking",date:"2026-10-15",payee:"Paycheck",category:"Income",amount:2100},
@@ -99,14 +99,14 @@ function applyTransactionBalance(t,multiplier){
  if(t.type==="transfer"&&t.transferTo){const dest=sampleAccounts.find(a=>a.name===t.transferTo);if(dest)dest.balance-=multiplier*t.amount;}
  for(const s of t.splits||[]){if(s.type==="transfer"&&s.transferTo){const dest=sampleAccounts.find(a=>a.name===s.transferTo);if(dest)dest.balance-=multiplier*s.amount;}}
 }
-function saveTransaction(next,old){
+function saveTransaction(next,old){if(window.MFPRealData){alert("Database records are currently read-only.");return;}
  if(old){applyTransactionBalance(old,-1);delete old.type;delete old.transferTo;delete old.splits;Object.assign(old,next);applyTransactionBalance(old,1);}
  else{sampleTransactions.push(next);applyTransactionBalance(next,1);}
  selectedTransactionIds.clear();
  if(activeAccount){selectedMonth=next.date.slice(0,7);registerSearch="";registerCategory="all";renderRegister();}
  else renderAllTransactions();
 }
-function editTransaction(t=null,defaultAccount=null){
+function editTransaction(t=null,defaultAccount=null){if(window.MFPRealData){alert("Database records are currently read-only while safe SQLite editing is being implemented.");return;}
  TransactionEditor.open({transaction:t,accounts:sampleAccounts,transactions:sampleTransactions,defaultAccount:defaultAccount||activeAccount?.name,onSave:saveTransaction});
 }
 const baseDate="2026-10-01";
@@ -198,7 +198,7 @@ selectVisible.onclick=()=>{for(const t of visible)selectedTransactionIds.add(t.i
 clearSelection.onclick=()=>{selectedTransactionIds.clear();refreshSelection();};
 categoryAction.onchange=()=>{
 const chosen=categoryAction.value;if(!chosen)return;
-const targets=sampleTransactions.filter(t=>selectedTransactionIds.has(t.id));
+if(window.MFPRealData){alert("Database records are currently read-only.");return;}\nconst targets=sampleTransactions.filter(t=>selectedTransactionIds.has(t.id));
 if(targets.some(t=>t.splits)&&!confirm("This will replace the category splits on selected split transactions with one category. Continue?")){categoryAction.value="";return;}
 for(const t of targets){t.category=chosen;delete t.splits;}
 selectionStatus.textContent="Updated category for "+targets.length+" sample transaction(s).";
@@ -284,7 +284,7 @@ function renderAllTransactions(){
  sort.onchange=()=>{allSort=sort.value;populate();};
  populate();
  const add=addText(container,"button","add-transaction register-add-bottom","+ Add Transaction");add.type="button";add.onclick=()=>editTransaction();
- addText(container,"p","note","Prototype: changes reset when the page reloads.");
+ addText(container,"p","note",window.MFPRealData?"Installed SQLite records — read-only while persistent editing is implemented.":"Prototype: changes reset when the page reloads.");
 }
 const descriptions={
 Accounts:"Account balances and individual account transaction registers will appear here.",
@@ -309,3 +309,6 @@ function closeSearchWhenOutside(target){if(target instanceof Element&&target.clo
 document.addEventListener("pointerdown",event=>closeSearchWhenOutside(event.target),true);
 
 if(!history.state)history.replaceState({screen:"home"},"",location.pathname+location.search);
+
+// Use the installed device-local SQLite database when present; keep demo data only otherwise.
+(async function(){try{const data=await window.MFPInstalledDatabase?.loadRecords();if(!data)return;sampleAccounts.splice(0,sampleAccounts.length,...data.accounts);sampleTransactions.splice(0,sampleTransactions.length,...data.transactions);window.MFPRealData=true;selectedTransactionIds.clear();const screen=history.state?.screen;if(screen==="register"){const a=sampleAccounts.find(x=>x.name===history.state.account);show("Accounts",true);if(a)showRegister(a,true);}else if(screen==="Accounts"||screen==="Transactions")show(screen,true);else if(!screen||screen==="home")show(null,true);console.info("Installed local SQLite data loaded:",data.accounts.length,"accounts,",data.transactions.length,"transactions");}catch(error){console.error("Could not load installed SQLite database",error);alert("Could not load the installed SQLite database: "+error.message+". Sample data remains visible.");}})();
