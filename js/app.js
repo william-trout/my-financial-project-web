@@ -1,3 +1,5 @@
+function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
+function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
 let liveGrids=[];
 function destroyGrids(){for(const g of liveGrids)g.destroy();liveGrids=[];}
@@ -147,17 +149,17 @@ search.addEventListener("input",()=>{registerSearch=search.value;renderRegister(
 sort.onchange=()=>{registerSort=sort.value;renderRegister();};
 category.onchange=()=>{registerCategory=category.value;renderRegister();};
 const status=document.createElement("select");status.setAttribute("aria-label","Filter by transaction status");
-for(const [value,label] of [["all","All statuses"],["unapproved","Needs approval"],["invalid","Invalid category"]]){const o=document.createElement("option");o.value=value;o.textContent=label;status.append(o);}
+for(const [value,label] of [["all","All statuses"],["unapproved","Needs approval"],["invalid","Invalid category"],["cleared-or-reconciled","Cleared or reconciled"],["uncleared","Uncleared"],["cleared","Cleared"],["reconciled","Reconciled"]]){const o=document.createElement("option");o.value=value;o.textContent=label;status.append(o);}
 status.value=registerStatus;filterControl("Status",status);
 status.onchange=()=>{registerStatus=status.value;renderRegister();};
 const baseline=account.balance-tx.reduce((s,t)=>s+t.amount,0);
 const before=selectedMonth==="all"?0:tx.filter(t=>t.date.slice(0,7)<selectedMonth).reduce((s,t)=>s+t.amount,0);
 const periodTx=selectedMonth==="all"?tx:tx.filter(t=>t.date.slice(0,7)===selectedMonth);
 const query=registerSearch.trim().toLowerCase();
-const visible=periodTx.filter(t=>(registerStatus==="all"||(registerStatus==="unapproved"&&!t.approved)||(registerStatus==="invalid"&&!!TransactionLookups.categoryProblem(t,sampleAccounts)))&&(!account.onBudget||registerCategory==="all"||(t.splits?t.splits.some(s=>s.category===registerCategory):t.category===registerCategory))&&(!query||[t.payee,t.category||"",t.date,String(t.amount),money(t.amount),...(t.splits||[]).map(s=>s.category||s.transferTo||"")].some(v=>v.toLowerCase().includes(query))));
+const visible=periodTx.filter(t=>(registerStatus==="all"||(registerStatus==="unapproved"&&!t.approved)||(registerStatus==="invalid"&&!!TransactionLookups.categoryProblem(t,sampleAccounts))||matchesBankStatus(t,registerStatus))&&(!account.onBudget||registerCategory==="all"||(t.splits?t.splits.some(s=>s.category===registerCategory):t.category===registerCategory))&&(!query||[t.payee,t.category||"",t.date,String(t.amount),money(t.amount),...(t.splits||[]).map(s=>s.category||s.transferTo||"")].some(v=>v.toLowerCase().includes(query))));
 const comparators={"date-asc":(a,b)=>a.date.localeCompare(b.date),"date-desc":(a,b)=>b.date.localeCompare(a.date),"amount-asc":(a,b)=>a.amount-b.amount,"amount-desc":(a,b)=>b.amount-a.amount,"payee-asc":(a,b)=>a.payee.localeCompare(b.payee),"payee-desc":(a,b)=>b.payee.localeCompare(a.payee)};
 if(comparators[registerSort])visible.sort(comparators[registerSort]);
-const registerCriteria=[];if(registerSearch.trim())registerCriteria.push('Text: "'+registerSearch.trim()+'"');if(account.onBudget&&registerCategory!=="all")registerCriteria.push("Category: "+categoryLabel(registerCategory));if(registerStatus!=="all")registerCriteria.push("Status: "+(registerStatus==="unapproved"?"Needs approval":"Invalid category"));updateFilterToggle(filterButton,registerCriteria.length>0);filterDescription(container,visible.length,periodTx.length,registerCriteria,()=>{registerSearch="";registerCategory="all";registerStatus="all";renderRegister();});
+const registerCriteria=[];if(registerSearch.trim())registerCriteria.push('Text: "'+registerSearch.trim()+'"');if(account.onBudget&&registerCategory!=="all")registerCriteria.push("Category: "+categoryLabel(registerCategory));if(registerStatus!=="all")registerCriteria.push("Status: "+statusFilterLabel(registerStatus));updateFilterToggle(filterButton,registerCriteria.length>0);filterDescription(container,visible.length,periodTx.length,registerCriteria,()=>{registerSearch="";registerCategory="all";registerStatus="all";renderRegister();});
 const actionPanel=document.createElement("div");actionPanel.className="selection-panel";container.append(actionPanel);
 const selectionHeader=addText(actionPanel,"div","selection-header","");
 const count=addText(selectionHeader,"strong","selection-count","0 selected");
@@ -264,14 +266,14 @@ function renderAllTransactions(){
  const cats=[...new Set(sampleTransactions.flatMap(t=>t.splits?t.splits.map(s=>s.category):[t.category]).filter(c=>c&&c!=="Split"))].sort();
  for(const value of ["all",...cats]){const o=document.createElement("option");o.value=value;o.textContent=value==="all"?"All categories":categoryLabel(value);category.append(o);}category.value=allCategory;field("Category",category);
  const status=document.createElement("select");status.setAttribute("aria-label","Filter by transaction status");
- for(const [value,label] of [["all","All statuses"],["unapproved","Needs approval"],["invalid","Invalid category"]]){const o=document.createElement("option");o.value=value;o.textContent=label;status.append(o);}status.value=allStatus;field("Status",status);
+ for(const [value,label] of [["all","All statuses"],["unapproved","Needs approval"],["invalid","Invalid category"],["cleared-or-reconciled","Cleared or reconciled"],["uncleared","Uncleared"],["cleared","Cleared"],["reconciled","Reconciled"]]){const o=document.createElement("option");o.value=value;o.textContent=label;status.append(o);}status.value=allStatus;field("Status",status);
  const list=addText(container,"div","all-transactions","");
  function populate(){
   destroyGrids();list.replaceChildren();const query=allSearch.trim().toLowerCase();
-  const tx=sampleTransactions.filter(t=>(allStatus==="all"||(allStatus==="unapproved"&&!t.approved)||(allStatus==="invalid"&&!!TransactionLookups.categoryProblem(t,sampleAccounts)))&&(allCategory==="all"||(t.splits?t.splits.some(s=>s.category===allCategory):t.category===allCategory))&&(!query||[t.payee,t.account,t.category||"",categoryLabel(t.category),t.date,String(t.amount),money(t.amount),...(t.splits||[]).flatMap(s=>[s.payee||"",s.category||"",categoryLabel(s.category),s.transferTo||""])].some(v=>String(v).toLowerCase().includes(query))));
+  const tx=sampleTransactions.filter(t=>(allStatus==="all"||(allStatus==="unapproved"&&!t.approved)||(allStatus==="invalid"&&!!TransactionLookups.categoryProblem(t,sampleAccounts))||matchesBankStatus(t,allStatus))&&(allCategory==="all"||(t.splits?t.splits.some(s=>s.category===allCategory):t.category===allCategory))&&(!query||[t.payee,t.account,t.category||"",categoryLabel(t.category),t.date,String(t.amount),money(t.amount),...(t.splits||[]).flatMap(s=>[s.payee||"",s.category||"",categoryLabel(s.category),s.transferTo||""])].some(v=>String(v).toLowerCase().includes(query))));
   const comparators={"date-asc":(a,b)=>a.date.localeCompare(b.date),"date-desc":(a,b)=>b.date.localeCompare(a.date),"amount-asc":(a,b)=>a.amount-b.amount,"amount-desc":(a,b)=>b.amount-a.amount,"payee-asc":(a,b)=>a.payee.localeCompare(b.payee),"payee-desc":(a,b)=>b.payee.localeCompare(a.payee)};
   if(comparators[allSort])tx.sort(comparators[allSort]);
-  const allCriteria=[];if(allSearch.trim())allCriteria.push('Text: "'+allSearch.trim()+'"');if(allCategory!=="all")allCriteria.push("Category: "+categoryLabel(allCategory));if(allStatus!=="all")allCriteria.push("Status: "+(allStatus==="unapproved"?"Needs approval":"Invalid category"));updateFilterToggle(toggle,allCriteria.length>0);filterDescription(list,tx.length,sampleTransactions.length,allCriteria,()=>{allSearch="";allCategory="all";allStatus="all";renderAllTransactions();});
+  const allCriteria=[];if(allSearch.trim())allCriteria.push('Text: "'+allSearch.trim()+'"');if(allCategory!=="all")allCriteria.push("Category: "+categoryLabel(allCategory));if(allStatus!=="all")allCriteria.push("Status: "+statusFilterLabel(allStatus));updateFilterToggle(toggle,allCriteria.length>0);filterDescription(list,tx.length,sampleTransactions.length,allCriteria,()=>{allSearch="";allCategory="all";allStatus="all";renderAllTransactions();});
   transactionGrid(list,"all-transactions",tx,{sort:allSort,searchButton:toggle,sortSelect:sort});
  }
  search.oninput=()=>{allSearch=search.value;populate();};
