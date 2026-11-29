@@ -14,13 +14,13 @@ async function loadRecords(){const saved=await getFile();if(!saved)return null;c
 const rows=q=>{const st=db.prepare(q),out=[];try{while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
 const accounts=rows("SELECT entity_id AS id,name,account_type AS type,on_budget AS onBudget FROM accounts WHERE COALESCE(deleted,0)=0 AND COALESCE(hidden,0)=0");
 const balances=rows("SELECT account_id,SUM(amount_milliunits) AS balance FROM transactions WHERE COALESCE(deleted,0)=0 GROUP BY account_id");
-const byBalance=new Map(balances.map(r=>[r.account_id,r.balance/1000]));
+const byBalance=new Map(balances.map(r=>[r.account_id,r.balance]));
 const byAccount=new Map(accounts.map(r=>[r.id,r.name]));
 const categories=new Map(rows("SELECT entity_id,name FROM categories").map(r=>[r.entity_id,r.name]));
 const payees=new Map(rows("SELECT entity_id,name FROM payees").map(r=>[r.entity_id,r.name]));
 const splits=new Map();
-for(const r of rows("SELECT parent_transaction_id,category_id,amount_milliunits FROM transaction_splits")){if(!splits.has(r.parent_transaction_id))splits.set(r.parent_transaction_id,[]);splits.get(r.parent_transaction_id).push({category:categories.get(r.category_id)||"",amount:r.amount_milliunits/1000});}
-const transactions=rows("SELECT entity_id AS id,account_id,category_id,payee_id,amount_milliunits,txn_date,cleared,accepted,target_account_id FROM transactions WHERE COALESCE(deleted,0)=0").filter(r=>byAccount.has(r.account_id)).map(r=>({id:r.id,account:byAccount.get(r.account_id),date:r.txn_date,payee:payees.get(r.payee_id)||"",category:categories.get(r.category_id)||"",amount:r.amount_milliunits/1000,approved:r.accepted===1,cleared:/cleared|reconciled/i.test(r.cleared||""),reconciled:/reconciled/i.test(r.cleared||""),transferTo:byAccount.get(r.target_account_id)||null,type:r.target_account_id?"transfer":undefined,splits:splits.get(r.id)||undefined}));
+for(const r of rows("SELECT parent_transaction_id,category_id,amount_milliunits FROM transaction_splits")){if(!splits.has(r.parent_transaction_id))splits.set(r.parent_transaction_id,[]);splits.get(r.parent_transaction_id).push({category:categories.get(r.category_id)||"",amount:r.amount_milliunits});}
+const transactions=rows("SELECT entity_id AS id,account_id,category_id,payee_id,amount_milliunits,txn_date,cleared,accepted,target_account_id FROM transactions WHERE COALESCE(deleted,0)=0").filter(r=>byAccount.has(r.account_id)).map(r=>({id:r.id,account:byAccount.get(r.account_id),date:r.txn_date,payee:payees.get(r.payee_id)||"",category:categories.get(r.category_id)||"",amount:r.amount_milliunits,approved:r.accepted===1,cleared:/cleared|reconciled/i.test(r.cleared||""),reconciled:/reconciled/i.test(r.cleared||""),transferTo:byAccount.get(r.target_account_id)||null,type:r.target_account_id?"transfer":undefined,splits:splits.get(r.id)||undefined}));
 return {accounts:accounts.map(a=>({name:a.name,type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,balance:byBalance.get(a.id)||0})),transactions};
 }finally{db.close();}}
 window.MFPInstalledDatabase={getFile,inspect,loadRecords};
