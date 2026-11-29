@@ -46,6 +46,10 @@ const sampleTransactions=[
 {account:"Retirement Account",date:"2026-11-01",payee:"Sample Contribution",category:"Transfer",amount:500},
 {account:"Investment Account",date:"2026-11-20",payee:"Dividend",category:"Investment Income",amount:25}
 ];
+// Synthetic demo-only transactions for testing automatic loading in one account.
+const demoPayees=["Grocery Store","Fuel Station","Electric Utility","Hardware Store","Pharmacy","Restaurant","Internet Provider","Coffee Shop"];
+const demoCategories=["Groceries","Transportation","Utilities","Household","Health","Dining Out","Utilities","Dining Out"];
+for(let i=0;i<180;i++){const day=String(i%28+1).padStart(2,"0");const month=i<90?"11":"10";sampleTransactions.push({account:"Checking",date:"2026-"+month+"-"+day,payee:demoPayees[i%demoPayees.length]+" (demo "+(i+1)+")",category:demoCategories[i%demoCategories.length],amount:-Number((8+(i*13%120)+((i*7)%100)/100).toFixed(2))});}
 sampleTransactions.forEach((t,i)=>{t.id="demo-"+i;t.approved=i%3!==1;});
 const selectedTransactionIds=new Set();
 function applyTransactionBalance(t,multiplier){
