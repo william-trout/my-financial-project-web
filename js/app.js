@@ -3,6 +3,7 @@ function statusFilterLabel(status){return ({"unapproved":"Needs approval","inval
 
 const accountOrderKey="mfp-account-display-order-v1";
 function orderedAccounts(onBudget){let order=[];try{order=JSON.parse(localStorage.getItem(accountOrderKey)||"[]");}catch(e){}return sampleAccounts.filter(a=>a.onBudget===onBudget).sort((a,b)=>{const x=order.indexOf(a.name),y=order.indexOf(b.name);return (x<0?1e6:x)-(y<0?1e6:y);});}
+function accountsInDisplayOrder(){return [...orderedAccounts(true),...orderedAccounts(false)];}
 function saveAccountOrder(names){let order=[];try{order=JSON.parse(localStorage.getItem(accountOrderKey)||"[]");}catch(e){}localStorage.setItem(accountOrderKey,JSON.stringify([...order.filter(n=>!names.includes(n)),...names]));}
 let liveGrids=[];
 function destroyGrids(){for(const g of liveGrids)g.destroy();liveGrids=[];}
@@ -110,7 +111,7 @@ function saveTransaction(next,old){if(window.MFPRealData){alert("Database record
  else renderAllTransactions();
 }
 function editTransaction(t=null,defaultAccount=null){if(window.MFPRealData){alert("Database records are currently read-only while safe SQLite editing is being implemented.");return;}
- TransactionEditor.open({transaction:t,accounts:sampleAccounts,transactions:sampleTransactions,defaultAccount:defaultAccount||activeAccount?.name,onSave:saveTransaction});
+ TransactionEditor.open({transaction:t,accounts:accountsInDisplayOrder(),transactions:sampleTransactions,defaultAccount:defaultAccount||activeAccount?.name,onSave:saveTransaction});
 }
 const baseDate="2026-10-01";
 let activeAccount=null,selectedMonth="2026-11";
@@ -283,7 +284,7 @@ function renderAllTransactions(){
  function closeAccounts(){accountFilter.hidden=true;accountTrigger.setAttribute("aria-expanded","false");}
  accountTrigger.onclick=()=>{accountFilter.hidden=!accountFilter.hidden;accountTrigger.setAttribute("aria-expanded",String(!accountFilter.hidden));};
  document.addEventListener("pointerdown",event=>{if(accountWrap.isConnected&&!accountWrap.contains(event.target))closeAccounts();},true);
- for(const account of sampleAccounts){const label=addText(accountFilter,"label","custom-category-option account-filter-item","");label.style.display="flex";label.style.whiteSpace="normal";label.style.boxSizing="border-box";const checkbox=document.createElement("input");checkbox.type="checkbox";checkbox.checked=allAccountFilter.includes(account.name);label.append(checkbox,document.createTextNode(" "+account.name));accountChecks.set(account.name,checkbox);checkbox.onchange=()=>{allAccountFilter=[...accountChecks].filter(([,box])=>box.checked).map(([name])=>name);refreshAccounts();populate();};}
+ for(const account of accountsInDisplayOrder()){const label=addText(accountFilter,"label","custom-category-option account-filter-item","");label.style.display="flex";label.style.whiteSpace="normal";label.style.boxSizing="border-box";const checkbox=document.createElement("input");checkbox.type="checkbox";checkbox.checked=allAccountFilter.includes(account.name);label.append(checkbox,document.createTextNode(" "+account.name));accountChecks.set(account.name,checkbox);checkbox.onchange=()=>{allAccountFilter=[...accountChecks].filter(([,box])=>box.checked).map(([name])=>name);refreshAccounts();populate();};}
  clearEvery.onclick=()=>{allAccountFilter=[];for(const box of accountChecks.values())box.checked=false;refreshAccounts();populate();};refreshAccounts();
  const selectionPanel=addText(container,"div","selection-panel","");
  const selectionHeader=addText(selectionPanel,"div","selection-header","");
