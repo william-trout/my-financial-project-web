@@ -45,16 +45,15 @@ let restorePicker;
 function backupPanel(panel){
  const heading=document.createElement("h3");heading.textContent="Encrypted backup and recovery";
  const info=document.createElement("p");info.textContent="Create a password-protected backup in Downloads, then move it to OneDrive. Keep the password safe; it cannot be recovered.";
- const backupName=document.createElement("input");backupName.type="text";backupName.placeholder="Backup name";backupName.setAttribute("aria-label","Backup name");backupName.value="My Financial Project";
  const password=document.createElement("input");password.type="password";password.placeholder="Backup password";password.autocomplete="new-password";password.setAttribute("aria-label","Backup password");
  const save=document.createElement("button");save.type="button";save.textContent="Create encrypted backup";
  const restore=document.createElement("button");restore.type="button";restore.textContent="Restore encrypted backup";
  const test=document.createElement("button");test.type="button";test.textContent="Test backup recovery";
  const status=document.createElement("p");status.setAttribute("role","status");
- panel.append(heading,info,backupName,password,save,restore,test,status);
+ panel.append(heading,info,password,save,restore,test,status);
  function pass(){if(password.value.length<12)throw Error("Use a password of at least 12 characters");return password.value;}
  async function run(fn){save.disabled=restore.disabled=test.disabled=true;try{await fn();}catch(e){status.textContent=e.message;}finally{save.disabled=restore.disabled=test.disabled=false;}}
- save.onclick=()=>run(async()=>{const p=pass();const name=backupName.value.trim().replace(/[^\p{L}\p{N} _.-]/gu,"_").replace(/^[. ]+|[. ]+$/g,"").slice(0,100);if(!name)throw Error("Enter a backup name");const blob=await encryptedBackup(p);await decryptBackup(blob,p);const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name+"-"+new Date().toISOString().replace(/[:.]/g,"-")+".mfpbackup";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);status.textContent="Encrypted backup verified; download requested. Move the downloaded file to OneDrive.";});
+ save.onclick=()=>run(async()=>{const p=pass();const blob=await encryptedBackup(p);const verified=await decryptBackup(blob,p);const name=verified.filename.replace(/\.(sqlite3?|db)$/i,"").replace(/[^\p{L}\p{N} _.-]/gu,"_").slice(0,100)||"Budget";const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name+"-backup-"+new Date().toISOString().replace(/[:.]/g,"-")+".mfpbackup";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);status.textContent="Encrypted backup verified; download requested. Move the downloaded file to OneDrive.";});
  test.onclick=()=>run(async()=>{const p=pass(),blob=await encryptedBackup(p);const result=await decryptBackup(blob,p);const counts=await inspect(result.data);status.textContent="Recovery test passed: "+counts.accounts+" accounts, "+counts.transactions+" transactions. No database changes.";});
  if(!restorePicker){restorePicker=document.createElement("input");restorePicker.type="file";restorePicker.style.cssText="position:fixed;left:-10000px;top:0;width:1px;height:1px";document.body.append(restorePicker);}
  restore.onclick=()=>{try{pass();restorePicker.value="";restorePicker.click();}catch(e){status.textContent=e.message;}};
