@@ -36,7 +36,9 @@ const categoryVisible=new Set(categoryRows.filter(r=>{
  const parentHidden=parent?(parent.hidden??parent.is_hidden??parent.isHidden??0):0;
  const parentDeleted=parent?(parent.deleted??parent.is_deleted??parent.isDeleted??0):0;
  const active=v=>v===true||v===1||String(v).toLowerCase()==="true";
- return !active(hidden)&&!active(deleted)&&!active(parentHidden)&&!active(parentDeleted);
+ const groupLabel=String(r.group_name??r.master_category_name??r.category_group_name??groupNames.get(parentId)??parent?.name??"");
+ const hiddenGroup=/^hidden(?:\s+categories)?$/i.test(groupLabel.trim())||/^hidden\s+categories\b/i.test(groupLabel.trim());
+ return !active(hidden)&&!active(deleted)&&!active(parentHidden)&&!active(parentDeleted)&&!hiddenGroup;
 }).map(r=>categories.get(r.entity_id??r.id)).filter(Boolean));
 const payees=new Map(rows("SELECT entity_id,name FROM payees").map(r=>[r.entity_id,r.name]));
 const splits=new Map();
