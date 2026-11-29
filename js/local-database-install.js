@@ -116,7 +116,7 @@ const payees=new Map(rows("SELECT entity_id,name FROM payees").map(r=>[r.entity_
 const splits=new Map();
 for(const r of rows("SELECT parent_transaction_id,category_id,amount_milliunits FROM transaction_splits")){if(!splits.has(r.parent_transaction_id))splits.set(r.parent_transaction_id,[]);splits.get(r.parent_transaction_id).push({category:categories.get(r.category_id)||"",amount:r.amount_milliunits});}
 const invalidCategories=new Map(rows("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_invalid_categories'").length?rows("SELECT transaction_id,label FROM mfp_invalid_categories").map(r=>[r.transaction_id,r.label]):[]);
-const transactions=rows("SELECT entity_id AS id,account_id,category_id,payee_id,amount_milliunits,txn_date,cleared,accepted,target_account_id FROM transactions WHERE COALESCE(deleted,0)=0").filter(r=>byAccount.has(r.account_id)).map(r=>({id:r.id,account:byAccount.get(r.account_id),date:r.txn_date,payee:payees.get(r.payee_id)||"",category:invalidCategories.get(r.id)||categories.get(r.category_id)||"",amount:r.amount_milliunits,approved:r.accepted===1,cleared:/^(cleared|reconciled)$/i.test(r.cleared||""),reconciled:/reconciled/i.test(r.cleared||""),transferTo:byAccount.get(r.target_account_id)||null,type:r.target_account_id?"transfer":undefined,splits:splits.get(r.id)||undefined}));
+const transactions=rows("SELECT entity_id AS id,account_id,category_id,payee_id,amount_milliunits,txn_date,cleared,accepted,target_account_id,transfer_transaction_id FROM transactions WHERE COALESCE(deleted,0)=0").filter(r=>byAccount.has(r.account_id)).map(r=>({id:r.id,account:byAccount.get(r.account_id),date:r.txn_date,payee:payees.get(r.payee_id)||"",category:invalidCategories.get(r.id)||categories.get(r.category_id)||"",amount:r.amount_milliunits,approved:r.accepted===1,cleared:/^(cleared|reconciled)$/i.test(r.cleared||""),reconciled:/reconciled/i.test(r.cleared||""),transferId:r.transfer_transaction_id,transferTo:byAccount.get(r.target_account_id)||null,type:r.target_account_id?"transfer":undefined,splits:splits.get(r.id)||undefined}));
 return {payeeNames:[...new Set(payees.values())].filter(Boolean),categoryNames:[...new Set(categories.values())],visibleCategoryNames:[...categoryVisible],accounts:accounts.map(a=>({id:a.id,name:a.name,type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,balance:byBalance.get(a.id)||0})),transactions};
 }finally{db.close();}}
 function ordinaryTransaction(next,old,remove=false){return commitWorkingCopy(db=>{
@@ -126,8 +126,27 @@ const insert=(t,d)=>{const keys=Object.keys(d).filter(k=>cols(t).some(c=>c.name=
 const id=t=>/INT/i.test(cols(t).find(c=>c.name==="entity_id")?.type||"")?q("SELECT COALESCE(MAX(entity_id),0)+1 AS id FROM "+t)[0].id:crypto.randomUUID();
 const row=old?q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[old.id])[0]:null;
 if(old&&!row)throw Error("Transaction not found");
-if(row&&(row.target_account_id||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[old.id]).length||/reconciled/i.test(row.cleared||"")))throw Error("Transfers, splits and reconciled transactions are protected for now.");
-if(remove){db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[old.id]);return;}
+if(row&&(q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[old.id]).length||/reconciled/i.test(row.cleared||"")))throw Error("Transfers, splits and reconciled transactions are protected for now.");
+const linked=row?.transfer_transaction_id?q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[row.transfer_transaction_id])[0]:null;
+if(row?.target_account_id&&(!linked||linked.transfer_transaction_id!==row.entity_id||linked.account_id!==row.target_account_id||linked.target_account_id!==row.account_id||Math.round((linked.amount_milliunits+row.amount_milliunits)*100)!==0||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[linked.entity_id]).length))throw Error("Split or inconsistent transfer link; no changes saved.");
+if(linked&&/reconciled/i.test(linked.cleared||""))throw Error("The other side is reconciled.");
+if(remove){db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[old.id]);if(linked)db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[linked.entity_id]);return;}
+if(next?.type==="transfer"||next?.transferTo){
+if(next.splits?.length)throw Error("Splits are not enabled yet.");
+const a=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.account])[0],b=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.transferTo])[0];
+if(!a||!b||a.entity_id===b.entity_id||!Number.isFinite(next.amount)||!next.date)throw Error("Invalid transfer.");
+if(!!a.on_budget!==!!b.on_budget)throw Error("Transfers across budget boundaries require category support in the next version.");
+if(row&&(!linked||row.account_id!==a.entity_id||linked.account_id!==b.entity_id))throw Error("Changing transfer accounts or converting transactions is not enabled yet.");
+const payee=account=>{const key="Payee/Transfer:"+account.entity_id;if(!q("SELECT 1 FROM payees WHERE entity_id=?",[key]).length)insert("payees",{entity_id:key,name:account.name});return key;};
+const x=row?.entity_id||id("transactions"),y=linked?.entity_id||id("transactions");
+const amount=Math.round(next.amount*100)/100;
+const write=(key,d,existing)=>{if(existing){const keys=Object.keys(d);db.run("UPDATE transactions SET "+keys.map(k=>k+"=?").join(",")+" WHERE entity_id=?",[...keys.map(k=>d[k]),key]);}else insert("transactions",{...d,entity_id:key,deleted:0});};
+write(x,{account_id:a.entity_id,target_account_id:b.entity_id,transfer_transaction_id:y,payee_id:payee(b),category_id:row?.category_id??null,amount_milliunits:amount,txn_date:next.date,cleared:next.cleared?"Cleared":"Uncleared",accepted:Number(next.approved)},row);
+write(y,{account_id:b.entity_id,target_account_id:a.entity_id,transfer_transaction_id:x,payee_id:payee(a),category_id:linked?.category_id??null,amount_milliunits:-amount,txn_date:linked&&row.txn_date===next.date?linked.txn_date:next.date,cleared:linked?.cleared||"Uncleared",accepted:linked?.accepted??Number(next.approved)},linked);
+const pair=q("SELECT * FROM transactions WHERE entity_id IN (?,?)",[x,y]);if(pair.length!==2||pair.some(t=>!pair.some(u=>u.entity_id===t.transfer_transaction_id&&u.transfer_transaction_id===t.entity_id&&u.account_id===t.target_account_id&&u.amount_milliunits===-t.amount_milliunits)))throw Error("Transfer validation failed.");
+if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");return;
+}
+if(linked)throw Error("Converting a transfer to an ordinary transaction is not enabled yet.");
 if(next.type==="transfer"||next.transferTo||next.splits?.length)throw Error("Transfers and splits are not enabled yet.");
 const acct=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.account])[0];if(!acct||row&&row.account_id!==acct.entity_id)throw Error("Account not found or account move not enabled.");
 if(!Number.isFinite(next.amount)||!next.payee.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(next.date))throw Error("Invalid transaction.");
