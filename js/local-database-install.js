@@ -193,8 +193,61 @@ if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation fail
 function deleteSelectedTransactions(ids){return commitWorkingCopy(db=>{
 if(!Array.isArray(ids)||!ids.length)throw Error("Select at least one transaction.");
 const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
-const pending=new Set(ids.map(String)),checked=new Set();
-for(const id of pending){const row=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[id])[0];if(!row)throw Error("Selected transaction no longer exists: "+id);if(q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_split_transfers'").length&&q("SELECT 1 FROM mfp_split_transfers WHERE counterpart_id=?",[id]).length)throw Error("Split transfer counterpart must be managed from its parent.");const splitLines=q("SELECT * FROM transaction_splits WHERE parent_transaction_id=?",[id]);if(splitLines.length){const sum=splitLines.reduce((n,line)=>n+Math.round(Number(line.amount_milliunits)*100),0);if(sum!==Math.round(Number(row.amount_milliunits)*100))throw Error("Split total does not match parent; deletion stopped.");const hasLinks=q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_split_transfers'").length;for(const line of splitLines){if(!hasLinks)continue;const links=q("SELECT * FROM mfp_split_transfers WHERE split_id=?",[line.entity_id]);for(const link of links){const other=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[link.counterpart_id])[0];if(!other||other.account_id!==link.target_account_id||Math.round((Number(other.amount_milliunits)+Number(line.amount_milliunits))*100)!==0)throw Error("Split transfer counterpart is inconsistent; nothing deleted.");if(/reconciled/i.test(other.cleared||""))throw Error("Linked split transfer is reconciled.");checked.add(String(other.entity_id));}}}if(/reconciled/i.test(row.cleared||""))throw Error("Reconciled transactions cannot be deleted.");if(row.target_account_id||row.transfer_transaction_id){const pair=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[row.transfer_transaction_id])[0];if(!pair||pair.transfer_transaction_id!==row.entity_id||pair.account_id!==row.target_account_id||pair.target_account_id!==row.account_id||Math.round((Number(pair.amount_milliunits)+Number(row.amount_milliunits))*100)!==0)throw Error("Transfer linkage validation failed; nothing deleted.");if(/reconciled/i.test(pair.cleared||"")||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[pair.entity_id]).length)throw Error("Linked transfer is reconciled or split.");checked.add(String(pair.entity_id));}checked.add(String(row.entity_id));}
+const pending=new Set(ids.map(String)),checked=new Set(),adjustments=new Map(),removedSplits=new Set();
+const hasSplitLinks=q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_split_transfers'").length>0;
+const rows=new Map();
+for(const id of pending){const row=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[id])[0];if(!row)throw Error("Selected transaction no longer exists: "+id);rows.set(id,row);}
+for(const [id,row] of rows){
+ if(/reconciled/i.test(row.cleared||""))throw Error("Reconciled transactions cannot be deleted.");
+ const splitCounterpart=hasSplitLinks?q("SELECT m.*,s.parent_transaction_id,s.amount_milliunits AS split_amount FROM mfp_split_transfers m JOIN transaction_splits s ON s.entity_id=m.split_id WHERE m.counterpart_id=?",[id])[0]:null;
+ if(splitCounterpart){
+  const parent=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[splitCounterpart.parent_transaction_id])[0];
+  if(!parent)throw Error("Original split transaction is missing.");
+  if(pending.has(String(parent.entity_id))){checked.add(id);continue;}
+  if(/reconciled/i.test(parent.cleared||""))throw Error("Original split is reconciled; cannot adjust it.");
+  if(row.account_id!==splitCounterpart.target_account_id||Math.round((Number(row.amount_milliunits)+Number(splitCounterpart.split_amount))*100)!==0)throw Error("Split transfer link is inconsistent.");
+  const all=q("SELECT * FROM transaction_splits WHERE parent_transaction_id=?",[parent.entity_id]);
+  const sum=all.reduce((n,line)=>n+Math.round(Number(line.amount_milliunits)*100),0);
+  if(sum!==Math.round(Number(parent.amount_milliunits)*100))throw Error("Original split total is inconsistent.");
+  if(removedSplits.has(splitCounterpart.split_id))throw Error("Duplicate split transfer.");
+  removedSplits.add(splitCounterpart.split_id);
+  adjustments.set(String(parent.entity_id),(adjustments.get(String(parent.entity_id))||0)+Math.round(Number(splitCounterpart.split_amount)*100));
+  checked.add(id);continue;
+ }
+ const splitLines=q("SELECT * FROM transaction_splits WHERE parent_transaction_id=?",[id]);
+ if(splitLines.length){
+  const sum=splitLines.reduce((n,line)=>n+Math.round(Number(line.amount_milliunits)*100),0);
+  if(sum!==Math.round(Number(row.amount_milliunits)*100))throw Error("Split total does not match parent.");
+  for(const line of splitLines){
+   if(!hasSplitLinks)continue;
+   const links=q("SELECT * FROM mfp_split_transfers WHERE split_id=?",[line.entity_id]);
+   for(const link of links){
+    const other=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[link.counterpart_id])[0];
+    if(!other||other.account_id!==link.target_account_id||Math.round((Number(other.amount_milliunits)+Number(line.amount_milliunits))*100)!==0)throw Error("Split transfer counterpart is inconsistent.");
+    if(/reconciled/i.test(other.cleared||""))throw Error("Linked split transfer is reconciled.");
+    checked.add(String(other.entity_id));
+   }
+  }
+ }
+ if(row.target_account_id||row.transfer_transaction_id){
+  const pair=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[row.transfer_transaction_id])[0];
+  if(!pair||pair.transfer_transaction_id!==row.entity_id||pair.account_id!==row.target_account_id||pair.target_account_id!==row.account_id||Math.round((Number(pair.amount_milliunits)+Number(row.amount_milliunits))*100)!==0)throw Error("Transfer linkage validation failed.");
+  if(/reconciled/i.test(pair.cleared||"")||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[pair.entity_id]).length)throw Error("Linked transfer is reconciled or split.");
+  checked.add(String(pair.entity_id));
+ }
+ checked.add(id);
+}
+for(const [parentId,delta] of adjustments){
+ if(checked.has(parentId))continue;
+ const parent=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[parentId])[0];
+ if(!parent)throw Error("Original split missing.");
+ const remaining=Math.round(Number(parent.amount_milliunits)*100)-delta;
+ const lines=q("SELECT * FROM transaction_splits WHERE parent_transaction_id=?",[parentId]).filter(line=>!removedSplits.has(String(line.entity_id)));
+ const remainingSum=lines.reduce((n,line)=>n+Math.round(Number(line.amount_milliunits)*100),0);
+ if(remaining!==remainingSum)throw Error("Adjusted split total mismatch.");
+ db.run("UPDATE transactions SET amount_milliunits=? WHERE entity_id=?",[remaining/100,parentId]);
+}
+for(const splitId of removedSplits){db.run("DELETE FROM mfp_split_transfers WHERE split_id=?",[splitId]);db.run("DELETE FROM transaction_splits WHERE entity_id=?",[splitId]);}
 for(const id of checked)db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[id]);
 if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");
 },"Delete "+ids.length+" selected transaction(s)");}
