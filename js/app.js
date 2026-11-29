@@ -310,7 +310,7 @@ function renderAllTransactions(){
  remove.onclick=()=>{if(readOnly())return;const rows=selectedRows();if(!rows.length||!confirm("Delete "+rows.length+" selected sample transactions?"))return;rows.forEach(t=>{const i=sampleTransactions.indexOf(t);if(i>=0)sampleTransactions.splice(i,1);const a=sampleAccounts.find(a=>a.name===t.account);if(a)a.balance-=t.amount;});selectedTransactionIds.clear();populate();};
  const list=addText(container,"div","all-transactions","");
  function populate(){
-  destroyGrids();list.replaceChildren();const query=allSearch.trim().toLowerCase();
+  destroyGrids();tools.after(panel);tools.append(toggle,sort);list.replaceChildren();const query=allSearch.trim().toLowerCase();
   const tx=sampleTransactions.filter(t=>(!allAccountFilter.length||allAccountFilter.includes(t.account))&&(allStatus==="all"||(allStatus==="unapproved"&&!t.approved)||(allStatus==="invalid"&&!!TransactionLookups.categoryProblem(t,sampleAccounts))||matchesBankStatus(t,allStatus))&&(allCategory==="all"||(t.splits?t.splits.some(s=>s.category===allCategory):t.category===allCategory))&&(!query||[t.payee,t.account,t.category||"",categoryLabel(t.category),t.date,String(t.amount),money(t.amount),...(t.splits||[]).flatMap(s=>[s.payee||"",s.category||"",categoryLabel(s.category),s.transferTo||""])].some(v=>String(v).toLowerCase().includes(query))));
   const comparators={"date-asc":(a,b)=>a.date.localeCompare(b.date),"date-desc":(a,b)=>b.date.localeCompare(a.date),"amount-asc":(a,b)=>a.amount-b.amount,"amount-desc":(a,b)=>b.amount-a.amount,"payee-asc":(a,b)=>a.payee.localeCompare(b.payee),"payee-desc":(a,b)=>b.payee.localeCompare(a.payee)};
   if(comparators[allSort])tx.sort(comparators[allSort]);
