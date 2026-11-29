@@ -121,11 +121,13 @@ const visible=periodTx.filter(t=>(registerStatus==="all"||(registerStatus==="una
 const comparators={"date-asc":(a,b)=>a.date.localeCompare(b.date),"date-desc":(a,b)=>b.date.localeCompare(a.date),"amount-asc":(a,b)=>a.amount-b.amount,"amount-desc":(a,b)=>b.amount-a.amount,"payee-asc":(a,b)=>a.payee.localeCompare(b.payee),"payee-desc":(a,b)=>b.payee.localeCompare(a.payee)};
 visible.sort(comparators[registerSort]);registerPage=Math.min(registerPage,Math.max(1,Math.ceil(visible.length/PAGE_SIZE)));const pageVisible=visible.slice(0,registerPage*PAGE_SIZE);
 const registerCriteria=[];if(registerSearch.trim())registerCriteria.push('Text: "'+registerSearch.trim()+'"');if(account.onBudget&&registerCategory!=="all")registerCriteria.push("Category: "+categoryLabel(registerCategory));if(registerStatus!=="all")registerCriteria.push("Status: "+(registerStatus==="unapproved"?"Needs approval":"Invalid category"));updateFilterToggle(filterButton,registerCriteria.length>0);filterDescription(container,visible.length,periodTx.length,registerCriteria,()=>{registerSearch="";registerCategory="all";registerStatus="all";registerPage=1;renderRegister();});
-const actionPanel=document.createElement("details");actionPanel.className="selection-panel";actionPanel.hidden=true;container.append(actionPanel);
-const count=addText(actionPanel,"summary","selection-count","");
-const actionBar=addText(actionPanel,"div","selection-bar","");
-const selectVisible=addText(actionBar,"button","action-secondary","Select shown");
+const actionPanel=document.createElement("div");actionPanel.className="selection-panel";container.append(actionPanel);
+const selectionHeader=addText(actionPanel,"div","selection-header","");
+const count=addText(selectionHeader,"strong","selection-count","0 selected");
+const selectVisible=addText(selectionHeader,"button","action-secondary","Select all shown");
 selectVisible.type="button";
+const actionBar=addText(actionPanel,"div","selection-bar","");
+actionBar.hidden=true;
 const clearSelection=addText(actionBar,"button","action-secondary","Clear");
 clearSelection.type="button";
 const categoryAction=document.createElement("select");categoryAction.setAttribute("aria-label","Change category for selected transactions");
@@ -141,9 +143,8 @@ const deleteAction=addText(actionBar,"button","action-danger","Delete Selected")
 const selectionStatus=addText(container,"p","selection-status","");
 function refreshSelection(){
 const n=selectedTransactionIds.size;
-actionPanel.hidden=n===0;
-if(n>0)actionPanel.open=true;
-count.textContent=n+" transaction"+(n===1?"":"s")+" selected";
+actionBar.hidden=n===0;
+count.textContent=n+" selected";
 approveAction.disabled=!n;categoryAction.disabled=!n;moveAccount.disabled=!n;clearSelection.disabled=!n;deleteAction.disabled=!n;
 for(const input of container.querySelectorAll("input[data-transaction-id]"))input.checked=selectedTransactionIds.has(input.dataset.transactionId);
 }
