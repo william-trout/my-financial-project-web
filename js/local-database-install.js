@@ -137,12 +137,12 @@ const a=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.
 if(!a||!b||a.entity_id===b.entity_id||!Number.isFinite(next.amount)||!next.date)throw Error("Invalid transfer.");
 if(!!a.on_budget!==!!b.on_budget)throw Error("Transfers across budget boundaries require category support in the next version.");
 if(row&&(!linked||row.account_id!==a.entity_id||linked.account_id!==b.entity_id))throw Error("Changing transfer accounts or converting transactions is not enabled yet.");
-const payee=account=>{const key="Payee/Transfer:"+account.entity_id;if(!q("SELECT 1 FROM payees WHERE entity_id=?",[key]).length)insert("payees",{entity_id:key,name:account.name});return key;};
+const name=String(next.payee||"").trim();let transferPayee=q("SELECT entity_id FROM payees WHERE name=? COLLATE NOCASE",[name])[0]?.entity_id??null;if(name&&!transferPayee){transferPayee=id("payees");insert("payees",{entity_id:transferPayee,name});}
 const x=row?.entity_id||id("transactions"),y=linked?.entity_id||id("transactions");
 const amount=Math.round(next.amount*100)/100;
 const write=(key,d,existing)=>{if(existing){const keys=Object.keys(d);db.run("UPDATE transactions SET "+keys.map(k=>k+"=?").join(",")+" WHERE entity_id=?",[...keys.map(k=>d[k]),key]);}else insert("transactions",{...d,entity_id:key,deleted:0});};
-write(x,{account_id:a.entity_id,target_account_id:b.entity_id,transfer_transaction_id:y,payee_id:payee(b),category_id:row?.category_id??null,amount_milliunits:amount,txn_date:next.date,cleared:next.cleared?"Cleared":"Uncleared",accepted:Number(next.approved)},row);
-write(y,{account_id:b.entity_id,target_account_id:a.entity_id,transfer_transaction_id:x,payee_id:payee(a),category_id:linked?.category_id??null,amount_milliunits:-amount,txn_date:linked&&row.txn_date===next.date?linked.txn_date:next.date,cleared:linked?.cleared||"Uncleared",accepted:linked?.accepted??Number(next.approved)},linked);
+write(x,{account_id:a.entity_id,target_account_id:b.entity_id,transfer_transaction_id:y,payee_id:transferPayee,category_id:row?.category_id??null,amount_milliunits:amount,txn_date:next.date,cleared:next.cleared?"Cleared":"Uncleared",accepted:Number(next.approved)},row);
+write(y,{account_id:b.entity_id,target_account_id:a.entity_id,transfer_transaction_id:x,payee_id:transferPayee,category_id:linked?.category_id??null,amount_milliunits:-amount,txn_date:linked&&row.txn_date===next.date?linked.txn_date:next.date,cleared:linked?.cleared||"Uncleared",accepted:linked?.accepted??Number(next.approved)},linked);
 const pair=q("SELECT * FROM transactions WHERE entity_id IN (?,?)",[x,y]);if(pair.length!==2||pair.some(t=>!pair.some(u=>u.entity_id===t.transfer_transaction_id&&u.transfer_transaction_id===t.entity_id&&u.account_id===t.target_account_id&&u.amount_milliunits===-t.amount_milliunits)))throw Error("Transfer validation failed.");
 if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");return;
 }
