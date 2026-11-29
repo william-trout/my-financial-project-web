@@ -171,7 +171,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
        if(amt.value===""||!Number.isFinite(value)||Number(amt.value)<0){error.textContent="Every split needs a valid amount.";amt.focus();return;}
        const splitPayee=line.querySelector('input[aria-label="Split payee"]').value.trim();const dest=accountForPayee(p.value)||accountForPayee(splitPayee);
        if(dest)splits.push({type:"transfer",transferTo:dest.name,payee:splitPayee||dest.name,amount:value/100});
-       else splits.push({payee:splitPayee,category:accounts.find(acct=>acct.name===account.value)?.onBudget?p.value.trim():"",amount:value/100});
+       else splits.push({payee:splitPayee,category:p.value.trim(),amount:value/100});
        if(splitPayee&&!accountForPayee(splitPayee))window.TransactionLookups.addPayee(splitPayee);sum+=value;
      }
      if(sum!==cents){error.textContent="Split amounts must add up to "+(cents/100).toFixed(2)+".";return;}
@@ -179,7 +179,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
    }else{
      const dest=accountForPayee(next.payee);
      if(dest){next.type="transfer";next.transferTo=dest.name;next.category="";}
-     else if(!accounts.find(acct=>acct.name===next.account)?.onBudget)next.category="";
+     
    }
    save.disabled=cancel.disabled=true;try{await onSave(next,transaction);if(!accountForPayee(next.payee))window.TransactionLookups.addPayee(next.payee);close();}catch(e){error.textContent=e.message;}finally{save.disabled=cancel.disabled=false;}
  };
