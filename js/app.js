@@ -8,7 +8,7 @@ function makeGrid(parent,key,data,columns,sorter){
  const dialog=document.createElement("dialog");dialog.className="grid-columns-dialog";parent.append(dialog);
  const storageKey="financial-ag-grid-v3-"+key;let saved=null;try{saved=JSON.parse(localStorage.getItem(storageKey)||"null");}catch(e){}
  let ready=false,resetting=false;
- const status=addText(parent,"div","grid-diagnostic","AG Grid: "+data.length+" input records; waiting for layout.");
+ const status=addText(parent,"div","grid-diagnostic","");status.hidden=true;
  const host=addText(parent,"div","financial-grid ag-theme-quartz","");
  host.style.height=key==="accounts"?Math.min(340,85+data.length*45)+"px":"55vh";
  let api=null,cancelled=false;
@@ -18,7 +18,7 @@ function makeGrid(parent,key,data,columns,sorter){
  try{
  if(!window.agGrid||typeof window.agGrid.createGrid!=="function")throw new Error("AG Grid library did not load");
  const defs=columns.filter(c=>!c.locked||key==="accounts").map(c=>({field:c.field,headerName:c.locked?"":c.title,width:c.width,minWidth:c.locked?c.width:65,maxWidth:c.locked?c.width:undefined,resizable:false,sortable:!c.locked,lockPosition:c.locked?"left":undefined,suppressMovable:!!c.locked,lockVisible:!!c.locked,suppressSizeToFit:!!c.locked,suppressAutoSize:!!c.locked,sort:sorter?.column===c.field?sorter.dir:undefined,cellRenderer:key==="accounts"&&c.locked?p=>{const b=gridButton("Edit",()=>{const account=sampleAccounts.find(a=>a.name===p.data.name);if(account)editAccountSetup(account);});b.addEventListener("click",e=>e.stopPropagation());return b;}:undefined,valueFormatter:key==="accounts"&&c.field==="balance"?p=>money(p.value):undefined}));
- const report=e=>{status.textContent="AG Grid: "+data.length+" input records; "+e.api.getDisplayedRowCount()+" displayed rows; container "+host.clientWidth+" × "+host.clientHeight+" px.";};
+ const report=()=>{};
  api=window.agGrid.createGrid(host,{theme:"legacy",columnDefs:defs,rowData:data,onRowClicked:e=>{if(key!=="accounts"||e.event?.target?.closest?.("button")||!e.data)return;const account=sampleAccounts.find(a=>a.name===e.data.name);if(account)showRegister(account);},defaultColDef:{sortable:true,resizable:false},onGridReady:report,onFirstDataRendered:e=>{report(e);if(saved)e.api.applyColumnState({state:[...e.api.getColumnState().filter(c=>columns.some(d=>d.locked&&d.field===c.colId)),...saved.filter(c=>!columns.some(d=>d.locked&&d.field===c.colId))],applyOrder:true});e.api.autoSizeAllColumns();ready=true;},onModelUpdated:report,onColumnResized:e=>{if(e.finished)save();},onColumnMoved:e=>{if(e.finished)save();},onColumnVisible:save,onSortChanged:save});
  if(!api)throw new Error("createGrid returned no API");
  report({api});
@@ -26,7 +26,7 @@ function makeGrid(parent,key,data,columns,sorter){
  function panel(){dialog.replaceChildren();addText(dialog,"h3","","Configure columns");const list=addText(dialog,"div","grid-column-list","");const state=api.getColumnState().filter(c=>!columns.some(d=>d.locked&&d.field===c.colId));state.forEach((c,i)=>{const row=addText(list,"div","grid-column-option","");const label=addText(row,"label","","");const check=document.createElement("input");check.type="checkbox";check.checked=!c.hide;check.onchange=()=>{api.setColumnsVisible([c.colId],check.checked);save();};label.append(check,document.createTextNode(" "+defs.find(d=>d.field===c.colId).headerName));function move(j){const s=api.getColumnState();const x=s.findIndex(v=>v.colId===state[i].colId),y=s.findIndex(v=>v.colId===state[j].colId);[s[x],s[y]]=[s[y],s[x]];api.applyColumnState({state:s,applyOrder:true});save();panel();}const up=gridButton("↑",()=>move(i-1));up.disabled=i===0;const down=gridButton("↓",()=>move(i+1));down.disabled=i===state.length-1;row.append(up,down);});dialog.append(gridButton("Reset defaults",()=>{resetting=true;api.resetColumnState();api.autoSizeAllColumns();if(data.length)api.ensureIndexVisible(0,"top");try{localStorage.removeItem(storageKey);}catch(e){}resetting=false;panel();}),gridButton("Done",()=>dialog.close()));}
  toolbar.append(gridButton("Columns",()=>{panel();dialog.showModal();}));
 
- }catch(error){status.textContent="AG Grid error: "+error.message+" ("+data.length+" input records)";console.error(error);}
+ }catch(error){status.hidden=false;status.textContent="AG Grid error: "+error.message+" ("+data.length+" input records)";console.error(error);}
  });
  return null;
 }
