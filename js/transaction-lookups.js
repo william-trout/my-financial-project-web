@@ -8,9 +8,10 @@ const groups=[
 ];
 const categories=groups.flatMap(g=>g.children.map(name=>({group:g.name,name,key:g.name+" → "+name})));
 function payeeMatches(query){const q=query.trim().toLocaleLowerCase();return [...new Set(payees)].filter(p=>!q||p.toLocaleLowerCase().includes(q)).sort((a,b)=>a.localeCompare(b));}
-function categoryMatches(query){const q=query.trim().toLocaleLowerCase();return categories.filter(c=>!q||c.key.toLocaleLowerCase().includes(q)||c.name.toLocaleLowerCase().includes(q));}
+function categoryMatches(query){const q=query.trim().toLocaleLowerCase();return (importedVisible?[...importedVisible].map(key=>({key,name:key,group:key.split(" → ")[0]})):categories).filter(c=>!q||c.key.toLocaleLowerCase().includes(q)||c.name.toLocaleLowerCase().includes(q));}
 function addPayee(name){if(name&&!payees.some(p=>p.toLocaleLowerCase()===name.toLocaleLowerCase()))payees.push(name);}
 let importedKnown=null,importedVisible=null;
+function setImportedPayees(names){payees.splice(0,payees.length,...names);}
 function setImportedCategories(all,visible){importedKnown=all?new Set(all):null;importedVisible=visible?new Set(visible):null;}
 function isVisibleCategory(name){return !importedVisible||importedVisible.has(name);}
 function findCategory(name){if(importedKnown)return importedKnown.has(name)?{name,key:name}:undefined;return categories.find(c=>c.name===name||c.key===name);}
@@ -21,5 +22,5 @@ function categoryProblem(t,accounts){
  if(t.splits){const bad=t.splits.filter(s=>s.type!=="transfer"&&!s.transferTo&&!findCategory(s.category));return bad.length?"Invalid split category: "+bad.map(s=>s.category||"(missing)").join(", "):"";}
  return !t.category?"Missing category":!findCategory(t.category)?"Invalid category: "+t.category:"";
 }
-return {payeeMatches,categoryMatches,addPayee,findCategory,categoryProblem,setImportedCategories,isVisibleCategory};
+return {setImportedPayees,payeeMatches,categoryMatches,addPayee,findCategory,categoryProblem,setImportedCategories,isVisibleCategory};
 })();
