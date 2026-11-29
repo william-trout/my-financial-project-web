@@ -187,5 +187,5 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay,()=>{document.removeEventListener("keydown",onKey);onCancel?.();});document.addEventListener("keydown",onKey);
  payee.focus();
 }
-return {open};
+return {open,attachAmountCalculator(input){makeClearable(input);addAmountCalculator(input);}};
 })();
