@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#173a59">
 <title>My Financial Project</title>
-<link rel="stylesheet" href="css/styles.css?v=20261128-43">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tabulator-tables@6.3.1/dist/css/tabulator.min.css">
+<link rel="stylesheet" href="css/styles.css?v=20261128-46">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/styles/ag-grid.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/styles/ag-theme-quartz.css">
 <style>
 .financial-grid{width:100%;min-width:0;font-size:14px;margin-bottom:12px}
 .grid-toolbar{display:flex;justify-content:flex-end;margin:8px 0}
@@ -16,9 +17,9 @@
 .grid-column-option{display:flex;align-items:center;gap:6px;margin:8px 0}
 .grid-column-option label{flex:1}
 .grid-columns-dialog>button{margin:8px 6px 0 0}
-.tabulator .tabulator-cell{white-space:normal}
+.financial-grid .ag-cell{display:flex;align-items:center}.financial-grid .ag-cell[style*="right"]{justify-content:flex-end}
 </style>
-<script src="https://cdn.jsdelivr.net/npm/tabulator-tables@6.3.1/dist/js/tabulator.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/dist/ag-grid-community.min.js" defer></script>
 </head>
 <body>
 <header><h1>My Financial Project</h1><span aria-hidden="true">☰</span></header>
@@ -41,8 +42,8 @@
 </section>
 </main>
 <footer>My Financial Project · Early prototype</footer>
-<script src="js/transaction-lookups.js?v=20261128-43" defer></script>
-<script src="js/transaction-editor.js?v=20261128-43" defer></script>
-<script src="js/app.js?v=20261128-43" defer></script>
+<script src="js/transaction-lookups.js?v=20261128-46" defer></script>
+<script src="js/transaction-editor.js?v=20261128-46" defer></script>
+<script src="js/app.js?v=20261128-46" defer></script>
 </body>
 </html>
