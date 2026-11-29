@@ -86,7 +86,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  for(const a of accounts){const opt=document.createElement("option");opt.value=a.name;opt.textContent=a.name;account.append(opt);}
  account.value=transaction?.account||defaultAccount||accounts[0]?.name||"";accountWrap.append(account);form.append(accountWrap);
  const date=field("Date","date",transaction?.date||new Date().toLocaleDateString("en-CA"),true);
- const payee=field("Payee","text",transaction?.payee||"",true);
+ const payee=field("Payee","text",transaction?.transferTo||transaction?.payee||"",true);
  attachAutocomplete(payee,"payee",accounts,()=>account.value);
  const category=field("Category","text",transaction?.splits?"":transaction?.category||"",false);
  // Use a non-label container so tapping autocomplete suggestions cannot activate the field label.
