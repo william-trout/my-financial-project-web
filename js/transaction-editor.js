@@ -29,7 +29,7 @@ function attachAutocomplete(input,kind,accounts=[],sourceAccount=()=>"",onPick=(
  list.addEventListener("keydown",e=>{if(e.key==="Escape"){list.hidden=true;input.focus();}});
  return {valid:()=>kind!=="category"||!!lookup.findCategory(input.value),selected:()=>picked};
 }
-function makeClearable(input){if(input.dataset.clearable)return;input.dataset.clearable="true";const parent=input.parentNode;const wrap=document.createElement("span");wrap.className="clearable-input";parent.insertBefore(wrap,input);wrap.append(input);const button=document.createElement("button");button.type="button";button.className="clear-input-button";button.textContent="×";button.setAttribute("aria-label","Clear "+(input.getAttribute("aria-label")||input.placeholder||"field"));wrap.append(button);const update=()=>{button.hidden=!input.value;};button.onclick=()=>{input.value="";input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));input.focus();update();};input.addEventListener("input",update);input.addEventListener("change",update);update();}
+function makeClearable(input){if(input.dataset.clearable)return;input.dataset.clearable="true";const parent=input.parentNode;const wrap=document.createElement("span");wrap.className="clearable-input";parent.insertBefore(wrap,input);wrap.append(input);const button=document.createElement("button");button.type="button";button.className="clear-input-button";button.textContent="×";button.setAttribute("aria-label","Clear "+(input.getAttribute("aria-label")||input.placeholder||"field"));wrap.append(button);const update=()=>{button.hidden=!input.value;};button.addEventListener("pointerdown",e=>e.preventDefault());button.onclick=()=>{input.value="";input.focus();input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));update();};input.addEventListener("input",update);input.addEventListener("change",update);update();}
 function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCancel}){
  const existing=document.getElementById("transaction-editor-overlay");if(existing)existing.remove();
  const overlay=document.createElement("div");overlay.className="editor-overlay";overlay.id="transaction-editor-overlay";
@@ -78,7 +78,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  function updateRequirements(){
  const budget=accounts.find(a=>a.name===account.value)?.onBudget===true;
  const transfer=!!accountForPayee(payee.value)&&!splitCheck.checked;
- category.closest("label").hidden=!budget||transfer||splitCheck.checked;
+ const categoryField=category.closest("label");categoryField.hidden=!budget||transfer||splitCheck.checked;
  splitArea.hidden=!splitCheck.checked;
  splitToggle.hidden=false;
  category.required=false;
