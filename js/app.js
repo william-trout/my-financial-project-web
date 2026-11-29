@@ -198,7 +198,8 @@ selectVisible.onclick=()=>{for(const t of visible)selectedTransactionIds.add(t.i
 clearSelection.onclick=()=>{selectedTransactionIds.clear();refreshSelection();};
 categoryAction.onchange=()=>{
 const chosen=categoryAction.value;if(!chosen)return;
-if(window.MFPRealData){alert("Database records are currently read-only.");return;}\nconst targets=sampleTransactions.filter(t=>selectedTransactionIds.has(t.id));
+if(window.MFPRealData){alert("Database records are currently read-only.");return;}
+const targets=sampleTransactions.filter(t=>selectedTransactionIds.has(t.id));
 if(targets.some(t=>t.splits)&&!confirm("This will replace the category splits on selected split transactions with one category. Continue?")){categoryAction.value="";return;}
 for(const t of targets){t.category=chosen;delete t.splits;}
 selectionStatus.textContent="Updated category for "+targets.length+" sample transaction(s).";
