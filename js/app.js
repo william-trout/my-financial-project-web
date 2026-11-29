@@ -67,7 +67,7 @@ for(const [title,onBudget] of [["On-Budget Accounts",true],["Off-Budget Accounts
 const accounts=orderedAccounts(onBudget);
 const section=document.createElement("section");section.className="account-group";
 const heading=document.createElement("h3");heading.textContent=title;section.append(heading);
-makeGrid(section,"accounts",accounts.map(a=>({name:a.name,type:a.type,balance:a.balance})),[{title:"Order",field:"order",locked:true,width:34},{title:"Edit",field:"edit",locked:true,width:38,headerSort:false,formatter:c=>gridButton("Edit",()=>editAccountSetup(accounts.find(a=>a.name===c.getRow().getData().name)))},{title:"Account",field:"name",width:180,formatter:c=>gridButton(c.getValue(),()=>showRegister(accounts.find(a=>a.name===c.getValue())))},{title:"Type",field:"type",width:120},{title:"Balance",field:"balance",width:130,hozAlign:"right",formatter:c=>money(c.getValue())}]);
+makeGrid(section,"accounts",accounts.map(a=>({name:a.name,type:a.type,balance:a.balance})),[{title:"Order",field:"order",locked:true,width:28},{title:"Edit",field:"edit",locked:true,width:32,headerSort:false,formatter:c=>gridButton("Edit",()=>editAccountSetup(accounts.find(a=>a.name===c.getRow().getData().name)))},{title:"Account",field:"name",width:180,formatter:c=>gridButton(c.getValue(),()=>showRegister(accounts.find(a=>a.name===c.getValue())))},{title:"Type",field:"type",width:120},{title:"Balance",field:"balance",width:130,hozAlign:"right",formatter:c=>money(c.getValue())}]);
 const subtotal=document.createElement("div");subtotal.className="subtotal";
 const label=document.createElement("span");label.textContent="Subtotal";
 const amount=document.createElement("span");amount.className="amount";amount.textContent=money(accounts.reduce((sum,a)=>sum+a.balance,0));
