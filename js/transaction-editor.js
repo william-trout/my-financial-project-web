@@ -96,7 +96,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
 function updateDirection(reset=false){const credit=accounts.find(a=>a.name===account.value)?.type==="credit";const previous=reset?"out":direction.value||(transaction?.amount>=0?"in":"out");direction.replaceChildren();for(const [value,label] of [["out",credit?"Purchase":"Expense"],["in",credit?"Payment":"Deposit"]]){const opt=document.createElement("option");opt.value=value;opt.textContent=label;direction.append(opt);}direction.value=previous;}updateDirection();
  const approvedWrap=document.createElement("label");approvedWrap.className="editor-check";
  const approved=document.createElement("input");approved.type="checkbox";approved.checked=transaction?.approved??true;
- approvedWrap.append(approved,document.createTextNode(" Approved"));form.append(approvedWrap);
+ approvedWrap.append(approved,document.createTextNode(" Approved"));const statusRow=document.createElement("div");statusRow.className="editor-transaction-status";const clearedWrap=document.createElement("label");clearedWrap.className="editor-check";const cleared=document.createElement("input");cleared.type="checkbox";cleared.checked=transaction?.cleared===true;clearedWrap.append(cleared,document.createTextNode(" Cleared"));statusRow.append(approvedWrap,clearedWrap);form.append(statusRow);function updateClearedWarning(){dialog.classList.toggle("editor-bank-cleared",transaction?.cleared===true||cleared.checked);}cleared.addEventListener("change",updateClearedWarning);updateClearedWarning();
  function accountForPayee(value){return accounts.find(a=>a.name!==account.value&&a.name.toLocaleLowerCase()===value.trim().replace(/^transfer\s*:\s*/i,"").toLocaleLowerCase());}
  const splitToggle=document.createElement("label");splitToggle.className="editor-check";
  const splitCheck=document.createElement("input");splitCheck.type="checkbox";splitCheck.checked=!!transaction?.splits;
@@ -158,7 +158,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
    e.preventDefault();error.textContent="";
    const magnitude=Math.round(Number(amount.value)*100);const cents=(direction.value==="out"?-1:1)*magnitude;
    if(!Number.isFinite(cents)||!amount.value||Number(amount.value)<0){error.textContent="Enter a valid amount.";return;}
-   const next={id:transaction?.id||"demo-new-"+Date.now()+"-"+Math.random().toString(36).slice(2),account:account.value,date:date.value,payee:payee.value.trim(),category:category.value.trim(),amount:cents/100,approved:approved.checked};
+   const next={id:transaction?.id||"demo-new-"+Date.now()+"-"+Math.random().toString(36).slice(2),account:account.value,date:date.value,payee:payee.value.trim(),category:category.value.trim(),amount:cents/100,approved:approved.checked,cleared:cleared.checked};
    if(!next.payee||!next.date||!next.account){error.textContent="Account, date and payee are required.";return;}
    if(splitCheck.checked){
      const lines=[...splitArea.querySelectorAll(".editor-split-line")];
