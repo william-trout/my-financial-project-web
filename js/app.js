@@ -72,6 +72,10 @@ function labelMonth(month){const [y,m]=month.split("-").map(Number);return new D
 function addText(parent,tag,cls,value){const el=document.createElement(tag);if(cls)el.className=cls;el.textContent=value;parent.append(el);return el;}
 const PAGE_SIZE=50;
 function addPager(parent,total,page,onPage){const pages=Math.max(1,Math.ceil(total/PAGE_SIZE));const nav=addText(parent,"nav","transaction-pager","");nav.setAttribute("aria-label","Transaction pages");const previous=addText(nav,"button","","‹ Previous");previous.type="button";previous.disabled=page<=1;previous.onclick=()=>onPage(page-1);addText(nav,"span","","Page "+page+" of "+pages+" · "+total+" transactions");const next=addText(nav,"button","","Next ›");next.type="button";next.disabled=page>=pages;next.onclick=()=>onPage(page+1);}
+function attachInfiniteScroll(parent,total,loaded,loadMore){const indicator=addText(parent,"div","transaction-position","");indicator.dataset.total=String(total);const sentinel=addText(parent,"div","transaction-load-sentinel",loaded<total?"Loading more as you scroll…":"End of transactions");if(loaded<total&&"IntersectionObserver" in window){const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){observer.disconnect();if(sentinel.isConnected)loadMore();}},{rootMargin:"250px"});observer.observe(sentinel);}else if(loaded<total){const more=addText(parent,"button","action-secondary","Load more transactions");more.type="button";more.onclick=loadMore;}updateTransactionPosition();}
+function updateTransactionPosition(){const root=document.getElementById("accountContent");const indicator=root?.querySelector(".transaction-position");if(!indicator)return;const rows=[...root.querySelectorAll("article.transaction")];const total=Number(indicator.dataset.total)||0;if(!rows.length){indicator.textContent="Viewing 0 of "+total+" transactions";return;}let first=-1,last=-1;for(let i=0;i<rows.length;i++){const rect=rows[i].getBoundingClientRect();if(rect.bottom>0&&rect.top<window.innerHeight){if(first<0)first=i;last=i;}}indicator.textContent=first<0?"Loaded "+rows.length+" of "+total+" transactions":"Viewing "+(first+1)+"–"+(last+1)+" of "+total+" transactions";}
+window.addEventListener("scroll",updateTransactionPosition,{passive:true});
+window.addEventListener("resize",updateTransactionPosition);
 function renderRegister(){
 const account=activeAccount,container=document.getElementById("accountContent");container.replaceChildren();
 document.getElementById("pageTitle").textContent=account.name;
@@ -107,7 +111,7 @@ const periodTx=selectedMonth==="all"?tx:tx.filter(t=>t.date.slice(0,7)===selecte
 const query=registerSearch.trim().toLowerCase();
 const visible=periodTx.filter(t=>(registerStatus==="all"||(registerStatus==="unapproved"&&!t.approved)||(registerStatus==="invalid"&&!!TransactionLookups.categoryProblem(t,sampleAccounts)))&&(!account.onBudget||registerCategory==="all"||(t.splits?t.splits.some(s=>s.category===registerCategory):t.category===registerCategory))&&(!query||[t.payee,t.category||"",t.date,String(t.amount),money(t.amount),...(t.splits||[]).map(s=>s.category||s.transferTo||"")].some(v=>v.toLowerCase().includes(query))));
 const comparators={"date-asc":(a,b)=>a.date.localeCompare(b.date),"date-desc":(a,b)=>b.date.localeCompare(a.date),"amount-asc":(a,b)=>a.amount-b.amount,"amount-desc":(a,b)=>b.amount-a.amount,"payee-asc":(a,b)=>a.payee.localeCompare(b.payee),"payee-desc":(a,b)=>b.payee.localeCompare(a.payee)};
-visible.sort(comparators[registerSort]);registerPage=Math.min(registerPage,Math.max(1,Math.ceil(visible.length/PAGE_SIZE)));const pageVisible=visible.slice((registerPage-1)*PAGE_SIZE,registerPage*PAGE_SIZE);
+visible.sort(comparators[registerSort]);registerPage=Math.min(registerPage,Math.max(1,Math.ceil(visible.length/PAGE_SIZE)));const pageVisible=visible.slice(0,registerPage*PAGE_SIZE);
 const actionPanel=document.createElement("details");actionPanel.className="selection-panel";actionPanel.hidden=true;container.append(actionPanel);
 const count=addText(actionPanel,"summary","selection-count","");
 const actionBar=addText(actionPanel,"div","selection-bar","");
@@ -180,7 +184,6 @@ addText(summary,"span","",label);addText(summary,"strong","amount",money(value))
 addText(container,"p","note","Showing "+visible.length+" of "+periodTx.length+" transactions in this period.");
 if(!visible.length)addText(container,"p","note","No matching sample transactions.");
 let running=beginning;
-addPager(container,visible.length,registerPage,page=>{registerPage=page;renderRegister();});
 for(const t of pageVisible){
 running+=t.amount;
 const row=addText(container,"article","transaction","");
@@ -243,10 +246,8 @@ function renderAllTransactions(){
   const tx=sampleTransactions.filter(t=>(allStatus==="all"||(allStatus==="unapproved"&&!t.approved)||(allStatus==="invalid"&&!!TransactionLookups.categoryProblem(t,sampleAccounts)))&&(allCategory==="all"||(t.splits?t.splits.some(s=>s.category===allCategory):t.category===allCategory))&&(!query||[t.payee,t.account,t.category||"",categoryLabel(t.category),t.date,String(t.amount),money(t.amount),...(t.splits||[]).flatMap(s=>[s.payee||"",s.category||"",categoryLabel(s.category),s.transferTo||""])].some(v=>String(v).toLowerCase().includes(query))));
   const comparators={"date-asc":(a,b)=>a.date.localeCompare(b.date),"date-desc":(a,b)=>b.date.localeCompare(a.date),"amount-asc":(a,b)=>a.amount-b.amount,"amount-desc":(a,b)=>b.amount-a.amount,"payee-asc":(a,b)=>a.payee.localeCompare(b.payee),"payee-desc":(a,b)=>b.payee.localeCompare(a.payee)};
   tx.sort(comparators[allSort]);allPage=Math.min(allPage,Math.max(1,Math.ceil(tx.length/PAGE_SIZE)));
-  addText(list,"p","note","Showing "+(tx.length?((allPage-1)*PAGE_SIZE+1):0)+"–"+Math.min(allPage*PAGE_SIZE,tx.length)+" of "+tx.length+" matching transactions.");
-  const changePage=page=>{allPage=page;populate();};
-  addPager(list,tx.length,allPage,changePage);
-  for(const t of tx.slice((allPage-1)*PAGE_SIZE,allPage*PAGE_SIZE)){
+  addText(list,"p","note",tx.length+" matching transactions. Scroll to load more.");
+  for(const t of tx.slice(0,allPage*PAGE_SIZE)){
    const row=addText(list,"article","transaction","");
    const top=addText(row,"div","transaction-top","");
    addText(top,"strong","",t.payee);addText(top,"strong","amount",money(t.amount));
@@ -256,7 +257,7 @@ function renderAllTransactions(){
    const issue=TransactionLookups.categoryProblem(t,sampleAccounts);if(issue){row.classList.add("invalid-category-row");addText(row,"div","invalid-category-label","⚠ "+issue);}
    const edit=addText(row,"button","edit-transaction","Edit");edit.type="button";edit.onclick=()=>editTransaction(t);
   }
-  addPager(list,tx.length,allPage,changePage);
+  attachInfiniteScroll(list,tx.length,Math.min(allPage*PAGE_SIZE,tx.length),()=>{allPage++;populate();});
  }
  search.oninput=()=>{allSearch=search.value;allPage=1;populate();};
  category.onchange=()=>{allCategory=category.value;allPage=1;populate();};
