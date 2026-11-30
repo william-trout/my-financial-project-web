@@ -44,11 +44,12 @@ button.grid-icon-button[aria-label="Edit"]{border:0!important;background:transpa
 #detail #pageTitle.account-register-title{display:flex!important;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.account-header-balance{margin-left:auto;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}#pageText{white-space:pre-wrap}#pageText[hidden]{display:none!important}.transaction-form textarea{width:100%;box-sizing:border-box;border:1px solid #b9cbd8;border-radius:8px;padding:10px;font:inherit;resize:vertical}
 .editor-dialog :focus-visible,.amount-calculator :focus-visible{outline:2px solid #1769aa!important;outline-offset:2px}
 .financial-grid .ag-cell:focus-visible,.financial-grid .ag-cell-focus{outline:2px solid #1769aa!important;outline-offset:-2px}.grid-toolbar :focus-visible,.register-filter-panel :focus-visible{outline:2px solid #1769aa!important;outline-offset:2px}
+#pageHeading:has(.account-register-title){position:sticky;top:0;z-index:20;background:white;border-radius:9px;display:flow-root}#pageHeading:has(.account-register-title) #pageTitle{margin-top:0}#pageHeading:has(.account-register-title) #pageText{margin-bottom:0}#pageHeading:has(.account-register-title):has(#pageText[hidden]) #pageTitle{border-bottom:1px solid #d9e3eb;border-radius:9px;padding-bottom:9px}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/dist/ag-grid-community.min.js" defer></script>
 </head>
 <body>
-<header style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><h1 style="font-size:clamp(12px,4.1vw,19px);white-space:nowrap;flex:1;min-width:0;margin:0">My Financial Project <small style="font-size:10px;font-weight:normal;white-space:nowrap">v124 · <span id="appBuild">JS pending</span></small></h1><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header>
+<header style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><h1 style="font-size:clamp(12px,4.1vw,19px);white-space:nowrap;flex:1;min-width:0;margin:0">My Financial Project <small style="font-size:10px;font-weight:normal;white-space:nowrap">v125 · <span id="appBuild">JS pending</span></small></h1><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header>
 <main>
 <section id="home">
 <h2>Main Menu</h2><p>Choose what you'd like to do.</p>
@@ -95,13 +96,13 @@ document.addEventListener("keydown",function(e){
 </script>
 <section id="detail" hidden>
 <button class="back" id="back" type="button">← Home</button>
-<div class="panel"><h2 id="pageTitle"></h2><p id="pageText"></p><div id="accountContent"></div></div>
+<div class="panel"><div id="pageHeading"><h2 id="pageTitle"></h2><p id="pageText"></p></div><div id="accountContent"></div></div>
 </section>
 </main>
 <footer>My Financial Project · Early prototype</footer>
 <script src="js/transaction-lookups.js?v=20261129-67" defer></script>
 <script src="js/transaction-editor.js?v=20261130-105" defer></script>
 <script src="js/local-database-install.js?v=20261130-123" defer></script>
-<script src="js/app.js?v=20261130-124" defer></script>
+<script src="js/app.js?v=20261130-125" defer></script>
 </body>
 </html>
