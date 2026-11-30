@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 82";
+document.getElementById("appBuild").textContent="JS 83";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -362,3 +362,19 @@ document.addEventListener("keydown",e=>{if(e.defaultPrevented||e.isComposing||do
 
 // Escape navigates one application level, never out of the main menu.
 document.addEventListener("keydown",e=>{if(e.key!=="Escape"||e.defaultPrevented||e.isComposing||e.repeat||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;const panel=document.querySelector("#accountContent .register-filter-panel:not([hidden])");if(panel){e.preventDefault();panel.querySelector(".search-panel-close")?.click();return;}const detail=document.getElementById("detail");if(detail.hidden)return;e.preventDefault();const back=document.getElementById("back");back.click();},false);
+
+ // Shared keyboard navigation for account and transaction maintenance forms.
+ const keyboardSelects=new WeakMap();
+ function finishKeyboardSelect(el,commit){const state=keyboardSelects.get(el);if(!state)return;keyboardSelects.delete(el);if(!commit)el.selectedIndex=state.index;if(state.size===null)el.removeAttribute("size");else el.setAttribute("size",state.size);el.removeAttribute("aria-expanded");if(commit&&el.selectedIndex!==state.index)el.dispatchEvent(new Event("change",{bubbles:true}));}
+ document.addEventListener("focusout",e=>{if(keyboardSelects.has(e.target))finishKeyboardSelect(e.target,true);});
+ document.addEventListener("keydown",e=>{
+ const el=e.target,form=el.closest?.(".editor-overlay .transaction-form");if(!form||e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+ if(el.matches("select")&&keyboardSelects.has(el)){
+ if(e.key==="Escape"||e.key==="Enter"){e.preventDefault();e.stopPropagation();finishKeyboardSelect(el,e.key==="Enter");return;}
+ if(e.key==="ArrowUp"||e.key==="ArrowDown"){e.preventDefault();e.stopPropagation();const step=e.key==="ArrowDown"?1:-1;let i=el.selectedIndex+step;while(i>=0&&i<el.options.length&&(el.options[i].disabled||el.options[i].parentElement.disabled))i+=step;if(i>=0&&i<el.options.length)el.selectedIndex=i;return;}
+ if(e.key==="Tab")finishKeyboardSelect(el,true);return;}
+ if(el.matches("select")&&e.key==="Enter"){e.preventDefault();e.stopPropagation();keyboardSelects.set(el,{index:el.selectedIndex,size:el.getAttribute("size")});el.size=Math.min(8,Math.max(2,el.options.length));el.setAttribute("aria-expanded","true");return;}
+ if(!["ArrowUp","ArrowDown"].includes(e.key)||el.matches("textarea")||el.getAttribute("aria-expanded")==="true")return;
+ const items=[...form.querySelectorAll("input,select,textarea,button")].filter(x=>!x.disabled&&x.tabIndex>=0&&x.getClientRects().length&&!x.closest("[hidden]")&&!x.classList.contains("clear-input-button")&&x.getAttribute("role")!=="option");
+ const i=items.indexOf(el);if(i<0)return;e.preventDefault();e.stopPropagation();items[(i+(e.key==="ArrowDown"?1:-1)+items.length)%items.length]?.focus();
+ },true);
