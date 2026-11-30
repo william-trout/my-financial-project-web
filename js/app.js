@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 119";
+document.getElementById("appBuild").textContent="JS 120";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -422,6 +422,18 @@ document.addEventListener("keydown",e=>{if(e.key!=="Escape"||e.defaultPrevented|
 
  // Shared keyboard navigation for account and transaction maintenance forms.
  let floatingSelect=null;
+ // Keep tab navigation within the active search popup.
+ document.addEventListener("keydown",e=>{
+ if(e.key!=="Tab"||e.defaultPrevented||e.ctrlKey||e.altKey||e.metaKey)return;
+ const panel=document.querySelector(".register-filter-panel:not([hidden])");
+ if(!panel||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;
+ if(floatingSelect)closeFloatingSelect(false);
+ const items=[...panel.querySelectorAll("button,input,select,textarea,a[href],[tabindex]")].filter(x=>!x.disabled&&x.tabIndex>=0&&x.getClientRects().length&&!x.closest("[hidden]"));
+ if(!items.length)return;
+ const i=items.indexOf(document.activeElement),next=i<0?(e.shiftKey?items.length-1:0):(i+(e.shiftKey?-1:1)+items.length)%items.length;
+ e.preventDefault();e.stopImmediatePropagation();items[next].focus();
+ },true);
+
  function closeFloatingSelect(commit=false,restore=true){const state=floatingSelect;if(!state)return;floatingSelect=null;const {select,menu,options,index}=state;select.removeAttribute("aria-expanded");if(menu.matches(":popover-open"))menu.hidePopover();menu.remove();if(restore&&select.isConnected)select.focus({preventScroll:true});if(commit&&select.isConnected&&options[index]&&select.selectedIndex!==options[index].index){select.selectedIndex=options[index].index;select.dispatchEvent(new Event("change",{bubbles:true}));}}
  function highlightFloatingSelect(index){const state=floatingSelect;if(!state)return;state.index=Math.max(0,Math.min(state.options.length-1,index));state.items.forEach((item,i)=>{item.classList.toggle("floating-select-active",i===state.index);item.setAttribute("aria-selected",String(i===state.index));});state.items[state.index]?.scrollIntoView({block:"nearest"});}
  function positionFloatingSelect(){const state=floatingSelect;if(!state)return;const {select,menu}=state;if(!select.isConnected||!select.getClientRects().length){closeFloatingSelect(false,false);return;}const r=select.getBoundingClientRect(),vv=window.visualViewport,w=vv?.width||innerWidth,h=vv?.height||innerHeight,x=vv?.offsetLeft||0,y=vv?.offsetTop||0,width=Math.min(Math.max(r.width,180),w-16),below=y+h-r.bottom-8,above=r.top-y-8,up=below<Math.min(245,above);menu.style.width=width+"px";menu.style.left=Math.max(x+8,Math.min(r.left,x+w-width-8))+"px";menu.style.maxHeight=Math.max(48,Math.min(245,up?above:below))+"px";menu.style.top=up?"auto":r.bottom+"px";menu.style.bottom=up?(innerHeight-r.top)+"px":"auto";}
