@@ -12,7 +12,7 @@
 .financial-grid{width:100%;min-width:0;font-size:14px;margin-bottom:12px}
 .grid-toolbar{display:flex;justify-content:flex-end;margin:8px 0}
 .grid-toolbar button,.financial-grid button,.grid-columns-dialog button{padding:6px 10px;border:1px solid #aab8c5;border-radius:5px;background:#fff;color:#173a59;cursor:pointer}
-.grid-columns-dialog button.editor-primary{background:#173a59!important;color:#fff!important;border:1px solid #173a59!important;font-weight:700!important;box-shadow:none!important}\n.grid-columns-dialog{width:min(340px,90vw);max-height:80vh;border:1px solid #aab8c5;border-radius:10px;padding:16px;color:#173a59;background:white}
+.grid-columns-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.grid-columns-heading h3{margin:0}.grid-columns-dialog .grid-columns-close{font-size:24px;line-height:1;width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;background:transparent;color:#173a59}\n.grid-columns-dialog{width:min(340px,90vw);max-height:80vh;border:1px solid #aab8c5;border-radius:10px;padding:16px;color:#173a59;background:white}
 .grid-columns-dialog::backdrop{background:#0005}
 .grid-column-option{display:flex;align-items:center;gap:6px;margin:8px 0}
 .grid-column-option label{flex:1}
@@ -48,7 +48,7 @@ button.grid-icon-button[aria-label="Edit"]{border:0!important;background:transpa
 <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/dist/ag-grid-community.min.js" defer></script>
 </head>
 <body>
-<header><h1>My Financial Project <small style="font-size:11px;font-weight:normal;white-space:nowrap">v107 · <span id="appBuild">JS pending</span></small></h1><button id="undoMenuButton" type="button" aria-label="Open menu" style="background:transparent;color:inherit;border:0;font-size:26px;padding:6px 10px">☰</button></header>
+<header><h1>My Financial Project <small style="font-size:11px;font-weight:normal;white-space:nowrap">v108 · <span id="appBuild">JS pending</span></small></h1><button id="undoMenuButton" type="button" aria-label="Open menu" style="background:transparent;color:inherit;border:0;font-size:26px;padding:6px 10px">☰</button></header>
 <main>
 <section id="home">
 <h2>Main Menu</h2><p>Choose what you'd like to do.</p>
@@ -102,6 +102,6 @@ document.addEventListener("keydown",function(e){
 <script src="js/transaction-lookups.js?v=20261129-67" defer></script>
 <script src="js/transaction-editor.js?v=20261130-105" defer></script>
 <script src="js/local-database-install.js?v=20261129-75" defer></script>
-<script src="js/app.js?v=20261130-107" defer></script>
+<script src="js/app.js?v=20261130-108" defer></script>
 </body>
 </html>
