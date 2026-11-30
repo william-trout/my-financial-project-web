@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 110";
+document.getElementById("appBuild").textContent="JS 111";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -273,6 +273,7 @@ activeAccount=account;selectedMonth="all";registerSearch="";registerSort="date-a
 document.getElementById("back").textContent="← Accounts";
 document.getElementById("back").onclick=()=>show("Accounts");
 renderRegister();
+focusPageFirst();
 }
 
 function renderAllTransactions(){
@@ -360,12 +361,14 @@ Import:"Import tools for Empower and YNAB will appear here.",
 Reports:"Monthly summaries and reports will appear here.",
 Settings:"Local data, encrypted backups, and preferences will appear here."
 };
+let pageFocusRequest=0;
+function focusPageFirst(){const request=++pageFocusRequest;requestAnimationFrame(()=>{if(request!==pageFocusRequest||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;const detail=document.getElementById("detail");if(detail.hidden)return;const first=[...detail.querySelectorAll("button,input,select,textarea,a[href],[tabindex],.financial-grid")].find(x=>!x.disabled&&x.getClientRects().length&&!x.closest("[hidden]")&&(x.matches(".financial-grid")?!!x._focusVisibleRow:x.tabIndex>=0&&!x.closest(".financial-grid")));if(first?._focusVisibleRow)first._focusVisibleRow();else first?.focus({preventScroll:true});});}
 function show(page,fromHistory=false){destroyGrids();if(!fromHistory)history.pushState({screen:page||"home"},"",page?"#"+encodeURIComponent(page):location.pathname+location.search);
 const home=!page;
 document.getElementById("home").hidden=!home;
 document.getElementById("detail").hidden=home;
 if(home)requestAnimationFrame(()=>{if(!document.getElementById("home").hidden)window.focusMainMenuFirst?.();});
-if(!home){document.getElementById("pageTitle").classList.remove("account-register-title");document.getElementById("pageText").hidden=false;document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":descriptions[page]||"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();document.getElementById("back").textContent="← Home";document.getElementById("back").onclick=()=>show(null);}
+if(!home){document.getElementById("pageTitle").classList.remove("account-register-title");document.getElementById("pageText").hidden=false;document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":descriptions[page]||"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();document.getElementById("back").textContent="← Home";document.getElementById("back").onclick=()=>show(null);focusPageFirst();}
 }
 document.querySelectorAll("[data-page]").forEach(button=>button.addEventListener("click",()=>show(button.dataset.page)));
 
