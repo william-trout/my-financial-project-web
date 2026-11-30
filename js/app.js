@@ -161,7 +161,7 @@ const registerCriteria=[];if(selectedMonth!=="all")registerCriteria.push("Month:
 const beginning=baseline+before;
 const ending=beginning+periodTx.reduce((s,t)=>s+t.amount,0);
 const summary=addText(container,"div","register-summary","");
-for(const [label,value] of [["Beginning Balance",beginning],["Period Transactions",ending-beginning],["Ending Balance",ending]]){
+for(const [label,value] of [["Current Balance",account.balance]]){
 addText(summary,"span","",label);addText(summary,"strong","amount",money(value));
 }
 container.prepend(summary);
