@@ -187,3 +187,6 @@ main:has(#detail:not([hidden]) .register-nav){max-width:none;width:100%;padding:
 .transaction-grid-toolbar .grid-add-button{flex:0 0 auto;}
 
 .autocomplete-field:has(.autocomplete-results:not([hidden])){z-index:51}
+
+.transaction-grid-toolbar .grid-add-button{margin-left:auto;}
+.transaction-grid-toolbar select{margin-left:5px;}
