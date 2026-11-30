@@ -195,3 +195,10 @@ main:has(#detail:not([hidden]) .register-nav){max-width:none;width:100%;padding:
 .register-filter-panel:not([hidden]){position:fixed;z-index:1500;box-sizing:border-box;margin:0;overflow:auto;overscroll-behavior:contain;box-shadow:0 8px 28px #0004;gap:8px;padding:12px;background:#f7f9fc;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);}
 .register-filter-panel .filter-field{min-width:0;flex:1 1 145px;}
 .register-filter-panel .search-panel-header{flex:1 0 100%;}
+
+/* Search layout and top-layer category list */
+.register-filter-panel .filter-field{flex:1 0 100%;min-width:0;}
+.register-filter-panel .filter-field.search-status-field{flex:1 1 calc(50% - 4px);min-width:0;}
+.register-filter-panel .search-status-field select{width:100%;min-width:0;}
+.custom-category-menu[popover]{position:fixed;inset:auto;margin:0;box-sizing:border-box;padding:0;overflow-y:auto;overscroll-behavior:contain;}
+.custom-category-menu[popover]:not(:popover-open){display:none;}
