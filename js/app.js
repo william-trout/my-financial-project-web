@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 102";
+document.getElementById("appBuild").textContent="JS 103";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -363,6 +363,7 @@ function show(page,fromHistory=false){destroyGrids();if(!fromHistory)history.pus
 const home=!page;
 document.getElementById("home").hidden=!home;
 document.getElementById("detail").hidden=home;
+if(home)requestAnimationFrame(()=>{if(!document.getElementById("home").hidden)window.focusMainMenuFirst?.();});
 if(!home){document.getElementById("pageTitle").classList.remove("account-register-title");document.getElementById("pageText").hidden=false;document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":descriptions[page]||"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();document.getElementById("back").textContent="← Home";document.getElementById("back").onclick=()=>show(null);}
 }
 document.querySelectorAll("[data-page]").forEach(button=>button.addEventListener("click",()=>show(button.dataset.page)));
