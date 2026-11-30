@@ -1,6 +1,6 @@
-document.getElementById("appBuild").textContent="JS 76";
-function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared:status==="reconciled"?reconciled:false;}
-function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
+document.getElementById("appBuild").textContent="JS 77";
+function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
+function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
 const accountOrderKey="mfp-account-display-order-v1";
 function orderedAccounts(onBudget){let order=[];try{order=JSON.parse(localStorage.getItem(accountOrderKey)||"[]");}catch(e){}return sampleAccounts.filter(a=>a.onBudget===onBudget).sort((a,b)=>{const x=order.indexOf(a.name),y=order.indexOf(b.name);return (x<0?1e6:x)-(y<0?1e6:y);});}
@@ -147,8 +147,8 @@ search.addEventListener("input",()=>{registerSearch=search.value;renderRegister(
 sort.onchange=()=>{registerSort=sort.value;renderRegister();};
 category.onchange=()=>{registerCategory=category.value;renderRegister();};
 const status=document.createElement("select");status.setAttribute("aria-label","Filter by transaction status");
-for(const [value,label] of [["all","All statuses"],["unapproved","Needs approval"],["invalid","Invalid category"],["uncleared","Uncleared"],["cleared","Cleared"],["reconciled","Reconciled"]]){const o=document.createElement("option");o.value=value;o.textContent=label;status.append(o);}
-status.value=registerStatus==="cleared-or-reconciled"?"cleared":registerStatus;filterControl("Status",status);
+for(const [value,label] of [["all","All statuses"],["unapproved","Needs approval"],["invalid","Invalid category"],["cleared-or-reconciled","Cleared or reconciled"],["uncleared","Uncleared"],["cleared","Cleared"],["reconciled","Reconciled"]]){const o=document.createElement("option");o.value=value;o.textContent=label;status.append(o);}
+undefined;filterControl("Status",status);
 status.onchange=()=>{registerStatus=status.value;renderRegister();};
 const baseline=account.balance-tx.reduce((s,t)=>s+t.amount,0);
 const before=selectedMonth==="all"?0:tx.filter(t=>t.date.slice(0,7)<selectedMonth).reduce((s,t)=>s+t.amount,0);
@@ -264,7 +264,7 @@ function renderAllTransactions(){
  const cats=[...new Set(sampleTransactions.flatMap(t=>t.splits?t.splits.map(s=>s.category):[t.category]).filter(c=>c&&c!=="Split"&&TransactionLookups.isVisibleCategory(c)))].sort();
  for(const value of ["all",...cats]){const o=document.createElement("option");o.value=value;o.textContent=value==="all"?"All categories":categoryLabel(value);category.append(o);}category.value=allCategory;field("Category",category);customCategoryPicker(category);
  const status=document.createElement("select");status.setAttribute("aria-label","Filter by transaction status");
- for(const [value,label] of [["all","All statuses"],["unapproved","Needs approval"],["invalid","Invalid category"],["uncleared","Uncleared"],["cleared","Cleared"],["reconciled","Reconciled"]]){const o=document.createElement("option");o.value=value;o.textContent=label;status.append(o);}status.value=allStatus==="cleared-or-reconciled"?"cleared":allStatus;field("Status",status);
+ for(const [value,label] of [["all","All statuses"],["unapproved","Needs approval"],["invalid","Invalid category"],["cleared-or-reconciled","Cleared or reconciled"],["uncleared","Uncleared"],["cleared","Cleared"],["reconciled","Reconciled"]]){const o=document.createElement("option");o.value=value;o.textContent=label;status.append(o);}status.value=allStatus;field("Status",status);
  const accountField=addText(panel,"div","filter-field","");addText(accountField,"span","","Accounts");
  const accountWrap=addText(accountField,"div","custom-category-picker","");
  const accountTrigger=addText(accountWrap,"button","custom-category-trigger","");accountTrigger.type="button";accountTrigger.setAttribute("aria-expanded","false");
