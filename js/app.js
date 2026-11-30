@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 87";
+document.getElementById("appBuild").textContent="JS 88";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -30,6 +30,11 @@ function makeGrid(parent,key,data,columns,sorter,searchButton,sortSelect){
  if(!api)throw new Error("createGrid returned no API");
  if(key!=="accounts"){
  const viewport=()=>host.querySelector(".ag-body-viewport");
+ const positionLabel=document.createElement("div");positionLabel.style.cssText="font-size:11px;text-align:right;padding:2px 12px 2px 0;opacity:.8;font-variant-numeric:tabular-nums";host.before(positionLabel);
+ const rail=document.createElement("div"),thumb=document.createElement("div");rail.style.cssText="position:absolute;right:0;top:0;bottom:0;width:5px;background:rgba(128,128,128,.18);pointer-events:none;z-index:5;border-radius:3px";thumb.style.cssText="position:absolute;width:100%;background:#6489ad;border-radius:3px";rail.append(thumb);if(getComputedStyle(host).position==="static")host.style.position="relative";host.append(rail);
+ const updatePosition=()=>{if(cancelled||!host.isConnected)return;const count=api.getDisplayedRowCount(),v=viewport(),range=api.getVerticalPixelRange?.(),top=range?.top??v?.scrollTop??0,bottom=range?.bottom??(top+(v?.clientHeight||64));const first=Math.min(count,Math.floor(top/64)+1),last=Math.min(count,Math.ceil(bottom/64));positionLabel.textContent=count?"Rows "+first.toLocaleString()+"–"+last.toLocaleString()+" of "+count.toLocaleString():"0 rows";const fraction=count?Math.min(1,Math.max(0,(bottom-top)/(count*64))):1;const progress=count?Math.max(0,Math.min(1,top/Math.max(1,count*64-(bottom-top)))):0;const h=rail.clientHeight||1,size=Math.min(h,Math.max(12,h*fraction));thumb.style.height=size+"px";thumb.style.top=(h-size)*progress+"px";rail.style.display=count&&fraction<1?"":"none";};
+ for(const event of ["bodyScroll","modelUpdated","gridSizeChanged","firstDataRendered"])api.addEventListener(event,updatePosition);requestAnimationFrame(updatePosition);
+
  const visibleRange=()=>{const range=api.getVerticalPixelRange?.();const v=viewport(),top=range?.top??v?.scrollTop??0,bottom=range?.bottom??(top+(v?.clientHeight||64));const count=api.getDisplayedRowCount();return [Math.max(0,Math.min(count-1,Math.ceil(top/64))),Math.max(0,Math.min(count-1,Math.floor(bottom/64)-1))];};
  const focusRow=(index,position)=>{const count=api.getDisplayedRowCount(),col=api.getAllDisplayedColumns()[0];if(!count||!col)return;index=Math.max(0,Math.min(count-1,index));if(position)api.ensureIndexVisible(index,position);api.setFocusedCell(index,col);};
  let entryRow=null,redirecting=false;
