@@ -176,3 +176,12 @@ main:has(#detail:not([hidden]) .register-nav){max-width:none;width:100%;padding:
 #detail:has(.register-nav) #accountContent{width:100%;min-width:0}
 #detail:has(.register-nav) .financial-grid{width:100%}
 #detail:has(.register-nav) #accountContent{width:100%;min-width:0}
+
+/* All-transactions uses the same full-width layout as account registers. */
+#detail:has(.register-tools)>.panel{display:contents}
+#detail:has(.register-tools) #pageTitle{display:block;margin:5px 0 0;padding:9px 12px 0;background:white;border:1px solid #d9e3eb;border-bottom:0;border-radius:9px 9px 0 0;font-size:1.15rem}
+#detail:has(.register-tools) #pageText{margin:0 0 8px;padding:0 12px 9px;background:white;border:1px solid #d9e3eb;border-top:0;border-radius:0 0 9px 9px;font-size:.8rem}
+#detail:has(.register-tools) #accountContent{width:100%;min-width:0}
+#detail:has(.register-tools) .financial-grid{width:100%}
+#detail:has(.register-tools) #accountContent{width:100%;min-width:0}
+.transaction-grid-toolbar .grid-add-button{flex:0 0 auto;}
