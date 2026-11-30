@@ -56,7 +56,7 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 .editor-error{color:#a5221c;margin:0;font-size:.88rem}
 
 .autocomplete-field{position:relative}
-.autocomplete-results{position:relative;z-index:5;background:white;border:1px solid #b9cbd8;border-radius:8px;max-height:180px;overflow-y:auto;box-shadow:0 3px 8px #102b4226}
+.autocomplete-results{position:absolute;top:100%;left:0;right:0;z-index:50;background:white;border:1px solid #b9cbd8;border-radius:8px;max-height:180px;overflow-y:auto;box-shadow:0 3px 8px #102b4226}
 .autocomplete-results[hidden]{display:none!important}
 .autocomplete-option{display:block;width:100%;border:0;border-bottom:1px solid #e4e9ee;background:white;text-align:left;padding:10px;color:#173a59;font:inherit;cursor:pointer}
 .autocomplete-option:focus,.autocomplete-option:hover{background:#e8eff5}
@@ -116,7 +116,7 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 .transaction-form .category-editor-field{display:grid;gap:5px;font-size:.9rem;font-weight:600;min-width:0}
 .transaction-form .category-editor-field>label{display:block}
 .transaction-form .category-editor-field>.clearable-input{display:block}
-.transaction-form .category-editor-field .autocomplete-results{position:relative;display:block;font-weight:400}
+.transaction-form .category-editor-field .autocomplete-results{position:absolute;display:block;font-weight:400}
 .transaction-form .category-editor-field .autocomplete-results[hidden]{display:none!important}
 
 /* Limit checkbox hit area to the checkbox and its text, not the full editor width. */
@@ -185,3 +185,5 @@ main:has(#detail:not([hidden]) .register-nav){max-width:none;width:100%;padding:
 #detail:has(.register-tools) .financial-grid{width:100%}
 #detail:has(.register-tools) #accountContent{width:100%;min-width:0}
 .transaction-grid-toolbar .grid-add-button{flex:0 0 auto;}
+
+.autocomplete-field:has(.autocomplete-results:not([hidden])){z-index:51}
