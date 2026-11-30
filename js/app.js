@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 100";
+document.getElementById("appBuild").textContent="JS 101";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -41,6 +41,7 @@ function makeGrid(parent,key,data,columns,sorter,searchButton,sortSelect){
  for(const event of ["pointerup","pointercancel"])rail.addEventListener(event,e=>{if(rail.hasPointerCapture(e.pointerId))rail.releasePointerCapture(e.pointerId);});
  host._refreshPosition=updatePosition;for(const event of ["bodyScroll","bodyScrollEnd","modelUpdated","gridSizeChanged","firstDataRendered"])api.addEventListener(event,()=>{updatePosition();requestAnimationFrame(updatePosition);});requestAnimationFrame(updatePosition);
  }
+ host.addEventListener("keydown",e=>{if(e.key!=="Tab"||e.altKey||e.ctrlKey||e.metaKey)return;const backwards=e.shiftKey;const focusables=[...document.querySelectorAll('a[href],button,input,select,textarea,[tabindex]')].filter(el=>!el.disabled&&el.tabIndex>=0&&el.getClientRects().length&&!el.closest('[hidden],.financial-grid')&&!host.contains(el));const targets=focusables.filter(el=>{const relation=host.compareDocumentPosition(el);return Boolean(relation&(backwards?Node.DOCUMENT_POSITION_PRECEDING:Node.DOCUMENT_POSITION_FOLLOWING));});const target=backwards?targets.at(-1):targets[0];e.preventDefault();e.stopImmediatePropagation();api.clearFocusedCell();if(target)target.focus();},true);
  if(key==="accounts"){host._focusVisibleRow=()=>{const count=api.getDisplayedRowCount(),col=api.getAllDisplayedColumns()[0],top=api.getVerticalPixelRange?.()?.top||0;if(count&&col)api.setFocusedCell(Math.min(count-1,Math.ceil(top/44)),col);};}
  if(key!=="accounts"){
  const viewport=()=>host.querySelector(".ag-body-viewport");
