@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 74";
+document.getElementById("appBuild").textContent="JS 75";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -113,7 +113,7 @@ async function saveTransaction(next,old){if(window.MFPRealData){await window.MFP
  if(activeAccount){renderRegister();}
  else renderAllTransactions();
 }
-function editTransaction(t=null,defaultAccount=null){if(window.MFPRealData&&t?.splitCounterpart){const parent=sampleTransactions.find(x=>x.id===t.splitParentId);if(!parent){alert("Original split transaction is unavailable.");return;}t=parent;defaultAccount=parent.account;}if(window.MFPRealData&&t?.reconciled){alert("Reconciled transactions cannot be edited.");return;}
+function editTransaction(t=null,defaultAccount=null){if(window.MFPRealData&&t?.splitCounterpart){const parent=sampleTransactions.find(x=>x.id===t.splitParentId);if(!parent){alert("Original split transaction is unavailable.");return;}t=parent;defaultAccount=parent.account;}
  TransactionEditor.open({transaction:t,accounts:accountsInDisplayOrder(),transactions:sampleTransactions,defaultAccount:defaultAccount||activeAccount?.name,onSave:saveTransaction,onDelete:window.MFPRealData?t=>window.MFPInstalledDatabase.ordinaryTransaction(null,t,true):null});
 }
 const baseDate="2026-10-01";
