@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 86";
+document.getElementById("appBuild").textContent="JS 87";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -30,15 +30,15 @@ function makeGrid(parent,key,data,columns,sorter,searchButton,sortSelect){
  if(!api)throw new Error("createGrid returned no API");
  if(key!=="accounts"){
  const viewport=()=>host.querySelector(".ag-body-viewport");
- const visibleRange=()=>{const range=api.getVerticalPixelRange?.();const v=viewport(),top=range?.top??v?.scrollTop??0,bottom=range?.bottom??(top+(v?.clientHeight||64));const count=api.getDisplayedRowCount();return [Math.max(0,Math.min(count-1,Math.floor(top/64))),Math.max(0,Math.min(count-1,Math.ceil(bottom/64)-1))];};
+ const visibleRange=()=>{const range=api.getVerticalPixelRange?.();const v=viewport(),top=range?.top??v?.scrollTop??0,bottom=range?.bottom??(top+(v?.clientHeight||64));const count=api.getDisplayedRowCount();return [Math.max(0,Math.min(count-1,Math.ceil(top/64))),Math.max(0,Math.min(count-1,Math.floor(bottom/64)-1))];};
  const focusRow=(index,position)=>{const count=api.getDisplayedRowCount(),col=api.getAllDisplayedColumns()[0];if(!count||!col)return;index=Math.max(0,Math.min(count-1,index));if(position)api.ensureIndexVisible(index,position);api.setFocusedCell(index,col);};
  let entryRow=null,redirecting=false;
  const rememberEntry=e=>{if(e.key==="Tab"&&!host.contains(document.activeElement)&&host.isConnected)entryRow=visibleRange()[0];};
  document.addEventListener("keydown",rememberEntry,true);
  liveGrids.push({destroy:()=>document.removeEventListener("keydown",rememberEntry,true)});
  host._focusVisibleRow=()=>{entryRow=null;focusRow(visibleRange()[0]);};
- host.addEventListener("focusin",e=>{if(redirecting||entryRow===null)return;const row=entryRow;entryRow=null;if(host.contains(e.relatedTarget))return;redirecting=true;requestAnimationFrame(()=>{if(!cancelled&&host.contains(document.activeElement)){api.ensureIndexVisible(row,"top");focusRow(row);}redirecting=false;});});
- host.addEventListener("keydown",e=>{if(e.altKey||e.metaKey||e.shiftKey||!["Home","End"].includes(e.key))return;e.preventDefault();e.stopImmediatePropagation();const count=api.getDisplayedRowCount();if(!count)return;const [first,last]=visibleRange();focusRow(e.ctrlKey?(e.key==="Home"?0:count-1):(e.key==="Home"?first:last),e.ctrlKey?(e.key==="Home"?"top":"bottom"):undefined);},true);
+ host.addEventListener("focusin",e=>{if(redirecting||entryRow===null)return;const row=entryRow;entryRow=null;if(host.contains(e.relatedTarget))return;redirecting=true;requestAnimationFrame(()=>{if(!cancelled&&host.contains(document.activeElement)){focusRow(row,"top");}redirecting=false;});});
+ host.addEventListener("keydown",e=>{const focused=api.getFocusedCell(),firstCol=api.getAllDisplayedColumns()[0];if(!e.ctrlKey&&!e.altKey&&!e.metaKey&&focused&&focused.column===firstCol&&focused.rowIndex<=visibleRange()[0]&&((e.key==="Tab"&&e.shiftKey)||(e.key==="ArrowUp"&&!e.shiftKey))){const items=[...document.querySelectorAll("button,input,select,textarea,a[href],[tabindex]")].filter(x=>!x.disabled&&x.tabIndex>=0&&x.getClientRects().length&&!x.closest("[hidden],.financial-grid")&&(x.compareDocumentPosition(host)&Node.DOCUMENT_POSITION_FOLLOWING));const previous=items.at(-1);if(previous){e.preventDefault();e.stopImmediatePropagation();entryRow=null;api.clearFocusedCell();previous.focus();return;}}if(e.altKey||e.metaKey||e.shiftKey||!["Home","End"].includes(e.key))return;e.preventDefault();e.stopImmediatePropagation();const count=api.getDisplayedRowCount();if(!count)return;const [first,last]=visibleRange();focusRow(e.ctrlKey?(e.key==="Home"?0:count-1):(e.key==="Home"?first:last),e.ctrlKey?(e.key==="Home"?"top":"bottom"):undefined);},true);
 
  }
 
