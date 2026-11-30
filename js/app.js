@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 96";
+document.getElementById("appBuild").textContent="JS 97";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -44,7 +44,7 @@ function makeGrid(parent,key,data,columns,sorter,searchButton,sortSelect){
  if(key==="accounts"){host._focusVisibleRow=()=>{const count=api.getDisplayedRowCount(),col=api.getAllDisplayedColumns()[0],top=api.getVerticalPixelRange?.()?.top||0;if(count&&col)api.setFocusedCell(Math.min(count-1,Math.ceil(top/44)),col);};}
  if(key!=="accounts"){
  const viewport=()=>host.querySelector(".ag-body-viewport");
- const visibleRange=()=>{const v=viewport(),range=api.getVerticalPixelRange?.(),top=v?.scrollTop??range?.top??0,bottom=top+(v?.clientHeight??((range?.bottom??top+64)-top));const count=api.getDisplayedRowCount();const first=Math.max(0,Math.min(count-1,Math.ceil((top-0.001)/64)));const last=Math.max(first,Math.min(count-1,Math.floor((bottom+0.001)/64)-1));return [first,last];};
+ const visibleRange=()=>{const v=viewport(),range=api.getVerticalPixelRange?.(),top=v?.scrollTop??range?.top??0,bottom=top+(v?.clientHeight??((range?.bottom??top+64)-top));const count=api.getDisplayedRowCount();const fallbackFirst=Math.max(0,Math.min(count-1,Math.ceil((top-0.001)/64)));const fallbackLast=Math.max(fallbackFirst,Math.min(count-1,Math.floor((bottom+0.001)/64)-1));if(!v||!count)return [fallbackFirst,fallbackLast];const viewportRect=v.getBoundingClientRect();const fullyVisible=[...v.querySelectorAll(".ag-row[row-index]")].filter(row=>{const rect=row.getBoundingClientRect();return rect.height>0&&rect.top>=viewportRect.top-1&&rect.bottom<=viewportRect.bottom+1;}).map(row=>Number(row.getAttribute("row-index"))).filter(index=>Number.isInteger(index)&&index>=0&&index<count).sort((a,b)=>a-b);return fullyVisible.length?[fullyVisible[0],fullyVisible.at(-1)]:[fallbackFirst,fallbackLast];};
  const focusRow=(index,position)=>{const count=api.getDisplayedRowCount(),col=api.getAllDisplayedColumns()[0];if(!count||!col)return;index=Math.max(0,Math.min(count-1,index));if(position)api.ensureIndexVisible(index,position);api.setFocusedCell(index,col);};
  let entryRow=null,redirecting=false;
  const rememberEntry=e=>{if(e.key==="Tab"&&!host.contains(document.activeElement)&&host.isConnected)entryRow=visibleRange()[0];};
