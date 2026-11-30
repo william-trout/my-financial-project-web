@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 85";
+document.getElementById("appBuild").textContent="JS 86";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -30,14 +30,16 @@ function makeGrid(parent,key,data,columns,sorter,searchButton,sortSelect){
  if(!api)throw new Error("createGrid returned no API");
  if(key!=="accounts"){
  const viewport=()=>host.querySelector(".ag-body-viewport");
- const firstVisible=()=>{const v=viewport();return Math.max(0,Math.min(api.getDisplayedRowCount()-1,Math.floor((v?.scrollTop||0)/64)));};
- const focusRow=(index,position="top")=>{const count=api.getDisplayedRowCount(),col=api.getAllDisplayedColumns()[0];if(!count||!col)return;index=Math.max(0,Math.min(count-1,index));api.ensureIndexVisible(index,position);api.setFocusedCell(index,col);};
+ const visibleRange=()=>{const range=api.getVerticalPixelRange?.();const v=viewport(),top=range?.top??v?.scrollTop??0,bottom=range?.bottom??(top+(v?.clientHeight||64));const count=api.getDisplayedRowCount();return [Math.max(0,Math.min(count-1,Math.floor(top/64))),Math.max(0,Math.min(count-1,Math.ceil(bottom/64)-1))];};
+ const focusRow=(index,position)=>{const count=api.getDisplayedRowCount(),col=api.getAllDisplayedColumns()[0];if(!count||!col)return;index=Math.max(0,Math.min(count-1,index));if(position)api.ensureIndexVisible(index,position);api.setFocusedCell(index,col);};
  let entryRow=null,redirecting=false;
- const rememberEntry=e=>{if(e.key==="Tab"&&!host.contains(document.activeElement)&&host.isConnected)entryRow=firstVisible();};
+ const rememberEntry=e=>{if(e.key==="Tab"&&!host.contains(document.activeElement)&&host.isConnected)entryRow=visibleRange()[0];};
  document.addEventListener("keydown",rememberEntry,true);
  liveGrids.push({destroy:()=>document.removeEventListener("keydown",rememberEntry,true)});
- host.addEventListener("focusin",e=>{if(redirecting||entryRow===null)return;const row=entryRow;entryRow=null;if(host.contains(e.relatedTarget))return;redirecting=true;focusRow(row,"top");redirecting=false;});
- host.addEventListener("keydown",e=>{if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!["Home","End","PageUp","PageDown"].includes(e.key))return;e.preventDefault();e.stopImmediatePropagation();const count=api.getDisplayedRowCount();if(!count)return;const page=Math.max(1,Math.floor((viewport()?.clientHeight||64)/64));const start=firstVisible();const v=viewport();const last=Math.min(count-1,Math.max(start,Math.ceil(((v?.scrollTop||0)+(v?.clientHeight||64))/64)-1));const target=e.key==="Home"?0:e.key==="End"?count-1:e.key==="PageDown"?last:start;if(e.key==="PageUp"||e.key==="PageDown"){const col=api.getAllDisplayedColumns()[0];if(col)api.setFocusedCell(target,col);}else focusRow(target,e.key==="End"?"bottom":"top");},true);
+ host._focusVisibleRow=()=>{entryRow=null;focusRow(visibleRange()[0]);};
+ host.addEventListener("focusin",e=>{if(redirecting||entryRow===null)return;const row=entryRow;entryRow=null;if(host.contains(e.relatedTarget))return;redirecting=true;requestAnimationFrame(()=>{if(!cancelled&&host.contains(document.activeElement)){api.ensureIndexVisible(row,"top");focusRow(row);}redirecting=false;});});
+ host.addEventListener("keydown",e=>{if(e.altKey||e.metaKey||e.shiftKey||!["Home","End"].includes(e.key))return;e.preventDefault();e.stopImmediatePropagation();const count=api.getDisplayedRowCount();if(!count)return;const [first,last]=visibleRange();focusRow(e.ctrlKey?(e.key==="Home"?0:count-1):(e.key==="Home"?first:last),e.ctrlKey?(e.key==="Home"?"top":"bottom"):undefined);},true);
+
  }
 
 
@@ -390,3 +392,6 @@ document.addEventListener("keydown",e=>{if(e.key!=="Escape"||e.defaultPrevented|
  const items=[...form.querySelectorAll("input,select,textarea,button")].filter(x=>!x.disabled&&x.tabIndex>=0&&x.getClientRects().length&&!x.closest("[hidden]")&&!x.classList.contains("clear-input-button")&&x.getAttribute("role")!=="option");
  const i=items.indexOf(el);if(i<0)return;e.preventDefault();e.stopPropagation();items[(i+(e.key==="ArrowDown"?1:-1)+items.length)%items.length]?.focus();
  },true);
+
+ // Arrow navigation on ordinary page buttons, outside grids and maintenance dialogs.
+ document.addEventListener("keydown",e=>{if(e.defaultPrevented||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!["ArrowUp","ArrowDown"].includes(e.key))return;const el=e.target;if(!el.matches("button")||el.closest(".financial-grid,.editor-overlay,dialog")||document.querySelector(".editor-overlay,dialog[open]"))return;const items=[...document.querySelectorAll("button,input,select,textarea,a[href],[tabindex],.financial-grid")].filter(x=>!x.disabled&&x.getClientRects().length&&!x.closest("[hidden]")&&(x.matches(".financial-grid")?!!x._focusVisibleRow:x.tabIndex>=0&&!x.closest(".financial-grid")));const i=items.indexOf(el),next=items[i+(e.key==="ArrowDown"?1:-1)];if(i<0||!next)return;e.preventDefault();if(next._focusVisibleRow)next._focusVisibleRow();else next.focus();},true);
