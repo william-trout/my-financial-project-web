@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 84";
+document.getElementById("appBuild").textContent="JS 85";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -37,7 +37,7 @@ function makeGrid(parent,key,data,columns,sorter,searchButton,sortSelect){
  document.addEventListener("keydown",rememberEntry,true);
  liveGrids.push({destroy:()=>document.removeEventListener("keydown",rememberEntry,true)});
  host.addEventListener("focusin",e=>{if(redirecting||entryRow===null)return;const row=entryRow;entryRow=null;if(host.contains(e.relatedTarget))return;redirecting=true;focusRow(row,"top");redirecting=false;});
- host.addEventListener("keydown",e=>{if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!["Home","End","PageUp","PageDown"].includes(e.key))return;e.preventDefault();e.stopImmediatePropagation();const count=api.getDisplayedRowCount();if(!count)return;const page=Math.max(1,Math.floor((viewport()?.clientHeight||64)/64));const start=firstVisible();const target=e.key==="Home"?0:e.key==="End"?count-1:start+(e.key==="PageDown"?page:-page);focusRow(target,e.key==="End"?"bottom":"top");},true);
+ host.addEventListener("keydown",e=>{if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!["Home","End","PageUp","PageDown"].includes(e.key))return;e.preventDefault();e.stopImmediatePropagation();const count=api.getDisplayedRowCount();if(!count)return;const page=Math.max(1,Math.floor((viewport()?.clientHeight||64)/64));const start=firstVisible();const v=viewport();const last=Math.min(count-1,Math.max(start,Math.ceil(((v?.scrollTop||0)+(v?.clientHeight||64))/64)-1));const target=e.key==="Home"?0:e.key==="End"?count-1:e.key==="PageDown"?last:start;if(e.key==="PageUp"||e.key==="PageDown"){const col=api.getAllDisplayedColumns()[0];if(col)api.setFocusedCell(target,col);}else focusRow(target,e.key==="End"?"bottom":"top");},true);
  }
 
 
