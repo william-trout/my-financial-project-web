@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 114";
+document.getElementById("appBuild").textContent="JS 115";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -417,7 +417,7 @@ document.addEventListener("keydown",e=>{if(e.key!=="Escape"||e.defaultPrevented|
  function finishKeyboardSelect(el,commit){const state=keyboardSelects.get(el);if(!state)return;keyboardSelects.delete(el);if(!commit)el.selectedIndex=state.index;if(state.size===null)el.removeAttribute("size");else el.setAttribute("size",state.size);el.removeAttribute("aria-expanded");if(commit&&el.selectedIndex!==state.index)el.dispatchEvent(new Event("change",{bubbles:true}));}
  document.addEventListener("focusout",e=>{if(keyboardSelects.has(e.target))finishKeyboardSelect(e.target,true);});
  document.addEventListener("keydown",e=>{
- const el=e.target,form=el.closest?.(".editor-overlay .transaction-form");if((!form&&!el.matches?.("select"))||e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+ const el=e.target,form=el.closest?.(".editor-overlay .transaction-form");if((!form&&!el.closest?.(".register-filter-panel")&&!el.matches?.("select"))||e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
  if(el.matches("select")&&keyboardSelects.has(el)){
  if(e.key==="Escape"||e.key==="Enter"){e.preventDefault();e.stopPropagation();finishKeyboardSelect(el,e.key==="Enter");return;}
  if(e.key==="ArrowUp"||e.key==="ArrowDown"){e.preventDefault();e.stopPropagation();const step=e.key==="ArrowDown"?1:-1;let i=el.selectedIndex+step;while(i>=0&&i<el.options.length&&(el.options[i].disabled||el.options[i].parentElement.disabled))i+=step;if(i>=0&&i<el.options.length)el.selectedIndex=i;return;}
