@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 112";
+document.getElementById("appBuild").textContent="JS 113";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -170,6 +170,13 @@ function filterDescription(parent,matched,total,criteria,onClear){const active=c
 function updateFilterToggle(button,active){button.classList.toggle("has-active-filters",active);button.setAttribute("aria-label",active?"Search filters active":"Search filters");}
 function customCategoryPicker(select){select.classList.add("native-category-select");const wrap=document.createElement("div");wrap.className="custom-category-picker";const trigger=document.createElement("button");trigger.type="button";trigger.className="custom-category-trigger";trigger.setAttribute("aria-label","Filter by category");const menu=document.createElement("div");menu.className="custom-category-menu";menu.hidden=true;menu.setAttribute("role","listbox");function refresh(){trigger.textContent=select.selectedOptions[0]?.textContent||"All categories";}function close(){menu.hidden=true;trigger.setAttribute("aria-expanded","false");}trigger.onclick=()=>{menu.hidden=!menu.hidden;trigger.setAttribute("aria-expanded",String(!menu.hidden));};for(const option of select.options){const item=document.createElement("button");item.type="button";item.className="custom-category-option";item.setAttribute("role","option");item.textContent=option.textContent;item.onclick=()=>{select.value=option.value;refresh();close();select.dispatchEvent(new Event("change",{bubbles:true}));};menu.append(item);}wrap.append(trigger,menu);select.after(wrap);refresh();document.addEventListener("pointerdown",event=>{if(!wrap.isConnected)return;if(!wrap.contains(event.target))close();},{capture:true,signal:undefined});return wrap;}
 function clearableInput(input){if(input.dataset.clearable==="true")return;input.dataset.clearable="true";const wrap=document.createElement("span");wrap.className="clearable-input";input.parentNode.insertBefore(wrap,input);wrap.append(input);const clear=document.createElement("button");clear.type="button";clear.className="clear-input-button";clear.textContent="×";clear.setAttribute("aria-label","Clear "+(input.getAttribute("aria-label")||input.placeholder||"field"));clear.onclick=()=>{input.value="";input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));input.focus();};wrap.append(clear);const update=()=>{clear.hidden=!input.value;};input.addEventListener("input",update);input.addEventListener("change",update);update();}
+function bulkStatusControls(bar,refresh){
+ const controls=[];
+ for(const [field,label,choices] of [["bank","Bank Status…",[["uncleared","Uncleared"],["cleared","Cleared"],["reconciled","Reconciled"]]],["approval","Approval Status…",[["approved","Approved"],["unapproved","Not Approved"]]]]){
+ const select=document.createElement("select");select.setAttribute("aria-label",label);select.add(new Option(label,""));for(const [value,title] of choices)select.add(new Option(title,value));bar.append(select);controls.push(select);
+ select.onchange=async()=>{const value=select.value;if(!value)return;const targets=sampleTransactions.filter(t=>selectedTransactionIds.has(t.id));if(!targets.length){select.value="";return;}for(const c of controls)c.disabled=true;try{if(window.MFPRealData){await window.MFPInstalledDatabase.setSelectedTransactionStatus(targets.map(t=>t.id),field,value);}else{for(const t of targets){if(field==="approval")t.approved=value==="approved";else{t.cleared=value!=="uncleared";t.reconciled=value==="reconciled";if(!t.reconciled)delete t.reconciliation_id;}}}selectedTransactionIds.clear();refresh();}catch(e){alert("Status update failed: "+e.message);}finally{select.value="";for(const c of controls)c.disabled=false;}};
+ }return controls;
+}
 function renderRegister(){
  destroyGrids();
 const account=activeAccount,container=document.getElementById("accountContent");container.replaceChildren();
@@ -219,14 +226,14 @@ const moveAccount=document.createElement("select");moveAccount.setAttribute("ari
 const movePrompt=document.createElement("option");movePrompt.value="";movePrompt.textContent="Move to Account…";moveAccount.append(movePrompt);
 for(const a of sampleAccounts){const opt=document.createElement("option");opt.value=a.name;opt.textContent=a.name;moveAccount.append(opt);}
 actionBar.append(moveAccount);
-const approveAction=addText(actionBar,"button","action-primary","Approve Selected");approveAction.type="button";
+const statusControls=bulkStatusControls(actionBar,renderRegister);
 const deleteAction=addText(actionBar,"button","action-danger","Delete Selected");deleteAction.type="button";
 const selectionStatus=addText(container,"p","selection-status","");
 function refreshSelection(){
 const n=selectedTransactionIds.size;
 actionBar.hidden=n===0;
 count.textContent=n+" selected";
-approveAction.disabled=!n;categoryAction.disabled=!n;moveAccount.disabled=!n;clearSelection.disabled=!n;deleteAction.disabled=!n;
+for(const c of statusControls)c.disabled=!n;categoryAction.disabled=!n;moveAccount.disabled=!n;clearSelection.disabled=!n;deleteAction.disabled=!n;
 for(const input of container.querySelectorAll("input[data-transaction-id]"))input.checked=selectedTransactionIds.has(input.dataset.transactionId);
 }
 selectVisible.onclick=()=>{for(const t of visible)selectedTransactionIds.add(t.id);refreshSelection();};
@@ -254,11 +261,7 @@ moveAccount.onchange=()=>{
  }
  selectedTransactionIds.clear();renderRegister();
 };
-approveAction.onclick=()=>{
-const targets=sampleTransactions.filter(t=>selectedTransactionIds.has(t.id));
-for(const t of targets)t.approved=true;
-selectedTransactionIds.clear();renderRegister();
-};
+
 deleteAction.onclick=async()=>{
 const targets=sampleTransactions.filter(t=>selectedTransactionIds.has(t.id));
 if(!targets.length)return;
@@ -331,7 +334,7 @@ function renderAllTransactions(){
  changeCategory.add(new Option("Change Category…",""));const availableCategories=[...new Set(sampleTransactions.flatMap(t=>t.splits?.length?t.splits.filter(part=>part.type!=="transfer").map(part=>part.category):[t.type==="transfer"?"":t.category]).filter(Boolean))].sort();for(const name of availableCategories)changeCategory.add(new Option(categoryLabel(name),name));actionBar.append(changeCategory);
  const move=document.createElement("select");move.setAttribute("aria-label","Move selected transactions to account");
  move.add(new Option("Move to Account…",""));for(const a of sampleAccounts)move.add(new Option(a.name,a.name));actionBar.append(move);
- const approve=addText(actionBar,"button","action-primary","Approve Selected");approve.type="button";
+ bulkStatusControls(actionBar,()=>{if(!window.MFPRealData)populate();});
  const remove=addText(actionBar,"button","action-danger","Delete Selected");remove.type="button";
  const statusText=addText(container,"p","selection-status","");
  let shown=[];
@@ -342,7 +345,7 @@ function renderAllTransactions(){
  function readOnly(){if(window.MFPRealData){alert("Installed SQLite records are read-only until persistent editing and backup are implemented.");return true;}return false;}
  changeCategory.onchange=()=>{const value=changeCategory.value;if(!value)return;if(readOnly()){changeCategory.value="";return;}const rows=selectedRows();if(rows.some(t=>t.splits?.length)&&!confirm("Replace category splits on selected transactions?")){changeCategory.value="";return;}rows.forEach(t=>{t.category=value;delete t.splits;});selectedTransactionIds.clear();populate();};
  move.onchange=()=>{const value=move.value;if(!value)return;if(readOnly()){move.value="";return;}const rows=selectedRows().filter(t=>t.account!==value);if(!rows.length||!confirm("Move "+rows.length+" transactions to "+value+"?")){move.value="";return;}const dest=sampleAccounts.find(a=>a.name===value);if(!dest)return;rows.forEach(t=>{const src=sampleAccounts.find(a=>a.name===t.account);if(src)src.balance-=t.amount;dest.balance+=t.amount;t.account=value;});selectedTransactionIds.clear();populate();};
- approve.onclick=()=>{if(readOnly())return;selectedRows().forEach(t=>t.approved=true);selectedTransactionIds.clear();populate();};
+ 
  remove.onclick=()=>{if(readOnly())return;const rows=selectedRows();if(!rows.length||!confirm("Delete "+rows.length+" selected sample transactions?"))return;rows.forEach(t=>{const i=sampleTransactions.indexOf(t);if(i>=0)sampleTransactions.splice(i,1);const a=sampleAccounts.find(a=>a.name===t.account);if(a)a.balance-=t.amount;});selectedTransactionIds.clear();populate();};
  const list=addText(container,"div","all-transactions","");
  function populate(){
@@ -359,7 +362,7 @@ function renderAllTransactions(){
  sort.onchange=()=>{allSort=sort.value;populate();};
  populate();
  const add=addText(container,"button","add-transaction register-add-bottom","+ Add Transaction");add.type="button";add.onclick=()=>editTransaction();
- addText(container,"p","note",window.MFPRealData?"Ordinary transactions can be edited. Transfers, splits and bulk operations are not enabled yet.":"Prototype: changes reset when the page reloads.");
+ addText(container,"p","note",window.MFPRealData?"Transaction editing and bulk status changes are available. Other bulk actions may be limited.":"Prototype: changes reset when the page reloads.");
 }
 const descriptions={
 Accounts:"Account balances and individual account transaction registers will appear here.",
