@@ -6,6 +6,7 @@ function attachAutocomplete(input,kind,accounts=[],sourceAccount=()=>"",onPick=(
  const wrap=input.closest(".clearable-input")?.parentElement||input.parentElement;wrap.classList.add("autocomplete-field");
  input.setAttribute("autocomplete","off");input.setAttribute("role","combobox");input.setAttribute("aria-autocomplete","list");
  const list=document.createElement("div");list.className="autocomplete-results";list.setAttribute("role","listbox");list.hidden=true;wrap.append(list);
+ let active=-1; const listId="tx-options-"+Math.random().toString(36).slice(2);list.id=listId;input.setAttribute("aria-controls",listId);function hide(){list.hidden=true;active=-1;input.setAttribute("aria-expanded","false");input.removeAttribute("aria-activedescendant");}function highlight(i){const options=[...list.children];if(!options.length)return;active=(i+options.length)%options.length;options.forEach((o,j)=>{o.setAttribute("aria-selected",String(j===active));o.style.background=j===active?"#d5e7fa":"";});input.setAttribute("aria-activedescendant",options[active].id);options[active].scrollIntoView({block:"nearest"});}
  let picked=kind==="category"?lookup.findCategory(input.value)?.name||"":input.value;
  function matches(){if(kind==="category")return lookup.categoryMatches(input.value);
  if(kind==="split"){
@@ -16,17 +17,16 @@ function attachAutocomplete(input,kind,accounts=[],sourceAccount=()=>"",onPick=(
  const regular=lookup.payeeMatches(input.value).filter(p=>!accounts.some(a=>a.name.toLocaleLowerCase()===p.toLocaleLowerCase()));
  const accountOptions=accounts.filter(a=>a.name!==sourceAccount()&&(!q||a.name.toLocaleLowerCase().includes(q))).map(a=>({name:a.name,account:true}));
  return [...regular,...accountOptions];}
- function choose(value){input.value=typeof value==="string"?value:value.account&&kind==="split"?"Transfer : "+value.name:value.key||value.name;picked=input.value;list.hidden=true;input.setAttribute("aria-expanded","false");onPick(value);input.dispatchEvent(new Event("change",{bubbles:true}));}
+ function choose(value){input.value=typeof value==="string"?value:value.account&&kind==="split"?"Transfer : "+value.name:value.key||value.name;picked=input.value;hide();onPick(value);input.dispatchEvent(new Event("change",{bubbles:true}));}
  function update(){
-   const results=matches();list.replaceChildren();
-   for(const item of results){const option=document.createElement("button");option.type="button";option.className="autocomplete-option";option.setAttribute("role","option");option.textContent=kind==="payee"?(typeof item==="string"?item:"Transfer → "+item.name):kind==="split"?(item.account?"Transfer → "+item.name:item.key):item.key;option.addEventListener("pointerdown",e=>e.preventDefault());option.onclick=()=>choose(item);list.append(option);}
+   const results=matches();active=-1;input.removeAttribute("aria-activedescendant");list.replaceChildren();
+   for(const item of results){const option=document.createElement("button");option.type="button";option.tabIndex=-1;option.id=listId+"-"+list.children.length;option.className="autocomplete-option";option.setAttribute("role","option");option.textContent=kind==="payee"?(typeof item==="string"?item:"Transfer → "+item.name):kind==="split"?(item.account?"Transfer → "+item.name:item.key):item.key;option.addEventListener("pointerdown",e=>e.preventDefault());option.onclick=()=>choose(item);list.append(option);}
    list.hidden=!results.length;input.setAttribute("aria-expanded",String(!list.hidden));
  }
  input.addEventListener("input",()=>{picked="";update();});
  input.addEventListener("focus",update);
- input.addEventListener("blur",()=>setTimeout(()=>{list.hidden=true;input.setAttribute("aria-expanded","false");},150));
- input.addEventListener("keydown",e=>{if(e.key==="Escape")list.hidden=true;if(e.key==="ArrowDown"&&!list.hidden){e.preventDefault();list.querySelector("button")?.focus();}});
- list.addEventListener("keydown",e=>{if(e.key==="Escape"){list.hidden=true;input.focus();}});
+ input.addEventListener("blur",hide);
+ input.addEventListener("keydown",e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(e.key==="Escape"&&!list.hidden){e.preventDefault();e.stopPropagation();hide();}else if(e.key==="ArrowDown"||e.key==="ArrowUp"){if(list.hidden)update();if(!list.hidden){e.preventDefault();e.stopPropagation();highlight(active<0?(e.key==="ArrowDown"?0:list.children.length-1):active+(e.key==="ArrowDown"?1:-1));}}else if(e.key==="Enter"&&!list.hidden&&active>=0){e.preventDefault();e.stopPropagation();list.children[active]?.click();}else if(e.key==="Tab")hide();});
  return {valid:()=>kind!=="category"||!!lookup.findCategory(input.value),selected:()=>picked};
 }
 function makeClearable(input){if(input.dataset.clearable)return;input.dataset.clearable="true";const parent=input.parentNode;const wrap=document.createElement("span");wrap.className="clearable-input";parent.insertBefore(wrap,input);wrap.append(input);const button=document.createElement("button");button.type="button";button.className="clear-input-button";button.textContent="×";button.setAttribute("aria-label","Clear "+(input.getAttribute("aria-label")||input.placeholder||"field"));wrap.append(button);const update=()=>{button.hidden=!input.value;};button.addEventListener("pointerdown",e=>e.preventDefault());button.onclick=()=>{input.value="";input.focus();input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));update();};input.addEventListener("input",update);input.addEventListener("change",update);update();}
@@ -56,11 +56,11 @@ function openAmountCalculator(input){
   show();
  }
  for(const key of ["C","⌫","÷","×","7","8","9","−","4","5","6","+","1","2","3","=","±","0","."]){const button=document.createElement("button");button.type="button";button.textContent=key;button.className="calculator-key"+(["+","−","×","÷","="].includes(key)?" calculator-operator":"");button.onclick=()=>press(key);grid.append(button);}
- function close(){backdrop.remove();}
+ function close(){backdrop.remove();input.focus();}
  const cancel=document.createElement("button");cancel.type="button";cancel.className="editor-secondary";cancel.textContent="Cancel";cancel.onclick=close;
  const ok=document.createElement("button");ok.type="button";ok.className="editor-primary";ok.textContent="OK";ok.onclick=()=>{if(operator!==null)press("=");const value=Number(current);if(invalid||!Number.isFinite(value)){display.textContent="Invalid calculation";return;}if(value<0){display.textContent="Use a positive amount";return;}const rounded=Math.round((value+Number.EPSILON)*100)/100;input.value=rounded.toFixed(2);input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));close();};
  actions.append(cancel,ok);
- backdrop.addEventListener("keydown",event=>{event.stopPropagation();if(event.key==="Escape"){event.preventDefault();close();}else if(event.key==="Enter"){event.preventDefault();ok.click();}else if(event.key==="Backspace"){event.preventDefault();press("⌫");}else{const mapped=event.key==="*"?"×":event.key==="/"?"÷":event.key==="-"?"−":event.key; if((/^[0-9.+]$/.test(mapped))||["−","×","÷","="].includes(mapped)){event.preventDefault();press(mapped);}}});
+ backdrop.addEventListener("keydown",event=>{event.stopPropagation();if(event.key==="Escape"){event.preventDefault();close();}else if(event.key==="Enter"&&!event.target.matches("button")){event.preventDefault();ok.click();}else if(event.key==="Tab"){const buttons=[...panel.querySelectorAll("button")];if(event.shiftKey&&document.activeElement===buttons[0]){event.preventDefault();buttons.at(-1).focus();}else if(!event.shiftKey&&document.activeElement===buttons.at(-1)){event.preventDefault();buttons[0].focus();}}else if(event.key==="Backspace"){event.preventDefault();press("⌫");}else{const mapped=event.key==="*"?"×":event.key==="/"?"÷":event.key==="-"?"−":event.key; if((/^[0-9.+]$/.test(mapped))||["−","×","÷","="].includes(mapped)){event.preventDefault();press(mapped);}}});
  backdrop.addEventListener("pointerdown",event=>{if(event.target===backdrop)close();});
  document.body.append(backdrop);show();cancel.focus();
 }
@@ -70,6 +70,7 @@ function addAmountCalculator(input){
  const button=document.createElement("button");button.type="button";button.className="amount-calculator-button";button.setAttribute("aria-label","Open calculator for "+(input.getAttribute("aria-label")||"amount"));button.title="Calculator";button.textContent="▦";button.onclick=()=>openAmountCalculator(input);tools.append(button);
 }
 function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCancel,onDelete}){
+ const previousFocus=document.activeElement;
  const existing=document.getElementById("transaction-editor-overlay");if(existing)existing.remove();
  const overlay=document.createElement("div");overlay.className="editor-overlay";overlay.id="transaction-editor-overlay";
  const dialog=document.createElement("section");dialog.className="editor-dialog";dialog.setAttribute("role","dialog");dialog.setAttribute("aria-modal","true");dialog.setAttribute("aria-label",transaction?"Edit transaction":"Add transaction");
@@ -114,7 +115,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  return line;
  }
  const addSplit=document.createElement("button");addSplit.type="button";addSplit.textContent="+ Add split";addSplit.className="editor-secondary";splitArea.append(addSplit);
- addSplit.onclick=()=>splitLine();
+ addSplit.onclick=()=>splitLine().querySelector('input[aria-label="Split category or account"]').focus();
  const recalculate=document.createElement("button");recalculate.type="button";recalculate.className="editor-secondary";recalculate.textContent="Recalculate Total";recalculate.onclick=()=>{const values=[...splitArea.querySelectorAll(".editor-split-line input[aria-label='Split amount']")];if(values.some(v=>v.value===""||!Number.isFinite(Number(v.value))||Number(v.value)<0)){error.textContent="Enter a valid amount for each split first.";return;}const total=values.reduce((sum,v)=>sum+Math.round(Number(v.value)*100),0);amount.value=(total/100).toFixed(2);amount.dispatchEvent(new Event("input",{bubbles:true}));error.textContent="";};splitArea.append(recalculate);
  for(const s of transaction?.splits||[])splitLine(s.category||"",Math.abs(s.amount),s.type==="transfer"||s.transferTo?"transfer":"regular",s.transferTo||"",s.payee||"");
  function updateRequirements(){
@@ -153,11 +154,12 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Cancel";cancel.className="editor-secondary";
  const save=document.createElement("button");save.type="submit";save.textContent="Save Transaction";save.className="editor-primary";
  if(onDelete&&transaction){const del=document.createElement('button');del.type='button';del.textContent='Delete';del.className='editor-secondary';del.onclick=async()=>{if(!confirm('Delete this transaction?'))return;del.disabled=save.disabled=cancel.disabled=true;try{await onDelete(transaction);close();}catch(e){error.textContent=e.message;}finally{del.disabled=save.disabled=cancel.disabled=false;}};actions.append(del);}actions.append(cancel,save);form.append(actions);
- function close(){document.removeEventListener("keydown",onKey);window.closePrototypeModal(overlay);}
- function onKey(e){if(e.key==="Escape"){close();onCancel?.();}}
+ function restoreFocus(){if(previousFocus?.isConnected)previousFocus.focus();}
+ function close(){overlay.removeEventListener("keydown",onKey);window.closePrototypeModal(overlay);restoreFocus();}
+ function onKey(e){if(e.defaultPrevented||e.isComposing)return;if(e.key==="Escape"){e.preventDefault();e.stopPropagation();if(!save.disabled){close();onCancel?.();}}else if((e.ctrlKey||e.metaKey)&&(e.key.toLowerCase()==="s"||e.key==="Enter")){e.preventDefault();e.stopPropagation();if(!save.disabled&&!e.repeat)form.requestSubmit(save);}else if(e.key==="Tab"){const items=[...dialog.querySelectorAll("input,select,textarea,button,[tabindex]")].filter(el=>!el.disabled&&el.tabIndex>=0&&el.getClientRects().length&&!el.closest("[hidden]"));const first=items[0],last=items.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}else if(e.key==="Enter"&&e.target.matches("input:not([type=checkbox])")&&!e.ctrlKey&&!e.metaKey){e.preventDefault();}}
  cancel.onclick=()=>{close();onCancel?.();};
  form.onsubmit=async e=>{
-   e.preventDefault();error.textContent="";
+   e.preventDefault();if(save.disabled)return;error.textContent="";
    const magnitude=Math.round(Number(amount.value)*100);const cents=(direction.value==="out"?-1:1)*magnitude;
    if(!Number.isFinite(cents)||!amount.value||Number(amount.value)<0){error.textContent="Enter a valid amount.";return;}
    const next={id:transaction?.id||"demo-new-"+Date.now()+"-"+Math.random().toString(36).slice(2),account:account.value,date:date.value,payee:payee.value.trim(),category:category.value.trim(),amount:cents/100,approved:approved.checked,cleared:cleared.checked};
@@ -185,7 +187,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
    }
    save.disabled=cancel.disabled=true;try{await onSave(next,transaction);window.TransactionLookups.addPayee(next.payee);close();}catch(e){error.textContent=e.message;}finally{save.disabled=cancel.disabled=false;}
  };
- overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay,()=>{document.removeEventListener("keydown",onKey);onCancel?.();});document.addEventListener("keydown",onKey);
+ overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay,()=>{overlay.removeEventListener("keydown",onKey);restoreFocus();onCancel?.();});overlay.addEventListener("keydown",onKey);
  payee.focus();
 }
 return {open,attachAmountCalculator(input){makeClearable(input);addAmountCalculator(input);}};
