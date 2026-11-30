@@ -88,7 +88,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  const date=field("Date","date",transaction?.date||new Date().toLocaleDateString("en-CA"),true);
  const payee=field("Payee","text",transaction?.payee||"",true);
  attachAutocomplete(payee,"payee");
- const category=field("Category","text",transaction?.splits?"":transaction?.transferTo?"Transfer : "+transaction.transferTo:transaction?.category||"",false);
+ const category=field("Category","text",transaction?.splits?"":transaction?.transferTo?"Transfer : "+transaction.transferTo:(window.TransactionLookups.incomeCategory(transaction?.category)||transaction?.category||(transaction?.amount>0&&accounts.find(a=>a.name===transaction.account)?.onBudget?"Income Available This Month":"")),false);
  // Use a non-label container so tapping autocomplete suggestions cannot activate the field label.
  const categoryField=category.closest("label");const categoryTitle=document.createElement("label");categoryTitle.textContent="Category";category.id="transaction-category-input";categoryTitle.htmlFor=category.id;categoryField.replaceChild(categoryTitle,categoryField.firstChild);const categoryContainer=document.createElement("div");categoryContainer.className="category-editor-field";categoryField.replaceWith(categoryContainer);categoryContainer.append(categoryTitle,categoryField.querySelector(".clearable-input"));
  const categoryAutocomplete=attachAutocomplete(category,"split",accounts,()=>account.value);
@@ -142,7 +142,8 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  warning.textContent=problem?"⚠ "+problem+" — you can save and fix it later.":"";
  category.setAttribute("aria-invalid",String(!!problem&&!splits));
  }
- category.addEventListener("input",showCategoryWarning);category.addEventListener("change",showCategoryWarning);
+ function applyIncomeDirection(){if(window.TransactionLookups.incomeCategory(category.value)&&accounts.find(a=>a.name===account.value)?.onBudget&&!splitCheck.checked)direction.value="in";}
+ category.addEventListener("input",showCategoryWarning);category.addEventListener("change",()=>{applyIncomeDirection();showCategoryWarning();});account.addEventListener("change",applyIncomeDirection);
  splitArea.addEventListener("input",showCategoryWarning);splitArea.addEventListener("change",showCategoryWarning);
  account.addEventListener("change",showCategoryWarning);
  payee.addEventListener("input",showCategoryWarning);
