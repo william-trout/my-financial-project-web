@@ -20,6 +20,7 @@ window.MFPRenderBudget=async function(){
  if(kind.startsWith("delete")&&!confirm("Delete "+item.name+"? Only unused categories can be deleted."))return;
  try{await window.MFPInstalledDatabase.saveBudgetCategory(kind,v);window.MFPRenderBudget();}catch(e){alert(e.message);}};
  head.append(btn("+ Group","Add category group",()=>action("addGroup")),btn("+ Subcategory","Add subcategory",()=>action("addCategory")),btn("▾","Expand all",()=>{collapsed.clear();localStorage.setItem("mfp-budget-collapsed","[]");window.MFPRenderBudget();}),btn("▸","Collapse all",()=>{collapsed=new Set((window._budgetCategoryGroups||[]).map(x=>String(x.id)));localStorage.setItem("mfp-budget-collapsed",JSON.stringify([...collapsed]));window.MFPRenderBudget();}),btn(showHidden?"Hide hidden":"Show hidden","Toggle hidden categories",()=>{showHidden=!showHidden;window.MFPRenderBudget();}));
+ const overview=document.createElement("div");overview.className="budget-month-overview";overview.style.cssText="display:flex;gap:8px;overflow-x:auto;margin:8px 0 12px";host.append(overview);
  const summary=document.createElement("div");summary.style.cssText="padding:8px 2px;font-size:13px";host.append(summary);
  const grid=document.createElement("div");grid.className="ag-theme-quartz financial-grid";grid.style.cssText="width:100%;height:min(66vh,650px);min-height:240px";host.append(grid);
  const note=document.createElement("p");note.className="note";note.textContent="Tap a Budgeted amount to edit. Group rows summarize their subcategories. Changes are saved to your local SQLite budget and can be undone.";host.append(note);
@@ -29,6 +30,16 @@ window.MFPRenderBudget=async function(){
  window._budgetCategoryGroups=catalog.groups;
  const months=[shift(currentMonth,-1),currentMonth,shift(currentMonth,1)];
  const monthMaps=await Promise.all(months.map(m=>db.loadBudgetMonth(m)));
+ const summaries=await db.loadBudgetSummary(months);
+ for(const m of months){
+  const data=summaries?.get(m)||{},card=document.createElement("section");card.style.cssText="flex:1 0 170px;min-width:170px;border:1px solid #ccd6e0;border-radius:9px;padding:10px;background:white";
+  const heading=document.createElement("strong");heading.textContent=new Date(m+"-01T12:00:00").toLocaleDateString("en-US",{month:"long",year:"numeric"});card.append(heading);
+  for(const [label,value] of [["Carryover",data.carryover],["Income",(Number(data.immediate)||0)+(Number(data.deferred_released)||0)],["Budgeted",data.budgeted],["Previous overspending",data.previous_overspending],["Available to Budget",data.available]]){
+   const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;gap:6px;margin-top:7px;font-size:12px"+(label==="Available to Budget"?";font-weight:700;border-top:1px solid #ccd6e0;padding-top:7px":"");
+   const left=document.createElement("span");left.textContent=label;const right=document.createElement("span");right.textContent=fmt(value);if(Number(value)<0)right.style.color="#b91c1c";else if(label==="Available to Budget")right.style.color="#16703c";row.append(left,right);card.append(row);
+  }overview.append(card);
+ }
+
  if(run!==serial)return;
  const groups=catalog.groups,byGroup=new Map(groups.map(g=>[String(g.id),[]]));
  for(const c of catalog.categories){const id=String(c.groupId);if(!byGroup.has(id))byGroup.set(id,[]);byGroup.get(id).push(c);}
