@@ -1,5 +1,8 @@
 name: Publish stable release
 on:
+  push:
+    branches: [main]
+    paths: ['release-request.json']
   workflow_dispatch:
     inputs:
       version:
@@ -34,6 +37,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            request=$(git show "$GITHUB_SHA:release-request.json")
+            VERSION=$(jq -er '.version | tostring' <<< "$request")
+            SCHEMA=$(jq -er '.schema | tostring' <<< "$request")
+            SOURCE=$(jq -er '.source' <<< "$request")
+          fi
           [[ "$VERSION" =~ ^[0-9]+$ && "$SCHEMA" =~ ^[0-9]+$ && "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
           git cat-file -e "$SOURCE^{commit}"
           git merge-base --is-ancestor "$SOURCE" HEAD
