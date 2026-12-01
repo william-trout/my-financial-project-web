@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#173a59">
 <title>My Financial Project</title>
-<link rel="stylesheet" href="css/styles.css?v=20261201-179">
+<link rel="stylesheet" href="css/styles.css?v=20261201-180">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/styles/ag-grid.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/styles/ag-theme-quartz.css">
 <style>
@@ -46,13 +46,13 @@ button.grid-icon-button[aria-label="Edit"]{border:0!important;background:transpa
 .financial-grid .ag-cell:focus-visible,.financial-grid .ag-cell-focus{outline:2px solid #1769aa!important;outline-offset:-2px}.grid-toolbar :focus-visible,.register-filter-panel :focus-visible{outline:2px solid #1769aa!important;outline-offset:2px}
 body:has(#transactionContext:not([hidden])){height:100dvh;display:flex;flex-direction:column;overflow:hidden}body:has(#transactionContext:not([hidden]))>header{flex:none}#transactionContext{flex:none;background:#173a59;color:white;padding:5px 12px 8px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:15px;font-weight:600}#transactionContext[hidden]{display:none!important}#contextAccount{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#contextBalance{white-space:nowrap;font-variant-numeric:tabular-nums}body:has(#transactionContext:not([hidden]))>main{flex:1;min-height:0;overflow-y:auto;overscroll-behavior-y:contain}body:has(#transactionContext:not([hidden]))>footer{display:none}body:has(#transactionContext:not([hidden])) #pageTitle{display:none!important}body:has(#transactionContext:not([hidden])) #pageText:not([hidden]){border:0!important;background:transparent!important;padding:4px 2px!important;margin:0 0 6px!important}body:has(#transactionContext:not([hidden])) #pageHeading{display:contents}
 body:has(#transactionContext:not([hidden]))>main{scrollbar-width:none}body:has(#transactionContext:not([hidden]))>main::-webkit-scrollbar{display:none}#transactionContext:not([hidden]){margin:0;padding:8px 12px;background:#e8eff5;color:#173a59;border-top:1px solid #a9bdce;border-bottom:1px solid #a9bdce;box-shadow:inset 0 1px 3px #173a591a}
-#transactionContext #back{flex:none;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;padding:0;margin:0;border:0;border-radius:50%;background:transparent;color:inherit;font-family:Arial,sans-serif;font-size:30px;font-weight:400;line-height:1;vertical-align:middle;align-self:center;cursor:pointer;box-shadow:none}#transactionContext #back:hover{background:#173a5912}#transactionContext #back:active{background:#173a5924}#transactionContext #back[hidden]{display:none!important}#contextAccount{flex:1}#transactionContext #back:focus,#transactionContext #back:focus-visible{outline:4px solid #f5b841;outline-offset:2px;border-color:#173a59}
+#transactionContext #back{flex:none;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;padding:0;margin:0;border:0;border-radius:50%;background:transparent;color:inherit;font-family:Arial,sans-serif;font-size:30px;font-weight:400;line-height:1;vertical-align:middle;align-self:center;cursor:pointer;box-shadow:none}#transactionContext #back:hover{background:#173a5912}#transactionContext #back:active{background:#173a5924}#transactionContext #back[hidden]{display:none!important}#transactionContext:not([hidden]){min-height:48px;height:auto;padding:4px 12px;align-items:center;gap:6px;font-size:16px;line-height:1.2}#transactionContext #back{width:36px;height:36px;min-height:36px;font-size:27px;line-height:1;align-self:center;flex-shrink:0}#transactionContext #contextAccount{display:flex;align-items:center;min-height:36px;font-size:16px;font-weight:700;line-height:1.2}#transactionContext #contextBalance{align-self:center;font-size:15px}#contextAccount{flex:1}#transactionContext #back:focus,#transactionContext #back:focus-visible{outline:4px solid #f5b841;outline-offset:2px;border-color:#173a59}
 body:has(#transactionContext:not([hidden]))>main{width:100%;max-width:none;margin:0;padding:8px 6px;box-sizing:border-box}body:has(#transactionContext:not([hidden])) #detail>.panel{display:contents}body:has(#transactionContext:not([hidden])) #accountContent{width:100%;min-width:0}body:has(#transactionContext:not([hidden])) #home>.panel{padding:6px;margin:0}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/dist/ag-grid-community.min.js" defer></script>
 </head>
 <body>
-<header style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><h1 style="font-size:clamp(12px,4.1vw,19px);white-space:nowrap;flex:1;min-width:0;margin:0">My Financial Project <small style="font-size:10px;font-weight:normal;white-space:nowrap">v179 · <span id="appBuild">JS pending</span> · <span id="dbBuild">DB —</span></small></h1><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header><div id="transactionContext"><button id="back" type="button" aria-label="Back to Home" title="Back to Home">←</button><span id="contextAccount"></span><span id="contextBalance"></span></div>
+<header style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><h1 style="font-size:clamp(12px,4.1vw,19px);white-space:nowrap;flex:1;min-width:0;margin:0">My Financial Project <small style="font-size:10px;font-weight:normal;white-space:nowrap">v180 · <span id="appBuild">JS pending</span> · <span id="dbBuild">DB —</span></small></h1><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header><div id="transactionContext"><button id="back" type="button" aria-label="Back to Home" title="Back to Home">←</button><span id="contextAccount"></span><span id="contextBalance"></span></div>
 <main>
 <section id="home">
 
@@ -104,9 +104,9 @@ document.addEventListener("keydown",function(e){
 </main>
 <footer>My Financial Project · Early prototype</footer>
 <script src="js/transaction-lookups.js?v=20261129-67" defer></script>
-<script src="js/transaction-editor.js?v=20261201-179" defer></script>
-<script src="js/local-database-install.js?v=20261201-179" defer></script>
-<script src="js/memory-diagnostics.js?v=20261201-179" defer></script>
-<script src="js/app.js?v=20261201-179" defer></script>
+<script src="js/transaction-editor.js?v=20261201-180" defer></script>
+<script src="js/local-database-install.js?v=20261201-180" defer></script>
+<script src="js/memory-diagnostics.js?v=20261201-180" defer></script>
+<script src="js/app.js?v=20261201-180" defer></script>
 </body>
 </html>
