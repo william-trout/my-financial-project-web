@@ -152,10 +152,20 @@ const transactions=rows("SELECT entity_id AS id,account_id,category_id,payee_id,
 return {payeeNames:[...new Set(payees.values())].filter(Boolean),categoryNames:[...new Set(categories.values())],visibleCategoryNames:[...categoryVisible],accounts:accounts.map(a=>({id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:Math.round((Number(byBalance.get(a.id))||0)*100)/100,rawBalance:Number(byBalance.get(a.id))||0})),transactions};
 }finally{db.close();}}
 // Read-only bounded query foundation; existing screens remain on legacy loader until migrated.
+// Reuse one read-only SQL.js connection across blocks. Close it before any database
+// replacement or mutation notification; never write through this connection.
+let blockReader=null,blockReaderPending=null;
+function closeBlockReader(){if(blockReader){blockReader.close();blockReader=null;}blockReaderPending=null;}
+async function getBlockReader(){
+ if(blockReader)return blockReader;
+ if(!blockReaderPending)blockReaderPending=(async()=>{const saved=await getFile();if(!saved)return null;const SQL=await sql();const db=new SQL.Database(new Uint8Array(saved));blockReader=db;return db;})().finally(()=>{blockReaderPending=null;});
+ return blockReaderPending;
+}
+window.addEventListener("mfp-database-installed",closeBlockReader);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)closeBlockReader();});
 async function queryTransactionBlock(options={}){
- const started=performance.now(),saved=await getFile();if(!saved)return {rows:[],total:0};
- const SQL=await sql(),db=new SQL.Database(new Uint8Array(saved));
- try{
+ const started=performance.now(),db=await getBlockReader();if(!db)return {rows:[],total:0};
+ {
  const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
  const where=["COALESCE(t.deleted,0)=0","COALESCE(a.deleted,0)=0"],args=[];
  if(options.accountId!=null){where.push("t.account_id=?");args.push(options.accountId);}
@@ -169,7 +179,7 @@ async function queryTransactionBlock(options={}){
  const rows=q("SELECT t.entity_id AS id,t.account_id,t.category_id,t.txn_date,t.amount_milliunits,t.cleared,t.accepted,t.target_account_id,t.transfer_transaction_id,a.name AS account,p.name AS payee"+from+" ORDER BY "+order+",t.entity_id LIMIT ? OFFSET ?",[...args,limit,offset]);
  window.MFPMemoryDiagnostics?.record("SQLite block",{rows:rows.length,total,offset,ms:Math.round(performance.now()-started)});
  return {rows,total};
- }finally{db.close();}
+ }
 }
 // Resolve linked transfers without relying on the full transaction array.
 async function locateTransaction(id,options={}){
