@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 177";
+document.getElementById("appBuild").textContent="JS 178";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -116,7 +116,7 @@ const heading=document.createElement("h3");heading.textContent=creating?"Add Acc
 }
 const categoryLabel=name=>{const c=window.TransactionLookups.findCategory(name||"");return c?c.key:(name||"");};
 const money=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(n);
-function setBackButton(destination){const button=document.getElementById("back");button.textContent="‹";button.title="Back to "+destination;button.setAttribute("aria-label","Back to "+destination);}
+function setBackButton(destination){const button=document.getElementById("back");button.textContent="←";button.title="Back to "+destination;button.setAttribute("aria-label","Back to "+destination);}
 const accountSectionsOpen={budget:true,offbudget:false,closed:false};
 function renderAccounts(){
  destroyGrids();
