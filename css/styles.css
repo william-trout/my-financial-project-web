@@ -226,3 +226,9 @@ button.editor-primary:focus,button.action-primary:focus,button.add-transaction:f
 
 /* Strong, unambiguous keyboard focus for account section toggles */
 .account-group > .account-closed-toggle:focus,.account-group > .account-closed-toggle:focus-visible{outline:4px solid #081b35!important;outline-offset:2px!important;border:2px solid #081b35!important;box-shadow:0 0 0 3px #f7b733!important;background:#d3e3f4!important}
+
+/* Do not reserve a toolbar row after its controls move into the AG Grid toolbar. */
+#detail:has(.register-tools) .register-tools:empty{display:none!important;margin:0!important;padding:0!important;min-height:0!important}
+/* Match the gap above the selection panel to the gap below it. */
+#detail:has(.register-tools) #accountContent>.selection-panel{margin-top:8px}
+#detail:has(.register-tools) #pageText[hidden]{display:none!important;margin:0!important;padding:0!important;border:0!important}
