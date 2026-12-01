@@ -218,3 +218,8 @@ button.editor-primary:focus,button.action-primary:focus,button.add-transaction:f
 .financial-grid{box-sizing:border-box;min-height:140px;min-width:0;overflow:hidden;}
 .financial-grid .ag-body-viewport{overflow-y:auto!important;overscroll-behavior:contain;scrollbar-gutter:stable;}
 .financial-grid .ag-body-horizontal-scroll-viewport{overflow-x:auto;}
+
+/* Account group accordion controls: consistent visible keyboard focus */
+.account-group > .account-closed-toggle{display:block;width:100%;min-height:44px;padding:10px 12px;text-align:left;font-weight:700;background:#e8eff5;color:#173852;border:1px solid #879caf;border-radius:7px;cursor:pointer}
+.account-group > .account-closed-toggle:focus,.account-group > .account-closed-toggle:focus-visible{outline:3px solid #1768ac;outline-offset:2px;border-color:#1768ac}
+.account-group > .account-closed-toggle[aria-expanded="true"]{border-color:#173852}
