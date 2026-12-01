@@ -28,7 +28,7 @@ function attachAutocomplete(input,kind,accounts=[],sourceAccount=()=>"",onPick=(
  return {valid:()=>kind!=="category"||!!lookup.findCategory(input.value),selected:()=>picked};
 }
 function makeClearable(input){if(input.dataset.clearable)return;input.dataset.clearable="true";const parent=input.parentNode;const wrap=document.createElement("span");wrap.className="clearable-input";parent.insertBefore(wrap,input);wrap.append(input);const button=document.createElement("button");button.type="button";button.className="clear-input-button";button.tabIndex=-1;button.textContent="×";button.setAttribute("aria-label","Clear "+(input.getAttribute("aria-label")||input.placeholder||"field"));wrap.append(button);const update=()=>{button.hidden=!input.value;};button.addEventListener("pointerdown",e=>e.preventDefault());button.onclick=()=>{input.value="";input.focus();input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));update();};input.addEventListener("input",update);input.addEventListener("change",update);update();}
-function openAmountCalculator(input){
+function openAmountCalculator(input,{allowNegative=false}={}){
  const existing=document.querySelector(".amount-calculator-overlay");if(existing)existing.remove();
  const backdrop=document.createElement("div");backdrop.className="amount-calculator-overlay";
  const panel=document.createElement("section");panel.className="amount-calculator";panel.setAttribute("role","dialog");panel.setAttribute("aria-modal","true");panel.setAttribute("aria-label","Amount calculator");
@@ -56,7 +56,7 @@ function openAmountCalculator(input){
  for(const key of ["C","⌫","÷","×","7","8","9","−","4","5","6","+","1","2","3","=","±","0","."]){const button=document.createElement("button");button.type="button";button.textContent=key;button.className="calculator-key"+(["+","−","×","÷","="].includes(key)?" calculator-operator":"");button.onclick=()=>press(key);grid.append(button);}
  function close(){backdrop.remove();input.focus();}
  const cancel=document.createElement("button");cancel.type="button";cancel.className="editor-secondary";cancel.textContent="Cancel";cancel.onclick=close;
- const ok=document.createElement("button");ok.type="button";ok.className="editor-primary";ok.textContent="OK";ok.onclick=()=>{if(operator!==null)press("=");const value=Number(current);if(invalid||!Number.isFinite(value)){display.textContent="Invalid calculation";return;}if(value<0){display.textContent="Use a positive amount";return;}const rounded=Math.round((value+Number.EPSILON)*100)/100;input.value=rounded.toFixed(2);input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));close();};
+ const ok=document.createElement("button");ok.type="button";ok.className="editor-primary";ok.textContent="OK";ok.onclick=()=>{if(operator!==null)press("=");const value=Number(current);if(invalid||!Number.isFinite(value)){display.textContent="Invalid calculation";return;}if(value<0&&!allowNegative){display.textContent="Use a positive amount";return;}const rounded=Math.round((value+Number.EPSILON)*100)/100;input.value=rounded.toFixed(2);input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));close();};
  actions.append(cancel,ok);
  backdrop.addEventListener("keydown",event=>{event.stopPropagation();if(event.key==="Escape"){event.preventDefault();close();}else if(event.key==="Enter"&&!event.target.matches("button")){event.preventDefault();ok.click();}else if(event.key==="Tab"){const buttons=[...panel.querySelectorAll("button")];if(event.shiftKey&&document.activeElement===buttons[0]){event.preventDefault();buttons.at(-1).focus();}else if(!event.shiftKey&&document.activeElement===buttons.at(-1)){event.preventDefault();buttons[0].focus();}}else if(event.key==="Backspace"){event.preventDefault();press("⌫");}else{const mapped=event.key==="*"?"×":event.key==="/"?"÷":event.key==="-"?"−":event.key; if((/^[0-9.+]$/.test(mapped))||["−","×","÷","="].includes(mapped)){event.preventDefault();press(mapped);}}});
  backdrop.addEventListener("pointerdown",event=>{if(event.target===backdrop)close();});
@@ -188,5 +188,5 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay,()=>{overlay.removeEventListener("keydown",onKey);restoreFocus();onCancel?.();});overlay.addEventListener("keydown",onKey);
  payee.focus();
 }
-return {open,attachAmountCalculator(input){makeClearable(input);addAmountCalculator(input);}};
+return {open,openAmountCalculator,attachAmountCalculator(input){makeClearable(input);addAmountCalculator(input);}};
 })();
