@@ -531,6 +531,37 @@ async function loadBudgetMonth(month){
   return new Map(rows.map(r=>[String(r.category_id),r]));
  }finally{db.close();}
 }
+async function saveBudgetAssignment(month,categoryId,amount){
+ if(!/^\\d{4}-\\d{2}$/.test(month)||!Number.isFinite(amount))throw Error("Invalid budget assignment");
+ const cents=Math.round(amount*100);
+ return commitWorkingCopy(db=>{
+  const read=(sql,args=[])=>{const st=db.prepare(sql),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
+  const budgets=read("PRAGMA table_info(monthly_budgets)").map(x=>x.name);
+  const alloc=read("PRAGMA table_info(monthly_allocations)").map(x=>x.name);
+  if(!budgets.includes("month")||!alloc.includes("budgeted_milliunits"))throw Error("Monthly budget schema not supported");
+  const m=month+"-01";
+  let budget=read("SELECT entity_id FROM monthly_budgets WHERE substr(month,1,7)=? LIMIT 1",[month])[0]?.entity_id;
+  if(!budget){
+   budget=crypto.randomUUID();
+   const data={entity_id:budget,month:m};
+   for(const col of read("PRAGMA table_info(monthly_budgets)"))if(col.notnull&&!col.dflt_value&&!(col.name in data)){
+    if(col.name==="budget_id")data[col.name]=budget;
+    else throw Error("Monthly budget requires additional field: "+col.name);
+   }
+   const cols=Object.keys(data);db.run("INSERT INTO monthly_budgets("+cols.join(",")+") VALUES ("+cols.map(()=>"?").join(",")+")",cols.map(k=>data[k]));
+  }
+  const prior=read("SELECT entity_id FROM monthly_allocations WHERE monthly_budget_id=? AND category_id=? LIMIT 1",[budget,categoryId])[0];
+  if(prior)db.run("UPDATE monthly_allocations SET budgeted_milliunits=? WHERE entity_id=?",[cents/100,prior.entity_id]);
+  else {
+   const data={entity_id:crypto.randomUUID(),monthly_budget_id:budget,category_id:categoryId,budgeted_milliunits:cents/100};
+   for(const col of read("PRAGMA table_info(monthly_allocations)"))if(col.notnull&&!col.dflt_value&&!(col.name in data)){
+    if(col.name==="overspending_handling")data[col.name]="AffectsBuffer";
+    else throw Error("Monthly allocation requires additional field: "+col.name);
+   }
+   const cols=Object.keys(data);db.run("INSERT INTO monthly_allocations("+cols.join(",")+") VALUES ("+cols.map(()=>"?").join(",")+")",cols.map(k=>data[k]));
+  }
+ }, "Budget "+month+" "+categoryId);
+}
 async function saveBudgetCategory(action,values){
  return commitWorkingCopy(db=>{
   const read=(q,a=[])=>{const st=db.prepare(q),out=[];try{st.bind(a);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
@@ -572,7 +603,7 @@ async function saveBudgetCategory(action,values){
   }
  },action+" "+(values.name||values.id||""));
 }
-window.MFPInstalledDatabase={loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
+window.MFPInstalledDatabase={saveBudgetAssignment,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
 window.addEventListener("mfp-database-installed",dailyOnOpen);document.addEventListener("DOMContentLoaded",dailyOnOpen);document.addEventListener("visibilitychange",()=>{if(!document.hidden)dailyOnOpen();});
 document.addEventListener("DOMContentLoaded",()=>{const pending=sessionStorage.getItem("mfp-pending-file");if(pending)setTimeout(()=>missingFile(pending),500);});
 window.MFPEnsureSettingsPanel=installPanel;
