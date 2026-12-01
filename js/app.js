@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 163";
+document.getElementById("appBuild").textContent="JS 164";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -166,7 +166,7 @@ async function saveTransaction(next,old){if(window.MFPRealData){await window.MFP
  else renderAllTransactions();
 }
 async function editTransaction(t=null,defaultAccount=null){if(window.MFPRealData&&t?.id){try{t=await window.MFPInstalledDatabase.getTransactionForEdit(t.id);defaultAccount=t.account;}catch(e){alert("Cannot edit transaction: "+e.message);return;}}if(window.MFPRealData&&t?.splitCounterpart){const parent=sampleTransactions.find(x=>x.id===t.splitParentId);if(!parent){alert("Original split transaction is unavailable.");return;}t=parent;defaultAccount=parent.account;}
- TransactionEditor.open({transaction:t,accounts:accountsInDisplayOrder(),transactions:window.MFPRealData?(t?[t]:[]):sampleTransactions,defaultAccount:defaultAccount||activeAccount?.name,onSave:saveTransaction,onDelete:window.MFPRealData?t=>window.MFPInstalledDatabase.ordinaryTransaction(null,t,true):null});
+ TransactionEditor.open({transaction:t,accounts:accountsInDisplayOrder(),transactions:window.MFPRealData?(t?[t]:[]):sampleTransactions,defaultAccount:defaultAccount||activeAccount?.name,onSave:saveTransaction,onDelete:window.MFPRealData?t=>window.MFPInstalledDatabase.deleteSelectedTransactions([t.id]):null});
 }
 const baseDate="2026-10-01";
 let activeAccount=null,selectedMonth="all";
@@ -515,6 +515,27 @@ undoMenuButton.onclick=async()=>{const previousFocus=document.activeElement;cons
 
 // Keyboard search uses the same controls and history as touch search.
 document.addEventListener("keydown",e=>{if(e.defaultPrevented||e.isComposing||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;const panel=document.querySelector("#accountContent .register-filter-panel");const trigger=document.querySelector('#accountContent .filter-toggle:not(.grid-add-button)');if(!panel||!trigger||!trigger.getClientRects().length)return;if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==="f"){e.preventDefault();if(panel.hidden){searchReturnGrid=!!document.activeElement?.closest(".financial-grid");trigger.click();panel.querySelector('input[type="search"],input[type="text"]')?.focus();}else{panel.querySelector(".search-panel-close")?.click();}}else if(e.key==="Escape"&&!panel.hidden){e.preventDefault();panel.querySelector(".search-panel-close")?.click();}});
+
+// Transaction shortcuts are handled at capture phase because AG Grid's own
+// keyboard suppression does not receive every Delete key on focused cells.
+document.addEventListener("keydown",e=>{
+ if(e.defaultPrevented||e.repeat||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||document.getElementById("detail")?.hidden||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;
+ const page=document.getElementById("pageTitle")?.textContent||"";
+ const grid=e.target?.closest?.(".financial-grid");
+ const activeRegister=!!grid&&grid._gridApi&&grid._gridApi.getFocusedCell();
+ const transactionPage=!!grid&&grid.dataset.gridKey!=="accounts"||/Transactions/.test(page)||!!activeAccount&&/^(?!Settings|Accounts)/.test(page);
+ if(e.key==="Insert"&&transactionPage){
+  if(e.target?.closest?.("input,textarea,select,[contenteditable=true],.register-filter-panel"))return;
+  e.preventDefault();e.stopImmediatePropagation();editTransaction(null,activeAccount?.name||null);return;
+ }
+ if(!["Delete","Del"].includes(e.key)||!activeRegister)return;
+ if(e.target?.closest?.("input,textarea,select,[contenteditable=true]"))return;
+ const api=grid._gridApi,cell=api.getFocusedCell(),row=cell&&api.getDisplayedRowAtIndex(cell.rowIndex),id=row?.data?.id;
+ if(id==null)return;
+ e.preventDefault();e.stopImmediatePropagation();
+ if(!confirm("Delete this transaction? You can undo the deletion."))return;
+ Promise.resolve(window.MFPRealData?window.MFPInstalledDatabase.deleteSelectedTransactions([id]):(sampleTransactions.splice(sampleTransactions.findIndex(t=>String(t.id)===String(id)),1),renderRegister())).then(()=>{if(window.MFPRealData){if(activeAccount)renderRegister();else renderAllTransactions();}}).catch(err=>alert("Delete failed: "+err.message));
+},true);
 
 // Escape navigates one application level, never out of the main menu.
 document.addEventListener("keydown",e=>{if(e.key!=="Escape"||e.defaultPrevented||e.isComposing||e.repeat||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;const panel=document.querySelector("#accountContent .register-filter-panel:not([hidden])");if(panel){e.preventDefault();panel.querySelector(".search-panel-close")?.click();return;}const detail=document.getElementById("detail");if(detail.hidden)return;e.preventDefault();const back=document.getElementById("back");back.click();},false);
