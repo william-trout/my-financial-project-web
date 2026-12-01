@@ -77,7 +77,15 @@ function makeGrid(parent,key,data,columns,sorter,searchButton,sortSelect){
  return null;
 }
 let transferHighlight=null;
-function jumpToTransfer(id){const t=sampleTransactions.find(t=>t.id===id);const a=t&&sampleAccounts.find(a=>a.name===t.account);if(!a){alert("Linked transaction is not available in a visible account.");return;}show("Accounts");showRegister(a);selectedMonth="all";transferHighlight=id;renderRegister();}
+async function jumpToTransfer(id){
+ try{
+ const located=window.MFPRealData?await window.MFPInstalledDatabase.locateTransaction(id,{sort:registerSort,month:"all"}):null;
+ const t=located||sampleTransactions.find(t=>t.id===id);
+ const a=t&&sampleAccounts.find(a=>a.id===t.account_id||a.name===t.account);
+ if(!a){alert("Linked transaction is not available in a visible account.");return;}
+ show("Accounts");showRegister(a);selectedMonth="all";registerSearch="";registerCategory="all";registerStatus="all";registerApproval="all";registerValidity="all";transferHighlight=id;renderRegister();
+ }catch(error){alert("Could not open linked transfer: "+error.message);}
+}
 function transactionGrid(parent,key,items,options={}){
  const rows=items.map(t=>({id:t.id,transferId:t.transferId||t.splitParentId,date:t.date,payee:t.payee,account:t.account,approved:!!t.approved,cleared:t.cleared===true||t.reconciled===true||t.reconciliation_id!=null,reconciled:t.reconciled===true||t.reconciliation_id!=null,invalidAccount:!sampleAccounts.some(a=>a.name===t.account),invalidCategory:TransactionLookups.categoryProblem(t,sampleAccounts),category:t.splitParentId?"Transfer : "+(sampleTransactions.find(p=>p.id===t.splitParentId)?.account||"Original account"):t.type==="transfer"?"Transfer : "+t.transferTo:(t.category?categoryLabel(t.category):sampleAccounts.find(a=>a.name===t.account)?.onBudget&&Number(t.amount)>0?"Income Available This Month":""),amount:t.amount,status:[!t.approved?"Needs approval":"",TransactionLookups.categoryProblem(t,sampleAccounts)||""].filter(Boolean).join(" · "),splitLines:(t.splits||[]).map(s=>({label:s.type==="transfer"?"Transfer : "+s.transferTo:categoryLabel(s.category),amount:s.amount,counterpartId:s.counterpartId||null})),splits:(t.splits||[]).map(s=>(s.type==="transfer"?"Transfer : "+s.transferTo:categoryLabel(s.category))+": "+money(s.amount)).join(" | "),balance:options.balances?.get(t.id)}));
  const lookup=id=>items.find(t=>t.id===id);
