@@ -203,7 +203,7 @@ async function queryGridBlock(options={}){
  if(options.month&&options.month!=="all"){where.push("substr(t.txn_date,1,7)=?");args.push(options.month);}
  if(options.id!=null){where.push("t.entity_id=?");args.push(options.id);}
  if(options.search){where.push("(LOWER(COALESCE(p.name,'')) LIKE ? OR LOWER(COALESCE(a.name,'')) LIKE ? OR LOWER(COALESCE(c.name,'')) LIKE ?)");const v="%"+String(options.search).toLowerCase()+"%";args.push(v,v,v);}
- if(options.category&&options.category!=="all"&&options.category!=="__invalid_categories__"){where.push("c.name=?");args.push(options.category.includes(" → ")?options.category.split(" → ").pop():options.category);}
+ if(options.category&&options.category!=="all"&&options.category!=="__invalid_categories__"){where.push("(CASE WHEN cg.name IS NOT NULL AND cg.name<>c.name THEN cg.name || ' → ' || c.name ELSE c.name END)=?");args.push(options.category);}
  if(options.approval==="approved")where.push("COALESCE(t.accepted,0)=1");
  if(options.approval==="unapproved")where.push("COALESCE(t.accepted,0)<>1");
  if(options.status&&options.status!=="all"){
