@@ -213,3 +213,8 @@ main:has(#detail:not([hidden]) .register-nav){max-width:none;width:100%;padding:
 .editor-split-line .amount-calculator-button,.amount-calculator-button{display:inline-flex;align-items:center;justify-content:center;padding:0;line-height:1;align-self:center}
 button.clear-input-button,.editor-split-line button.clear-input-button{border:0!important;background:transparent!important;box-shadow:none!important;outline:none!important;padding:0;min-width:24px;min-height:24px;border-radius:0}
 button.editor-primary:focus,button.action-primary:focus,button.add-transaction:focus,button:focus-visible:not(.clear-input-button){outline:3px solid #2376b9;outline-offset:3px}button.editor-primary:focus,button.action-primary:focus,button.add-transaction:focus{background:#245b83;box-shadow:inset 0 0 0 2px white}
+
+/* v143: keep AG Grid scrollbars inside their own clipped viewport. */
+.financial-grid{box-sizing:border-box;min-height:140px;min-width:0;overflow:hidden;}
+.financial-grid .ag-body-viewport{overflow-y:auto!important;overscroll-behavior:contain;scrollbar-gutter:stable;}
+.financial-grid .ag-body-horizontal-scroll-viewport{overflow-x:auto;}
