@@ -165,7 +165,7 @@ async function saveTransaction(next,old){if(window.MFPRealData){await window.MFP
  if(activeAccount){renderRegister();}
  else renderAllTransactions();
 }
-async function editTransaction(t=null,defaultAccount=null){if(window.MFPRealData&&t?.id){try{t=await window.MFPInstalledDatabase.getTransactionForEdit(t.id);defaultAccount=t.account;}catch(e){alert("Cannot edit transaction: "+e.message);return;}}if(window.MFPRealData&&t?.splitCounterpart){const parent=sampleTransactions.find(x=>x.id===t.splitParentId);if(!parent){alert("Original split transaction is unavailable.");return;}t=parent;defaultAccount=parent.account;}
+async async function editTransaction(t=null,defaultAccount=null){if(window.MFPRealData&&t?.id){try{t=await window.MFPInstalledDatabase.getTransactionForEdit(t.id);defaultAccount=t.account;}catch(e){alert("Cannot edit transaction: "+e.message);return;}}if(window.MFPRealData&&t?.splitCounterpart){const parent=sampleTransactions.find(x=>x.id===t.splitParentId);if(!parent){alert("Original split transaction is unavailable.");return;}t=parent;defaultAccount=parent.account;}
  TransactionEditor.open({transaction:t,accounts:accountsInDisplayOrder(),transactions:window.MFPRealData?(t?[t]:[]):sampleTransactions,defaultAccount:defaultAccount||activeAccount?.name,onSave:saveTransaction,onDelete:window.MFPRealData?t=>window.MFPInstalledDatabase.ordinaryTransaction(null,t,true):null});
 }
 const baseDate="2026-10-01";
