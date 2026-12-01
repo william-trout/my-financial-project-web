@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 159";
+document.getElementById("appBuild").textContent="JS 160";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -462,6 +462,13 @@ Settings:"Local data, encrypted backups, and preferences will appear here."
 };
 let pageFocusRequest=0;
 function focusPageFirst(){const request=++pageFocusRequest;requestAnimationFrame(()=>{if(request!==pageFocusRequest||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;const detail=document.getElementById("detail");if(detail.hidden)return;const first=[...detail.querySelectorAll("button,input,select,textarea,a[href],[tabindex],.financial-grid")].find(x=>!x.disabled&&x.getClientRects().length&&!x.closest("[hidden]")&&(x.matches(".financial-grid")?!!x._focusVisibleRow:x.tabIndex>=0&&!x.closest(".financial-grid")));if(first?._focusVisibleRow)first._focusVisibleRow();else first?.focus({preventScroll:true});});}
+function arrangeSettingsAccordions(){
+ const host=document.getElementById("accountContent");if(!host||document.getElementById("pageTitle")?.textContent!=="Settings")return;
+ const configs=[["local-database-setup","Load Budget"],["backup-recovery-settings","Backup & Recovery"],["memory-diagnostics","Memory Diagnostics"]];
+ for(const [id,title] of configs){const section=host.querySelector("#"+id);if(!section||section.closest("details.mfp-settings-accordion"))continue;const details=document.createElement("details");details.className="mfp-settings-accordion";details.style.cssText="border:1px solid #b9c7d5;border-radius:9px;margin:8px 0;background:var(--panel-bg,#fff);overflow:hidden";const summary=document.createElement("summary");summary.textContent=title;summary.style.cssText="padding:14px 16px;font-weight:700;cursor:pointer;min-height:20px";details.append(summary);section.before(details);details.append(section);section.style.margin="0";section.querySelector("h3")?.remove();details.addEventListener("toggle",()=>{if(details.open){for(const other of host.querySelectorAll("details.mfp-settings-accordion"))if(other!==details)other.open=false;}});}
+}
+const settingsAccordionObserver=new MutationObserver(()=>arrangeSettingsAccordions());
+settingsAccordionObserver.observe(document.getElementById("accountContent"),{childList:true,subtree:false});
 function show(page,fromHistory=false){const same=!!page&&!document.getElementById("detail").hidden&&document.getElementById("pageTitle").textContent===page;destroyGrids(same);if(!fromHistory)history.pushState({screen:page||"home"},"",page?"#"+encodeURIComponent(page):location.pathname+location.search);
 const home=!page;
 document.getElementById("home").hidden=!home;
