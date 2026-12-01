@@ -8,5 +8,10 @@
     "schema": 2,
     "commit": "f86dfb829b010de1f25e03103c37dff6eae479ad",
     "path": "releases/v133/"
+  },
+  "138": {
+    "schema": 3,
+    "commit": "102d997ca91691e2d751bc9c8cd12ab9f67cdee2",
+    "path": "releases/v138/"
   }
 }
