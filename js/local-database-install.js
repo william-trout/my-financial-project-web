@@ -216,6 +216,7 @@ async function queryGridBlock(options={}){
  const order=({"date-asc":"t.txn_date ASC","date-desc":"t.txn_date DESC","amount-asc":"t.amount_milliunits ASC","amount-desc":"t.amount_milliunits DESC","payee-asc":"p.name COLLATE NOCASE ASC","payee-desc":"p.name COLLATE NOCASE DESC"})[options.sort]||"t.txn_date DESC";
  const from=" FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=t.category_id LEFT JOIN category_groups cg ON cg.entity_id=c.group_id WHERE "+where.join(" AND ");
  const total=q("SELECT COUNT(*) AS n"+from,args)[0]?.n||0;
+ if(options.idsOnly)return {ids:q("SELECT t.entity_id AS id"+from+" ORDER BY "+order+",t.entity_id",args).map(x=>String(x.id)),total};
  const limit=Math.max(1,Math.min(100,Number(options.limit)||100)),offset=Math.max(0,Number(options.offset)||0);
  const raw=q("SELECT t.entity_id AS id,t.account_id,t.category_id,t.txn_date AS date,t.amount_milliunits AS amount,t.cleared,t.accepted,t.target_account_id,t.transfer_transaction_id AS transferId,a.name AS account,a.on_budget AS onBudget,p.name AS payee,c.name AS category,CASE WHEN cg.name IS NOT NULL AND cg.name<>c.name THEN cg.name || ' → ' || c.name ELSE c.name END AS fullCategory"+from+" ORDER BY "+order+",t.entity_id LIMIT ? OFFSET ?",[...args,limit,offset]);
  const accountNames=new Map(q("SELECT entity_id,name FROM accounts").map(x=>[x.entity_id,x.name]));
