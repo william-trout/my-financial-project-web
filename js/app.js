@@ -538,7 +538,7 @@ function renderAllTransactions(){
 const descriptions={
 Accounts:"Account balances and individual account transaction registers will appear here.",
 Transactions:"Search, add, and manage transactions here.",
-Budget:"Category budgeting and monthly carryover will appear here.",
+Budget:"Monthly category balances and category maintenance.",
 Import:"Import tools for Empower and YNAB will appear here.",
 Reports:"Monthly summaries and reports will appear here.",
 Settings:"Local data, encrypted backups, and preferences will appear here."
@@ -653,7 +653,7 @@ const home=!page;
 document.getElementById("home").hidden=!home;
 document.getElementById("detail").hidden=home;
 if(home)requestAnimationFrame(()=>{if(!document.getElementById("home").hidden)window.focusMainMenuFirst?.();});
-if(!home){document.getElementById("pageTitle").classList.remove("account-register-title");document.getElementById("pageText").hidden=false;document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":page==="Transactions"?"":descriptions[page]||"";document.getElementById("pageText").hidden=!document.getElementById("pageText").textContent.trim();document.getElementById("pageText").style.display=document.getElementById("pageText").hidden?"none":"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();if(page==="Categories")renderCategories();if(page==="Budget")renderBudget();setBackButton("Home");document.getElementById("back").onclick=()=>show(null);if(!same||!refreshGridState.size)focusPageFirst();}
+if(!home){document.getElementById("pageTitle").classList.remove("account-register-title");document.getElementById("pageText").hidden=false;document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":page==="Transactions"?"":descriptions[page]||"";document.getElementById("pageText").hidden=!document.getElementById("pageText").textContent.trim();document.getElementById("pageText").style.display=document.getElementById("pageText").hidden?"none":"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();if(page==="Categories")renderCategories();if(page==="Budget")renderBudget();if(page==="Settings"){window.MFPEnsureSettingsPanel?.();requestAnimationFrame(()=>{window.MFPEnsureSettingsPanel?.();arrangeSettingsAccordions();});}setBackButton("Home");document.getElementById("back").onclick=()=>show(null);if(!same||!refreshGridState.size)focusPageFirst();}
 }
 document.querySelectorAll("[data-page]").forEach(button=>button.addEventListener("click",()=>show(button.dataset.page)));
 
