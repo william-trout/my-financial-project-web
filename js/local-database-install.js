@@ -326,7 +326,7 @@ if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation fail
 }
 if(linked)throw Error("Converting a transfer to an ordinary transaction is not enabled yet.");
 if(next.type==="transfer"||next.transferTo||next.splits?.length)throw Error("Transfers and splits are not enabled yet.");
-const acct=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.account])[0];if(!acct||row&&row.account_id!==acct.entity_id)throw Error("Account not found or account move not enabled.");
+const acct=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.account])[0];if(!acct)throw Error("Account not found.");
 if(!Number.isFinite(next.amount)||!next.payee.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(next.date))throw Error("Invalid transaction.");
 if(q("SELECT 1 FROM accounts WHERE lower(name)=lower(?)",[next.payee]).length)throw Error("Transfers are not enabled yet.");
 let p=q("SELECT * FROM payees WHERE lower(name)=lower(?)",[next.payee]).find(p=>!p.deleted);if(!p){p={entity_id:id("payees"),name:next.payee,deleted:0,hidden:0};insert("payees",p);}
