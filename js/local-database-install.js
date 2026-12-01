@@ -171,6 +171,28 @@ async function queryTransactionBlock(options={}){
  return {rows,total};
  }finally{db.close();}
 }
+// Resolve linked transfers without relying on the full transaction array.
+async function locateTransaction(id,options={}){
+ if(id==null)throw Error("A transaction ID is required.");
+ const saved=await getFile();if(!saved)return null;
+ const SQL=await sql(),db=new SQL.Database(new Uint8Array(saved));
+ try{
+ const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const result=[];while(st.step())result.push(st.getAsObject());return result;}finally{st.free();}};
+ const rows=q("SELECT t.entity_id AS id,t.account_id,a.name AS account,t.txn_date AS date,t.amount_milliunits AS amount,t.transfer_transaction_id AS transferId,t.target_account_id AS targetAccountId FROM transactions t JOIN accounts a ON a.entity_id=t.account_id WHERE t.entity_id=? AND COALESCE(t.deleted,0)=0 AND COALESCE(a.deleted,0)=0",[id]);
+ if(!rows.length)return null;
+ const row=rows[0];
+ const sort=options.sort||"date-asc",asc=!sort.endsWith("-desc");
+ const parts=sort.split("-"),field=parts[0];
+ const col={date:"t.txn_date",amount:"t.amount_milliunits",payee:"COALESCE(p.name,'')"}[field]||"t.txn_date";
+ const joined=field==="payee"?" LEFT JOIN payees p ON p.entity_id=t.payee_id":"";
+ const current=q("SELECT "+col+" AS v FROM transactions t"+joined+" WHERE t.entity_id=?",[id])[0].v;
+ const month=options.month&&options.month!=="all"?options.month:null;
+ const args=[row.account_id,...(month?[month]:[]),current,current,id];
+ const before="SELECT COUNT(*) AS n FROM transactions t"+joined+" WHERE t.account_id=? AND COALESCE(t.deleted,0)=0"+(month?" AND substr(t.txn_date,1,7)=?":"")+" AND ("+col+(asc?" < ? OR (":" > ? OR (")+col+" = ? AND t.entity_id < ?))";
+ row.index=q(before,args)[0].n;
+ return row;
+ }finally{db.close();}
+}
 function ordinaryTransaction(next,old,remove=false){if(remove)return deleteSelectedTransactions([old.id]);return commitWorkingCopy(db=>{
 const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
 const cols=t=>q("PRAGMA table_info("+t+")");
@@ -329,7 +351,7 @@ db.run("CREATE TABLE IF NOT EXISTS mfp_closed_accounts (account_id TEXT PRIMARY 
 const wasClosed=query("SELECT 1 FROM mfp_closed_accounts WHERE account_id=?",[account.id]).length>0||!!current.hidden;
 if(values.closed&&!wasClosed){const balance=query("SELECT COALESCE(SUM(amount_milliunits),0) AS balance FROM transactions WHERE account_id=? AND COALESCE(deleted,0)=0",[account.id])[0].balance;if(Math.round(Number(balance)*100)!==0)throw Error("An account can only be closed when its balance is exactly $0.00.");db.run("INSERT INTO mfp_closed_accounts(account_id) VALUES (?)",[account.id]);}
 if(!values.closed&&wasClosed){db.run("DELETE FROM mfp_closed_accounts WHERE account_id=?",[account.id]);db.run("UPDATE accounts SET hidden=0 WHERE entity_id=?",[account.id]);}if((!!current.on_budget!==values.onBudget||String(current.account_type||"other").toLowerCase()!==values.type)&&query("SELECT 1 FROM transactions WHERE COALESCE(deleted,0)=0 AND (account_id=? OR target_account_id=?) LIMIT 1",[account.id,account.id]).length)throw Error("Account type and budget status cannot be changed for an account with transactions.");db.run("UPDATE accounts SET name=?,account_type=?,on_budget=? WHERE entity_id=?",[name,String(current.account_type||"other").toLowerCase()===values.type?current.account_type:values.type,Number(values.onBudget),account.id]);db.run("UPDATE accounts SET "+noteColumn+"=? WHERE entity_id=?",[values.note||"",account.id]);}else{if(values.closed)throw Error("Create the account first, then close it.");if(values.balance!==0)throw Error("Use a zero beginning balance for now; opening balance transactions will be enabled with transaction maintenance.");const columns=query("PRAGMA table_info(accounts)",[]);const idColumn=columns.find(c=>c.name==="entity_id");const id=/INT/i.test(idColumn?.type||"")?query("SELECT COALESCE(MAX(entity_id),0)+1 AS id FROM accounts",[])[0].id:crypto.randomUUID();const data={entity_id:id,name,account_type:values.type,on_budget:Number(values.onBudget),deleted:0,hidden:0,[noteColumn]:values.note||""};const keys=Object.keys(data).filter(k=>columns.some(c=>c.name===k));db.run("INSERT INTO accounts ("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>data[k]));}const check=query("PRAGMA foreign_key_check",[]);if(check.length)throw Error("Foreign key validation failed; no changes saved.");},account?"Edit account: "+account.name:"Add account: "+values.name,{...context(),screen:"Accounts"});}
-window.MFPInstalledDatabase={queryTransactionBlock,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
+window.MFPInstalledDatabase={queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
 window.addEventListener("mfp-database-installed",dailyOnOpen);document.addEventListener("DOMContentLoaded",dailyOnOpen);document.addEventListener("visibilitychange",()=>{if(!document.hidden)dailyOnOpen();});
 document.addEventListener("DOMContentLoaded",()=>{const pending=sessionStorage.getItem("mfp-pending-file");if(pending)setTimeout(()=>missingFile(pending),500);});
 const observer=new MutationObserver(()=>installPanel());document.addEventListener("DOMContentLoaded",()=>{observer.observe(document.getElementById("detail"),{subtree:true,childList:true,characterData:true});installPanel();});
