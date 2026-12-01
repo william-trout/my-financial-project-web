@@ -409,7 +409,7 @@ function renderSqlTransactions(key){
    summary.replaceChildren();summary.hidden=!active;
    if(active){addText(summary,"span","","Filtered: "+filtered.toLocaleString()+" of "+total.toLocaleString()+" transactions — "+criteria.join(" · "));const clear=addText(summary,"button","filter-clear","Clear filters");clear.type="button";clear.onclick=()=>{
     search.value="";month.value="all";category.value="all";bank.value="all";approval.value="all";
-    if(!register){allAccountFilter=null;for(const checkbox of accounts.querySelectorAll("input[type=checkbox]"))checkbox.checked=true;}
+    if(!register){allAccountFilter=null;for(const checkbox of accounts.querySelectorAll("input[type=checkbox]"))checkbox.checked=!!sampleAccounts.find(a=>a.name===checkbox.closest("label")?.textContent?.trim()&&!a.closed);}
     apply();
    };}
   }).catch(err=>console.warn("Transaction filter summary unavailable",err));
