@@ -17,7 +17,7 @@ window.MFPRenderBudget=async function(){
  if(kind.startsWith("delete")&&!confirm("Delete "+item.name+"? Only unused categories can be deleted."))return;
  try{await window.MFPInstalledDatabase.saveBudgetCategory(kind,v);window.MFPRenderBudget();}catch(e){alert(e.message);}};
  const summary=document.createElement("div");summary.style.cssText="padding:8px 2px;font-size:13px";host.append(summary);summary.textContent="Loading budget…";summary.setAttribute("role","status");
- const grid=document.createElement("div");grid.className="ag-theme-quartz financial-grid";grid.style.cssText="width:100%;height:calc(100dvh - 65px);min-height:120px;margin:0";host.append(grid);
+ const grid=document.createElement("div");grid.className="ag-theme-quartz financial-grid budget-screen-grid";grid.style.cssText="width:100%;height:calc(100dvh - 65px);min-height:120px;margin:0";host.append(grid);
  try{
  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
  const db=window.MFPInstalledDatabase;if(!db){summary.textContent="Load a budget in Settings first.";return;}
