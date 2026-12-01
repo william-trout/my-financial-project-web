@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 182";
+document.getElementById("appBuild").textContent="JS 183";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -374,7 +374,7 @@ function renderSqlTransactions(key){
  if(!register)activeAccount=null;
  const container=document.getElementById("accountContent");container.replaceChildren();
  const title=document.getElementById("pageTitle");title.textContent=register?account.name:"Transactions";title.classList.toggle("account-register-title",register);if(register)addText(title,"span","account-header-balance",money(account.balance));
- document.getElementById("pageText").textContent=register?(account.note||""):"All accounts";
+ const pageNote=document.getElementById("pageText");pageNote.textContent=register?(account.note||"").trim():"";pageNote.hidden=!pageNote.textContent;pageNote.style.display=pageNote.hidden?"none":"";
  const controls=addText(container,"div","register-tools","");
  const filterButton=addText(controls,"button","filter-toggle","");filterButton.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg>';filterButton.type="button";filterButton.title="Search filters";filterButton.setAttribute("aria-label","Search filters");
  const sort=document.createElement("select");sort.setAttribute("aria-label","Sort transactions");
@@ -572,7 +572,7 @@ const home=!page;
 document.getElementById("home").hidden=!home;
 document.getElementById("detail").hidden=home;
 if(home)requestAnimationFrame(()=>{if(!document.getElementById("home").hidden)window.focusMainMenuFirst?.();});
-if(!home){document.getElementById("pageTitle").classList.remove("account-register-title");document.getElementById("pageText").hidden=false;document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":descriptions[page]||"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();setBackButton("Home");document.getElementById("back").onclick=()=>show(null);if(!same||!refreshGridState.size)focusPageFirst();}
+if(!home){document.getElementById("pageTitle").classList.remove("account-register-title");document.getElementById("pageText").hidden=false;document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":page==="Transactions"?"":descriptions[page]||"";document.getElementById("pageText").hidden=!document.getElementById("pageText").textContent.trim();document.getElementById("pageText").style.display=document.getElementById("pageText").hidden?"none":"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();setBackButton("Home");document.getElementById("back").onclick=()=>show(null);if(!same||!refreshGridState.size)focusPageFirst();}
 }
 document.querySelectorAll("[data-page]").forEach(button=>button.addEventListener("click",()=>show(button.dataset.page)));
 
