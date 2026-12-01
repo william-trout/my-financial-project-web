@@ -125,7 +125,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  category.required=false;
  if(form.querySelector(".category-warning"))showCategoryWarning();
  }
- splitCheck.onchange=updateRequirements;account.onchange=()=>{updateDirection(true);updateRequirements();};
+ splitCheck.onchange=()=>{updateRequirements();if(splitCheck.checked&&!splitArea.querySelector('.editor-split-line'))splitLine().querySelector('input[aria-label="Split category or account"]').focus();};account.onchange=()=>{updateDirection(true);updateRequirements();};
  payee.addEventListener("input",updateRequirements);payee.addEventListener("change",updateRequirements);
  updateRequirements();
  const error=document.createElement("p");error.className="editor-error";error.setAttribute("role","alert");form.append(error);
