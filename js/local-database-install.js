@@ -122,11 +122,44 @@ const cancel=document.createElement("button"),go=document.createElement("button"
 let resolve;const consent=new Promise(r=>resolve=r);let started=false;function decline(){if(started)return;d.close();d.remove();resolve(false);}cancel.onclick=decline;d.addEventListener("cancel",e=>{e.preventDefault();decline();});go.onclick=()=>{started=true;cancel.disabled=go.disabled=true;status.textContent="Upgrading…";resolve(true);};d.showModal();go.focus();
 return {consent,step:async i=>{rows[i].textContent="✓ "+labels[i];rows[i].style.color="#18743a";await new Promise(r=>setTimeout(r,40));},finish:async error=>{h.textContent=error?"Database upgrade unsuccessful":"Database upgrade completed";status.textContent=error?"Upgrade stopped: "+error.message+". The upgrade did not replace your working database.":"Database schema "+SCHEMA+" is active. Your recovery copy has been preserved.";cancel.hidden=true;go.disabled=false;go.textContent="OK";await new Promise(r=>{go.onclick=()=>{d.close();d.remove();r();};go.focus();});}};
 }
+// Discover only deployed, schema-compatible snapshots. Never guess a rollback URL.
+async function findCompatibleRelease(schema){
+ const root="/my-financial-project-web/";
+ const [registryResponse,foldersResponse]=await Promise.all([
+   fetch(root+"release-registry.json",{cache:"no-store"}),
+   fetch("https://api.github.com/repos/william-trout/my-financial-project-web/contents/releases",{cache:"no-store"})
+ ]);
+ if(!registryResponse.ok||!foldersResponse.ok)throw Error("Could not verify available releases");
+ const registry=await registryResponse.json(),folders=await foldersResponse.json();
+ if(!Array.isArray(folders))throw Error("Release folder listing unavailable");
+ const present=new Set(folders.filter(f=>f.type==="dir"&&/^v[0-9]+$/.test(f.name)).map(f=>f.name));
+ const current=Number(currentAppVersion().split("-").pop());
+ const candidates=Object.entries(registry).filter(([v,meta])=>
+   /^[0-9]+$/.test(v)&&Number(v)<current&&Number(meta.schema)===schema&&
+   meta.path==="releases/v"+v+"/"&&present.has("v"+v)
+ ).sort((a,b)=>Number(b[0])-Number(a[0]));
+ for(const [v] of candidates){
+   const url=root+"releases/v"+v+"/";
+   try{const response=await fetch(url+"index.html",{method:"GET",cache:"no-store"});
+     if(response.ok)return {version:v,url};
+   }catch(_){}
+ }
+ throw Error("No verified release folder supports database schema "+schema);
+}
+async function fallbackToCompatibleRelease(schema){
+ try{
+   const release=await findCompatibleRelease(schema);
+   if(confirm("Open release v"+release.version+" for database schema "+schema+"? Your database will not be changed.")){
+     location.replace(release.url);return true;
+   }
+ }catch(error){alert("Your original database remains unchanged. Automatic fallback unavailable: "+error.message);}
+ return false;
+}
 async function upgradeSchema(){return queued(async()=>{const snapshot=await journalSnapshot();if(!snapshot.bytes){schemaLabel("—");return null;}const old=await schemaVersion(snapshot.bytes);schemaLabel(old||1);if(old===SCHEMA)return snapshot.bytes;if(old!==2)throw Error("Unsupported database schema "+old);
-const popup=upgradeDialog(old);if(!await popup.consent){location.replace("/my-financial-project-web/releases/v133/");return null;}try{const before=await inspect(snapshot.bytes);await popup.step(0);const SQL=await sql(),db=new SQL.Database(new Uint8Array(snapshot.bytes));let next;try{db.run("BEGIN");db.run("CREATE TABLE IF NOT EXISTS schema_upgrade_history (schema_version INTEGER PRIMARY KEY, previous_schema INTEGER, app_version INTEGER NOT NULL, js_version INTEGER NOT NULL, upgraded_at TEXT NOT NULL, database_id TEXT NOT NULL, previous_database_id TEXT, description TEXT NOT NULL, verification TEXT NOT NULL)");const id=db.exec("SELECT database_id FROM schema_upgrade_history WHERE schema_version=2")[0].values[0][0];db.run(SCHEMA3_SQL);db.exec("SELECT COUNT(*) FROM mfp_budget_reconciliation");db.run("INSERT INTO schema_upgrade_history VALUES (3,2,134,134,?,?,?,?,?)",[new Date().toISOString(),crypto.randomUUID(),id,"Live financial views; provisional budget reconciliation","Integrity and source table comparison"]);db.run("PRAGMA user_version=3");db.run("COMMIT");next=db.export();}finally{db.close();}
+const popup=upgradeDialog(old);if(!await popup.consent){await fallbackToCompatibleRelease(old);return null;}try{const before=await inspect(snapshot.bytes);await popup.step(0);const SQL=await sql(),db=new SQL.Database(new Uint8Array(snapshot.bytes));let next;try{db.run("BEGIN");db.run("CREATE TABLE IF NOT EXISTS schema_upgrade_history (schema_version INTEGER PRIMARY KEY, previous_schema INTEGER, app_version INTEGER NOT NULL, js_version INTEGER NOT NULL, upgraded_at TEXT NOT NULL, database_id TEXT NOT NULL, previous_database_id TEXT, description TEXT NOT NULL, verification TEXT NOT NULL)");const id=db.exec("SELECT database_id FROM schema_upgrade_history WHERE schema_version=2")[0].values[0][0];db.run(SCHEMA3_SQL);db.exec("SELECT COUNT(*) FROM mfp_budget_reconciliation");db.run("INSERT INTO schema_upgrade_history VALUES (3,2,134,134,?,?,?,?,?)",[new Date().toISOString(),crypto.randomUUID(),id,"Live financial views; provisional budget reconciliation","Integrity and source table comparison"]);db.run("PRAGMA user_version=3");db.run("COMMIT");next=db.export();}finally{db.close();}
 await popup.step(1);const after=await inspect(next);await popup.step(2);if(JSON.stringify(before)!==JSON.stringify(after))throw Error("Upgrade changed record counts");
 const a=new SQL.Database(new Uint8Array(snapshot.bytes)),b=new SQL.Database(next);try{for(const [name] of a.exec("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")[0].values){const q='SELECT * FROM "'+name.replace(/"/g,'""')+'"';if(name==="schema_upgrade_history"){if(JSON.stringify(a.exec(q))!==JSON.stringify(b.exec(q+" WHERE schema_version<=2")))throw Error("Upgrade changed prior history");continue;}if(JSON.stringify(a.exec(q))!==JSON.stringify(b.exec(q)))throw Error("Upgrade changed "+name);}}finally{a.close();b.close();}
-await popup.step(3);await persistJournal(snapshot,next,{revision:crypto.randomUUID(),undo:[],redo:[]},2);schemaLabel(SCHEMA);await popup.step(4);await popup.finish();return next;}catch(error){await popup.finish(error);throw error;}});}
+await popup.step(3);await persistJournal(snapshot,next,{revision:crypto.randomUUID(),undo:[],redo:[]},2);schemaLabel(SCHEMA);await popup.step(4);await popup.finish();return next;}catch(error){await popup.finish(error);await fallbackToCompatibleRelease(old);throw error;}});
 
 async function loadRecords(candidate,options={}){const saved=candidate||await upgradeSchema();if(!saved)return null;const SQL=await sql();const db=new SQL.Database(new Uint8Array(saved));try{
 const rows=q=>{const st=db.prepare(q),out=[];try{while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
