@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 155";
+document.getElementById("appBuild").textContent="JS 156";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -325,20 +325,20 @@ function renderSqlTransactions(key){
  const register=key==="register",account=register?activeAccount:null;
  if(!register)activeAccount=null;
  const container=document.getElementById("accountContent");container.replaceChildren();
- document.getElementById("pageTitle").textContent=register?account.name:"Transactions";
+ const title=document.getElementById("pageTitle");title.textContent=register?account.name:"Transactions";title.classList.toggle("account-register-title",register);if(register)addText(title,"span","account-header-balance",money(account.balance));
  document.getElementById("pageText").textContent=register?(account.note||""):"All accounts";
  const controls=addText(container,"div","register-tools","");
- const filterButton=addText(controls,"button","filter-toggle","🔍");filterButton.type="button";filterButton.title="Search filters";filterButton.setAttribute("aria-label","Search filters");
+ const filterButton=addText(controls,"button","filter-toggle","");filterButton.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg>';filterButton.type="button";filterButton.title="Search filters";filterButton.setAttribute("aria-label","Search filters");
  const sort=document.createElement("select");sort.setAttribute("aria-label","Sort transactions");
  for(const [v,label] of [["date-asc","Date: oldest first"],["date-desc","Date: newest first"],["amount-asc","Amount: low to high"],["amount-desc","Amount: high to low"],["payee-asc","Payee: A to Z"],["payee-desc","Payee: Z to A"]])sort.add(new Option(label,v));
- sort.value=register?registerSort:allSort;controls.append(sort);
+ sort.value=register?registerSort:allSort;sort.style.maxWidth="170px";controls.append(sort);
  const filterPanel=document.createElement("section");filterPanel.className="register-filter-panel";filterPanel.setAttribute("aria-label","Search");filterPanel.hidden=true;controls.after(filterPanel);
  const header=addText(filterPanel,"div","search-panel-header","");addText(header,"strong","","Search");const close=addText(header,"button","search-panel-close","×");
  const filters={search:register?registerSearch:allSearch,month:register?selectedMonth:"all",category:register?registerCategory:allCategory,status:register?registerStatus:allStatus,approval:register?registerApproval:allApproval,accountIds:null};
  function field(label,control){const wrap=addText(filterPanel,"label","filter-field","");addText(wrap,"span","",label);wrap.append(control);return control;}
  const search=document.createElement("input");search.type="search";search.value=filters.search;search.placeholder="Payee, account, category…";field("Search transactions",search);
  const month=document.createElement("select");month.add(new Option("All months","all"));const now=new Date();for(let i=0;i<360;i++){const d=new Date(now.getFullYear(),now.getMonth()-i,1);const value=d.toISOString().slice(0,7);month.add(new Option(value,value));}month.value=filters.month;field("Month",month);
- const category=document.createElement("select");category.add(new Option("All categories","all"));for(const c of TransactionLookups.visibleCategoryNames||[])category.add(new Option(c,c));category.value=filters.category;field("Category",category);
+ const category=document.createElement("select");category.add(new Option("All categories","all"));for(const c of TransactionLookups.categoryMatches(""))category.add(new Option(c.name,c.key));category.value=filters.category;field("Category",category);
  const bank=document.createElement("select");for(const [v,t] of [["all","All bank statuses"],["uncleared","Uncleared"],["cleared","Cleared"],["reconciled","Reconciled"],["cleared-or-reconciled","Cleared or reconciled"]])bank.add(new Option(t,v));bank.value=filters.status;field("Bank status",bank);
  const approval=document.createElement("select");for(const [v,t] of [["all","All approval statuses"],["approved","Approved"],["unapproved","Needs approval"]])approval.add(new Option(t,v));approval.value=filters.approval;field("Approval",approval);
  const accounts=document.createElement("div");if(!register){const wrap=addText(filterPanel,"div","filter-field","");addText(wrap,"span","","Accounts");wrap.append(accounts);const checks=[];const active=sampleAccounts.filter(a=>!a.closed),closed=sampleAccounts.filter(a=>a.closed);const addAccount=(a,parent)=>{const label=addText(parent,"label","custom-category-option","");const box=document.createElement("input");box.type="checkbox";box.checked=(allAccountFilter??active.map(x=>x.name)).includes(a.name);label.append(box,document.createTextNode(" "+a.name));checks.push([a,box]);box.onchange=apply;};active.forEach(a=>addAccount(a,accounts));const toggle=addText(accounts,"button","action-secondary","Closed Accounts ("+closed.length+")");toggle.type="button";const closedList=addText(accounts,"div","","");closedList.hidden=true;toggle.onclick=()=>{closedList.hidden=!closedList.hidden;};closed.forEach(a=>addAccount(a,closedList));filters.accountIds=()=>checks.filter(([,b])=>b.checked).map(([a])=>a.id); }
@@ -350,7 +350,7 @@ function renderSqlTransactions(key){
  const selectShown=addText(headerSel,"button","action-secondary","Select all shown");selectShown.type="button";
  const actions=addText(panel,"div","selection-bar","");actions.hidden=true;
  const clear=addText(actions,"button","action-secondary","Clear selection");clear.onclick=()=>{selectedTransactionIds.clear();refreshSelection();};
- const bulkCategory=document.createElement("select");bulkCategory.add(new Option("Change Category…",""));for(const c of TransactionLookups.visibleCategoryNames||[])bulkCategory.add(new Option(c,c));actions.append(bulkCategory);
+ const bulkCategory=document.createElement("select");bulkCategory.add(new Option("Change Category…",""));for(const c of TransactionLookups.categoryMatches(""))bulkCategory.add(new Option(c.name,c.key));actions.append(bulkCategory);
  const move=document.createElement("select");move.add(new Option("Move to Account…",""));for(const a of accountsInDisplayOrder())if(!a.closed)move.add(new Option(a.name,a.name));actions.append(move);
  const bulkBank=document.createElement("select");for(const [v,t] of [["","Bank status…"],["uncleared","Uncleared"],["cleared","Cleared"],["reconciled","Reconciled"]])bulkBank.add(new Option(t,v));actions.append(bulkBank);
  const bulkApproval=document.createElement("select");for(const [v,t] of [["","Approval status…"],["approved","Approved"],["unapproved","Needs approval"]])bulkApproval.add(new Option(t,v));actions.append(bulkApproval);
@@ -360,7 +360,7 @@ function renderSqlTransactions(key){
  const gridHolder=addText(container,"div","sql-transaction-grid","");
  let gridApi=null;
  function options(){return {direct:true,sort:sort.value,search:filters.search,month:filters.month,category:filters.category,status:filters.status,approval:filters.approval,accountId:register?account.id:undefined,accountIds:register?undefined:filters.accountIds?.()};}
- function draw(){gridHolder.replaceChildren();const opts=options();if(!register&&opts.accountIds?.length===0){status.textContent="No accounts selected";return;}gridApi=transactionGrid(gridHolder,key,[],{refresh:refreshSelection,sort:sort.value,sortSelect:sort,sqliteConfig:opts});refreshSelection();}
+ function draw(){gridHolder.replaceChildren();const opts=options();if(!register&&opts.accountIds?.length===0){status.textContent="No accounts selected";return;}gridApi=transactionGrid(gridHolder,key,[],{refresh:refreshSelection,sort:sort.value,sortSelect:sort,sqliteConfig:opts,searchButton:filterButton});refreshSelection();}
  function apply(){filters.search=search.value;filters.month=month.value;filters.category=category.value;filters.status=bank.value;filters.approval=approval.value;if(register){registerSearch=filters.search;selectedMonth=filters.month;registerCategory=filters.category;registerStatus=filters.status;registerApproval=filters.approval;}else{allSearch=filters.search;allCategory=filters.category;allStatus=filters.status;allApproval=filters.approval;allAccountFilter=sampleAccounts.filter(a=>filters.accountIds?.().includes(a.id)).map(a=>a.name);}draw();}
  for(const x of [search,month,category,bank,approval])x.addEventListener(x===search?"input":"change",apply);
  sort.onchange=()=>{if(register)registerSort=sort.value;else allSort=sort.value;draw();};
@@ -372,7 +372,7 @@ function renderSqlTransactions(key){
  remove.onclick=()=>{if(confirm("Delete "+selectedTransactionIds.size+" selected transaction(s)? You can undo this."))runBulk(ids=>window.MFPInstalledDatabase.deleteSelectedTransactions(ids),remove);};
  selectShown.onclick=()=>{const boxes=[...gridHolder.querySelectorAll("input[data-transaction-id]")];boxes.forEach(b=>selectedTransactionIds.add(String(b.dataset.transactionId)));refreshSelection();};
  draw();
- const add=addText(container,"button","add-transaction register-add-bottom","+ Add Transaction");add.onclick=()=>editTransaction(null,register?account.name:null);
+ 
 }
 function renderAllTransactions(){
  if(window.MFPRealData)return renderSqlTransactions("all-transactions");
