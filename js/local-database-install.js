@@ -499,28 +499,70 @@ const wasClosed=query("SELECT 1 FROM mfp_closed_accounts WHERE account_id=?",[ac
 if(values.closed&&!wasClosed){const balance=query("SELECT COALESCE(SUM(amount_milliunits),0) AS balance FROM transactions WHERE account_id=? AND COALESCE(deleted,0)=0",[account.id])[0].balance;if(Math.round(Number(balance)*100)!==0)throw Error("An account can only be closed when its balance is exactly $0.00.");db.run("INSERT INTO mfp_closed_accounts(account_id) VALUES (?)",[account.id]);}
 if(!values.closed&&wasClosed){db.run("DELETE FROM mfp_closed_accounts WHERE account_id=?",[account.id]);db.run("UPDATE accounts SET hidden=0 WHERE entity_id=?",[account.id]);}if((!!current.on_budget!==values.onBudget||String(current.account_type||"other").toLowerCase()!==values.type)&&query("SELECT 1 FROM transactions WHERE COALESCE(deleted,0)=0 AND (account_id=? OR target_account_id=?) LIMIT 1",[account.id,account.id]).length)throw Error("Account type and budget status cannot be changed for an account with transactions.");db.run("UPDATE accounts SET name=?,account_type=?,on_budget=? WHERE entity_id=?",[name,String(current.account_type||"other").toLowerCase()===values.type?current.account_type:values.type,Number(values.onBudget),account.id]);db.run("UPDATE accounts SET "+noteColumn+"=? WHERE entity_id=?",[values.note||"",account.id]);}else{if(values.closed)throw Error("Create the account first, then close it.");if(values.balance!==0)throw Error("Use a zero beginning balance for now; opening balance transactions will be enabled with transaction maintenance.");const columns=query("PRAGMA table_info(accounts)",[]);const idColumn=columns.find(c=>c.name==="entity_id");const id=/INT/i.test(idColumn?.type||"")?query("SELECT COALESCE(MAX(entity_id),0)+1 AS id FROM accounts",[])[0].id:crypto.randomUUID();const data={entity_id:id,name,account_type:values.type,on_budget:Number(values.onBudget),deleted:0,hidden:0,[noteColumn]:values.note||""};const keys=Object.keys(data).filter(k=>columns.some(c=>c.name===k));db.run("INSERT INTO accounts ("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>data[k]));}const check=query("PRAGMA foreign_key_check",[]);if(check.length)throw Error("Foreign key validation failed; no changes saved.");},account?"Edit account: "+account.name:"Add account: "+values.name,{...context(),screen:"Accounts"});}
 async function loadCategoryCatalog(){
- const bytes=await getFile();if(!bytes)return [];
+ const bytes=await getFile();if(!bytes)return null;
  const SQL=await sql(),db=new SQL.Database(new Uint8Array(bytes));
  try{
   const read=(statement,args=[])=>{const st=db.prepare(statement),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
   const tables=new Set(read("SELECT name FROM sqlite_master WHERE type='table'").map(r=>r.name));
-  const groups=["category_groups","master_categories","category_group"].find(t=>tables.has(t));
-  const groupRows=groups?read('SELECT * FROM "'+groups+'"'):[];
-  const groupNames=new Map(groupRows.map(r=>[String(r.entity_id??r.id),r.name]));
-  const categories=read("SELECT * FROM categories");
-  const categoryNames=new Map(categories.map(r=>[String(r.entity_id??r.id),r.name]));
+  const groupsTable=["category_groups","master_categories","category_group"].find(t=>tables.has(t));
+  const groups=groupsTable?read('SELECT * FROM "'+groupsTable+'"').map((g,i)=>({id:String(g.entity_id??g.id),name:String(g.name||""),hidden:!!Number(g.deleted||g.hidden||0),position:i})):[];
+  const groupNames=new Map(groups.map(g=>[g.id,g.name]));
+  const categoryRows=read("SELECT * FROM categories");
+  const categoryNames=new Map(categoryRows.map(r=>[String(r.entity_id??r.id),r.name]));
   const counts=new Map(read("SELECT category_id,COUNT(*) AS n FROM transactions WHERE COALESCE(deleted,0)=0 AND category_id IS NOT NULL GROUP BY category_id").map(r=>[String(r.category_id),Number(r.n)]));
   if(tables.has("transaction_splits"))for(const r of read("SELECT category_id,COUNT(*) AS n FROM transaction_splits WHERE category_id IS NOT NULL GROUP BY category_id"))counts.set(String(r.category_id),(counts.get(String(r.category_id))||0)+Number(r.n));
-  return categories.map((r,index)=>{
-    const id=String(r.entity_id??r.id),parent=r.parent_category_id??r.parent_id??r.master_category_id??r.category_group_id??r.group_id;
-    const group=String(r.group_name??r.master_category_name??r.category_group_name??groupNames.get(String(parent))??categoryNames.get(String(parent))??"Uncategorized");
-    const active=v=>v===true||v===1||String(v).toLowerCase()==="true";
-    const hidden=active(r.hidden??r.is_hidden??r.isHidden??0)||active(r.deleted??r.is_deleted??r.isDeleted??0)||/^hidden(?:\\s+categories)?$/i.test(group);
-    return {id,name:String(r.name||""),group,hidden,transactionCount:counts.get(id)||0,position:index};
+  const categories=categoryRows.map((r,index)=>{
+    const id=String(r.entity_id??r.id),parent=r.group_id??r.parent_category_id??r.parent_id??r.master_category_id??r.category_group_id;
+    const groupId=parent==null?"":String(parent);
+    const group=String(r.group_name??r.master_category_name??r.category_group_name??groupNames.get(groupId)??categoryNames.get(groupId)??"Uncategorized");
+    const hidden=!!Number(r.deleted||r.hidden||0)||/^hidden(?:\\s+categories)?$/i.test(group);
+    return {id,name:String(r.name||""),group,groupId,hidden,transactionCount:counts.get(id)||0,position:index};
   });
+  return {groups,categories};
  }finally{db.close();}
 }
-window.MFPInstalledDatabase={loadCategoryCatalog,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
+async function saveBudgetCategory(action,values){
+ return commitWorkingCopy(db=>{
+  const read=(q,a=[])=>{const st=db.prepare(q),out=[];try{st.bind(a);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
+  const table=action.endsWith("Group")?"category_groups":"categories";
+  const columns=read("PRAGMA table_info("+table+")");
+  if(!columns.length)throw Error("Category table unavailable");
+  const idCol=columns.some(c=>c.name==="entity_id")?"entity_id":"id";
+  const name=String(values.name||"").trim();
+  const current=values.id==null?null:read("SELECT * FROM "+table+" WHERE "+idCol+"=?",[values.id])[0];
+  const qid=values.id;
+  if(action==="addCategory"||action==="addGroup"){
+    if(!name)throw Error("Name is required");
+    const id=crypto.randomUUID();
+    const data={[idCol]:id,name};
+    if(columns.some(c=>c.name==="deleted"))data.deleted=0;
+    if(action==="addCategory"){
+      const col=["group_id","parent_category_id","category_group_id","parent_id"].find(k=>columns.some(c=>c.name===k));
+      if(!col)throw Error("Category grouping column unavailable");
+      data[col]=values.groupId;
+    }
+    const keys=Object.keys(data);
+    db.run("INSERT INTO "+table+" ("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>data[k]));
+  }else{
+    if(!current)throw Error("Category not found");
+    if(action==="renameCategory"||action==="renameGroup"){if(!name)throw Error("Name is required");db.run("UPDATE "+table+" SET name=? WHERE "+idCol+"=?",[name,qid]);}
+    else if(action==="moveCategory"){
+      const col=["group_id","parent_category_id","category_group_id","parent_id"].find(k=>columns.some(c=>c.name===k));
+      if(!col)throw Error("Category grouping column unavailable");
+      db.run("UPDATE categories SET "+col+"=? WHERE "+idCol+"=?",[values.groupId,qid]);
+    }else if(action==="hideCategory"||action==="hideGroup"){
+      const col=columns.some(c=>c.name==="hidden")?"hidden":"deleted";
+      if(!columns.some(c=>c.name===col))throw Error("Category hide flag unavailable");
+      db.run("UPDATE "+table+" SET "+col+"=? WHERE "+idCol+"=?",[values.hidden?1:0,qid]);
+    }else if(action==="deleteCategory"||action==="deleteGroup"){
+      if(action==="deleteGroup"&&read("SELECT 1 FROM categories WHERE group_id=? LIMIT 1",[qid]).length)throw Error("Move or delete subcategories before deleting their group");
+      if(action==="deleteCategory"&&(read("SELECT 1 FROM transactions WHERE category_id=? LIMIT 1",[qid]).length||read("SELECT 1 FROM transaction_splits WHERE category_id=? LIMIT 1",[qid]).length))throw Error("Category has transactions; hide it instead");
+      db.run("DELETE FROM "+table+" WHERE "+idCol+"=?",[qid]);
+    }else throw Error("Unknown category operation");
+  }
+ },action+" "+(values.name||values.id||""));
+}
+window.MFPInstalledDatabase={loadCategoryCatalog,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
 window.addEventListener("mfp-database-installed",dailyOnOpen);document.addEventListener("DOMContentLoaded",dailyOnOpen);document.addEventListener("visibilitychange",()=>{if(!document.hidden)dailyOnOpen();});
 document.addEventListener("DOMContentLoaded",()=>{const pending=sessionStorage.getItem("mfp-pending-file");if(pending)setTimeout(()=>missingFile(pending),500);});
 const observer=new MutationObserver(()=>installPanel());document.addEventListener("DOMContentLoaded",()=>{observer.observe(document.getElementById("detail"),{subtree:true,childList:true,characterData:true});installPanel();});
