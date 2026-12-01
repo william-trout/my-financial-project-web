@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 185";
+document.getElementById("appBuild").textContent="JS 186";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -567,12 +567,51 @@ document.addEventListener("keydown",e=>{
 },true);
 const settingsAccordionObserver=new MutationObserver(()=>{arrangeSettingsAccordions();if(document.getElementById("pageTitle")?.textContent==="Settings"&&!document.getElementById("detail")?.hidden&&(!document.activeElement||document.activeElement===document.body||document.activeElement===document.getElementById("back")))focusPageFirst();});
 settingsAccordionObserver.observe(document.getElementById("accountContent"),{childList:true,subtree:false});
+const categorySectionsOpen=new Set();
+let categoryShowHidden=false;
+async function renderCategories(){
+ const host=document.getElementById("accountContent");host.replaceChildren();
+ const heading=addText(host,"div","category-maintenance-header","");
+ const toggle=document.createElement("button");toggle.type="button";toggle.className="account-closed-toggle";
+ const content=addText(host,"div","category-maintenance-content","");
+ heading.append(toggle);
+ const render=async()=>{
+  toggle.textContent=categoryShowHidden?"Hide hidden categories":"Show hidden categories";
+  content.replaceChildren();
+  try{
+   const items=await window.MFPInstalledDatabase?.loadCategoryCatalog();
+   if(!host.isConnected||document.getElementById("pageTitle")?.textContent!=="Categories")return;
+   if(!items){addText(content,"p","","Load a budget in Settings to view categories.");return;}
+   const groups=new Map();
+   for(const item of items){if(!categoryShowHidden&&item.hidden)continue;const group=groups.get(item.group)||[];group.push(item);groups.set(item.group,group);}
+   const total=items.filter(x=>!x.hidden).length;
+   addText(content,"p","",total+" active categories; "+(items.length-total)+" hidden.");
+   for(const [group,rows] of groups){
+    const section=document.createElement("section");section.className="account-group";
+    const open=!categorySectionsOpen.has(group);
+    const button=document.createElement("button");button.type="button";button.className="account-closed-toggle";button.setAttribute("aria-expanded",String(open));button.textContent=(open?"▾ ":"▸ ")+group+" ("+rows.length+")";
+    const body=document.createElement("div");body.hidden=!open;
+    button.onclick=()=>{body.hidden=!body.hidden;button.setAttribute("aria-expanded",String(!body.hidden));button.textContent=(body.hidden?"▸ ":"▾ ")+group+" ("+rows.length+")";if(body.hidden)categorySectionsOpen.add(group);else categorySectionsOpen.delete(group);};
+    section.append(button,body);
+    for(const item of rows){
+     const row=document.createElement("div");row.className="category-maintenance-row";row.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 8px;border-bottom:1px solid #dbe3e9";
+     addText(row,"span","",item.name+(item.hidden?" (hidden)":""));
+     addText(row,"span","",item.transactionCount+" transactions");
+     body.append(row);
+    }
+    content.append(section);
+   }
+  }catch(error){addText(content,"p","grid-error","Unable to load categories: "+error.message);}
+ };
+ toggle.onclick=()=>{categoryShowHidden=!categoryShowHidden;render();};
+ await render();
+}
 function show(page,fromHistory=false){if(document.getElementById("pageTitle")?.classList.contains("account-register-title")||document.getElementById("pageTitle")?.textContent==="Transactions")rememberTransactionView();const same=!!page&&!document.getElementById("detail").hidden&&document.getElementById("pageTitle").textContent===page;destroyGrids(same);if(!fromHistory)history.pushState({screen:page||"home"},"",page?"#"+encodeURIComponent(page):location.pathname+location.search);
 const home=!page;
 document.getElementById("home").hidden=!home;
 document.getElementById("detail").hidden=home;
 if(home)requestAnimationFrame(()=>{if(!document.getElementById("home").hidden)window.focusMainMenuFirst?.();});
-if(!home){document.getElementById("pageTitle").classList.remove("account-register-title");document.getElementById("pageText").hidden=false;document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":page==="Transactions"?"":descriptions[page]||"";document.getElementById("pageText").hidden=!document.getElementById("pageText").textContent.trim();document.getElementById("pageText").style.display=document.getElementById("pageText").hidden?"none":"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();setBackButton("Home");document.getElementById("back").onclick=()=>show(null);if(!same||!refreshGridState.size)focusPageFirst();}
+if(!home){document.getElementById("pageTitle").classList.remove("account-register-title");document.getElementById("pageText").hidden=false;document.getElementById("pageTitle").textContent=page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":page==="Transactions"?"":descriptions[page]||"";document.getElementById("pageText").hidden=!document.getElementById("pageText").textContent.trim();document.getElementById("pageText").style.display=document.getElementById("pageText").hidden?"none":"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();if(page==="Categories")renderCategories();setBackButton("Home");document.getElementById("back").onclick=()=>show(null);if(!same||!refreshGridState.size)focusPageFirst();}
 }
 document.querySelectorAll("[data-page]").forEach(button=>button.addEventListener("click",()=>show(button.dataset.page)));
 
@@ -584,7 +623,7 @@ window.addEventListener("popstate",event=>{if(modalClosePending){modalClosePendi
 if(!history.state)history.replaceState({screen:"home"},"",location.pathname+location.search);if(location.hash==="#Settings"||history.state?.screen==="Settings")show("Settings",true);
 
 // Use the installed device-local SQLite database when present; keep demo data only otherwise.
-async function loadInstalledRecords(event){const visibleContext=event&&window.MFPCaptureUndoContext?.();try{const started=performance.now();const data=await window.MFPInstalledDatabase?.loadMetadata();if(!data)return;window.MFPMemoryDiagnostics?.record("database load",{rows:data.transactions.length,ms:Math.round(performance.now()-started)});sampleAccounts.splice(0,sampleAccounts.length,...data.accounts);sampleTransactions.length=0;TransactionLookups.setImportedCategories(data.categoryNames,data.visibleCategoryNames);TransactionLookups.setImportedPayees(data.payeeNames||[]);window.MFPRealData=true;selectedTransactionIds.clear();const ctx=event?.detail?.undoContext;if(ctx){restoreUndoContext(ctx);return;}if(visibleContext?.screen==="register"||visibleContext?.screen==="Transactions"){restoreUndoContext(visibleContext,true);return;}const screen=document.getElementById("pageTitle")?.textContent==="Settings"?"Settings":history.state?.screen;if(screen==="register"){const a=sampleAccounts.find(x=>x.name===history.state.account);show("Accounts",true);if(a)showRegister(a,true);}else if(screen==="Accounts"||screen==="Transactions")show(screen,true);else if(!screen||screen==="home")show(null,true);console.info("Installed local SQLite data loaded:",data.accounts.length,"accounts,",data.transactions.length,"transactions");}catch(error){console.error("Could not load installed SQLite database",error);alert("Could not load the installed SQLite database: "+error.message+". Sample data remains visible.");}}
+async function loadInstalledRecords(event){const visibleContext=event&&window.MFPCaptureUndoContext?.();try{const started=performance.now();const data=await window.MFPInstalledDatabase?.loadMetadata();if(!data)return;window.MFPMemoryDiagnostics?.record("database load",{rows:data.transactions.length,ms:Math.round(performance.now()-started)});sampleAccounts.splice(0,sampleAccounts.length,...data.accounts);sampleTransactions.length=0;TransactionLookups.setImportedCategories(data.categoryNames,data.visibleCategoryNames);TransactionLookups.setImportedPayees(data.payeeNames||[]);window.MFPRealData=true;selectedTransactionIds.clear();const ctx=event?.detail?.undoContext;if(ctx){restoreUndoContext(ctx);return;}if(visibleContext?.screen==="register"||visibleContext?.screen==="Transactions"){restoreUndoContext(visibleContext,true);return;}const screen=document.getElementById("pageTitle")?.textContent==="Settings"?"Settings":history.state?.screen;if(screen==="register"){const a=sampleAccounts.find(x=>x.name===history.state.account);show("Accounts",true);if(a)showRegister(a,true);}else if(screen==="Accounts"||screen==="Transactions"||screen==="Categories")show(screen,true);else if(!screen||screen==="home")show(null,true);console.info("Installed local SQLite data loaded:",data.accounts.length,"accounts,",data.transactions.length,"transactions");}catch(error){console.error("Could not load installed SQLite database",error);alert("Could not load the installed SQLite database: "+error.message+". Sample data remains visible.");}}
 window.addEventListener("mfp-keep-settings",()=>{if(document.getElementById("pageTitle")?.textContent!=="Settings")show("Settings",true);history.replaceState({screen:"Settings"},"","#Settings");});
 window.addEventListener("mfp-database-installed",loadInstalledRecords);
 loadInstalledRecords();
