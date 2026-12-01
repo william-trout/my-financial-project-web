@@ -531,6 +531,11 @@ async function loadBudgetMonth(month){
   return new Map(rows.map(r=>[String(r.category_id),r]));
  }finally{db.close();}
 }
+async function loadBudgetSummary(months){
+ const bytes=await getFile();if(!bytes)return new Map();
+ const SQL=await sql(),db=new SQL.Database(new Uint8Array(bytes));
+ try{const st=db.prepare("SELECT month,carryover,immediate,deferred_released,budgeted,previous_overspending,available FROM mfp_budget_summary WHERE month IN ("+months.map(()=>"?").join(",")+")");try{st.bind(months.map(m=>m+"-01"));const out=new Map();while(st.step()){const x=st.getAsObject();out.set(String(x.month).slice(0,7),x);}return out;}finally{st.free();}}finally{db.close();}
+}
 async function saveBudgetAssignment(month,categoryId,amount){
  if(!/^\d{4}-\d{2}$/.test(month)||!Number.isFinite(amount))throw Error("Invalid budget assignment");
  const cents=Math.round(amount*100);
@@ -603,7 +608,7 @@ async function saveBudgetCategory(action,values){
   }
  },action+" "+(values.name||values.id||""));
 }
-window.MFPInstalledDatabase={saveBudgetAssignment,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
+window.MFPInstalledDatabase={loadBudgetSummary,saveBudgetAssignment,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
 window.addEventListener("mfp-database-installed",dailyOnOpen);document.addEventListener("DOMContentLoaded",dailyOnOpen);document.addEventListener("visibilitychange",()=>{if(!document.hidden)dailyOnOpen();});
 document.addEventListener("DOMContentLoaded",()=>{const pending=sessionStorage.getItem("mfp-pending-file");if(pending)setTimeout(()=>missingFile(pending),500);});
 window.MFPEnsureSettingsPanel=installPanel;
