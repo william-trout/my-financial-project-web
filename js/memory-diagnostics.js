@@ -1,0 +1,11 @@
+(()=>{"use strict";
+const key="mfp-memory-diagnostics-v1",limit=60;let log=[];try{log=JSON.parse(localStorage.getItem(key)||"[]");if(!Array.isArray(log))log=[];}catch{}
+function record(event,details={}){try{const m=performance.memory;log.push({time:new Date().toISOString(),event,...details,heapMB:m?Math.round(m.usedJSHeapSize/1048576):null,heapLimitMB:m?Math.round(m.jsHeapSizeLimit/1048576):null});log=log.slice(-limit);localStorage.setItem(key,JSON.stringify(log));}catch{}}
+window.MFPMemoryDiagnostics={record};
+record("startup",{navigation:performance.getEntriesByType("navigation")[0]?.type||"unknown"});
+document.addEventListener("visibilitychange",()=>record(document.hidden?"background":"resume"));
+window.addEventListener("pagehide",()=>record("pagehide"));
+window.addEventListener("pageshow",e=>record("pageshow",{persisted:e.persisted}));
+function panel(){const host=document.getElementById("accountContent");if(!host||document.getElementById("pageTitle")?.textContent!=="Settings"||host.querySelector("#memory-diagnostics"))return;const section=document.createElement("section");section.id="memory-diagnostics";section.className="panel";const h=document.createElement("h3");h.textContent="Memory diagnostics";const info=document.createElement("p");info.textContent="Local diagnostic log. No account names, amounts or transaction details. Heap measurements exclude some browser and SQLite memory.";const pre=document.createElement("pre");pre.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font-size:12px";function refresh(){pre.textContent=JSON.stringify(log,null,2);}const button=(label,fn)=>{const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=fn;return b;};section.append(h,info,button("Refresh",()=>{record("manual sample");refresh();}),button("Copy log",async()=>{try{await navigator.clipboard.writeText(JSON.stringify(log,null,2));}catch{alert("Copy unavailable. Select the log text manually.");}}),button("Clear log",()=>{log=[];try{localStorage.removeItem(key);}catch{}refresh();}),pre);refresh();host.append(section);}
+document.addEventListener("DOMContentLoaded",()=>{const host=document.getElementById("accountContent");if(host)new MutationObserver(panel).observe(host,{childList:true});panel();});
+})();
