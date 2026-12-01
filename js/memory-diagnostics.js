@@ -1,6 +1,8 @@
 (()=>{"use strict";
 const key="mfp-memory-diagnostics-v1",limit=60;let log=[];try{log=JSON.parse(localStorage.getItem(key)||"[]");if(!Array.isArray(log))log=[];}catch{}
 function record(event,details={}){try{const m=performance.memory;log.push({time:new Date().toISOString(),event,...details,heapMB:m?Math.round(m.usedJSHeapSize/1048576):null,heapLimitMB:m?Math.round(m.jsHeapSizeLimit/1048576):null});log=log.slice(-limit);localStorage.setItem(key,JSON.stringify(log));}catch{}}
+window.addEventListener("error",e=>record("javascript error",{message:String(e.message||"Unknown error").slice(0,300),source:String(e.filename||"").split("/").pop(),line:e.lineno||0,column:e.colno||0}));
+window.addEventListener("unhandledrejection",e=>record("unhandled promise rejection",{message:String(e.reason?.message||e.reason||"Unknown rejection").slice(0,300)}));
 window.MFPMemoryDiagnostics={record};
 record("startup",{navigation:performance.getEntriesByType("navigation")[0]?.type||"unknown"});
 document.addEventListener("visibilitychange",()=>record(document.hidden?"background":"resume"));
