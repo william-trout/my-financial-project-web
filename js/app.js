@@ -609,7 +609,7 @@ async function renderBudgetCategoryScreen(screen){
    const catalog=await window.MFPInstalledDatabase?.loadCategoryCatalog();
    if(!host.isConnected||document.getElementById("pageTitle")?.textContent!==screen)return;
    if(!catalog){addText(content,"p","","Load your SQLite budget in Settings.");return;}
-   const {groups,categories}=catalog;window._budgetCategoryGroups=groups.filter(g=>!g.hidden);
+   const {groups,categories}=catalog;const budgetValues=screen==="Budget"?await window.MFPInstalledDatabase.loadBudgetMonth(budgetMonth):null;window._budgetCategoryGroups=groups.filter(g=>!g.hidden);
    const byGroup=new Map(groups.map(g=>[g.id,[]]));
    for(const c of categories){if(!byGroup.has(c.groupId))byGroup.set(c.groupId,[]);byGroup.get(c.groupId).push(c);}
    addText(content,"p","",categories.filter(c=>!c.hidden).length+" active subcategories; "+categories.filter(c=>c.hidden).length+" hidden.");
@@ -629,6 +629,12 @@ async function renderBudgetCategoryScreen(screen){
        if(!categoryShowHidden&&item.hidden)continue;
        const row=document.createElement("div");row.style.cssText="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 4px;border-bottom:1px solid #dbe3e9";
        const label=addText(row,"span","",item.name+(item.hidden?" (hidden)":""));label.style.flex="1";
+       if(screen==="Budget"){
+        const values=budgetValues?.get(item.id);
+        const fmt=n=>money((Number(n)||0)/100);
+        const numbers=addText(row,"span","",values?"Budgeted "+fmt(values.budgeted)+" · Activity "+fmt(values.activity)+" · Available "+fmt(values.ending):"Budgeted $0.00 · Activity $0.00 · Available $0.00");
+        numbers.style.cssText="font-size:12px;flex-basis:100%;text-align:right";
+       }
        const count=addText(row,"span","",item.transactionCount+" txns");count.style.fontSize="12px";
        makeButton("✎",()=>editCategory("renameCategory",item),row).title="Rename";
        makeButton("Move",()=>editCategory("moveCategory",item),row);
