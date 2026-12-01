@@ -46,11 +46,12 @@ button.grid-icon-button[aria-label="Edit"]{border:0!important;background:transpa
 .financial-grid .ag-cell:focus-visible,.financial-grid .ag-cell-focus{outline:2px solid #1769aa!important;outline-offset:-2px}.grid-toolbar :focus-visible,.register-filter-panel :focus-visible{outline:2px solid #1769aa!important;outline-offset:2px}
 body:has(#transactionContext:not([hidden])){height:100dvh;display:flex;flex-direction:column;overflow:hidden}body:has(#transactionContext:not([hidden]))>header{flex:none}#transactionContext{flex:none;background:#173a59;color:white;padding:5px 12px 8px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:15px;font-weight:600}#transactionContext[hidden]{display:none!important}#contextAccount{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#contextBalance{white-space:nowrap;font-variant-numeric:tabular-nums}body:has(#transactionContext:not([hidden]))>main{flex:1;min-height:0;overflow-y:auto;overscroll-behavior-y:contain}body:has(#transactionContext:not([hidden]))>footer{display:none}body:has(#transactionContext:not([hidden])) #pageTitle{display:none!important}body:has(#transactionContext:not([hidden])) #pageText:not([hidden]){border:0!important;background:transparent!important;padding:4px 2px!important;margin:0 0 6px!important}body:has(#transactionContext:not([hidden])) #pageHeading{display:contents}
 body:has(#transactionContext:not([hidden]))>main{scrollbar-width:none}body:has(#transactionContext:not([hidden]))>main::-webkit-scrollbar{display:none}#transactionContext:not([hidden]){margin:0;padding:8px 12px;background:#e8eff5;color:#173a59;border-top:1px solid #a9bdce;border-bottom:1px solid #a9bdce;box-shadow:inset 0 1px 3px #173a591a}
+#transactionContext #back{flex:none;width:32px;height:30px;padding:0;margin:0;border:0;background:transparent;color:#173a59;font-size:0;line-height:1;cursor:pointer}#transactionContext #back::before{content:"←";font-size:23px}#transactionContext #back[hidden]{display:none!important}#contextAccount{flex:1}#transactionContext #back:focus-visible{outline:2px solid #1769aa;border-radius:4px}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/dist/ag-grid-community.min.js" defer></script>
 </head>
 <body>
-<header style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><h1 style="font-size:clamp(12px,4.1vw,19px);white-space:nowrap;flex:1;min-width:0;margin:0">My Financial Project <small style="font-size:10px;font-weight:normal;white-space:nowrap">v129 · <span id="appBuild">JS pending</span></small></h1><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header><div id="transactionContext" hidden><span id="contextAccount"></span><span id="contextBalance"></span></div>
+<header style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><h1 style="font-size:clamp(12px,4.1vw,19px);white-space:nowrap;flex:1;min-width:0;margin:0">My Financial Project <small style="font-size:10px;font-weight:normal;white-space:nowrap">v130 · <span id="appBuild">JS pending</span></small></h1><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header><div id="transactionContext"><button id="back" type="button" aria-label="Back" title="Back">← Home</button><span id="contextAccount"></span><span id="contextBalance"></span></div>
 <main>
 <section id="home">
 <h2>Main Menu</h2><p>Choose what you'd like to do.</p>
@@ -96,7 +97,7 @@ document.addEventListener("keydown",function(e){
 },true);
 </script>
 <section id="detail" hidden>
-<button class="back" id="back" type="button">← Home</button>
+
 <div class="panel"><div id="pageHeading"><h2 id="pageTitle"></h2><p id="pageText"></p></div><div id="accountContent"></div></div>
 </section>
 </main>
@@ -104,6 +105,6 @@ document.addEventListener("keydown",function(e){
 <script src="js/transaction-lookups.js?v=20261129-67" defer></script>
 <script src="js/transaction-editor.js?v=20261130-105" defer></script>
 <script src="js/local-database-install.js?v=20261130-123" defer></script>
-<script src="js/app.js?v=20261130-129" defer></script>
+<script src="js/app.js?v=20261130-130" defer></script>
 </body>
 </html>
