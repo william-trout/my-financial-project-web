@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 172";
+document.getElementById("appBuild").textContent="JS 173";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -525,7 +525,7 @@ Reports:"Monthly summaries and reports will appear here.",
 Settings:"Local data, encrypted backups, and preferences will appear here."
 };
 let pageFocusRequest=0;
-function focusPageFirst(){const request=++pageFocusRequest;requestAnimationFrame(()=>{if(request!==pageFocusRequest||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;const detail=document.getElementById("detail");if(detail.hidden)return;const first=[...detail.querySelectorAll("button,input,select,textarea,a[href],[tabindex],.financial-grid")].find(x=>!x.disabled&&x.getClientRects().length&&!x.closest("[hidden]")&&(x.matches(".financial-grid")?!!x._focusVisibleRow:x.tabIndex>=0&&!x.closest(".financial-grid")));if(first?._focusVisibleRow)first._focusVisibleRow();else first?.focus({preventScroll:true});});}
+function focusPageFirst(){const request=++pageFocusRequest;requestAnimationFrame(()=>{if(request!==pageFocusRequest||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;const detail=document.getElementById("detail");if(detail.hidden)return;const content=document.getElementById("accountContent");const first=[...content.querySelectorAll("summary,button,input,select,textarea,a[href],[tabindex],.financial-grid")].find(x=>!x.disabled&&x.getClientRects().length&&!x.closest("[hidden]")&&!x.closest("details:not([open])")?.matches("button,input,select,textarea")&&(x.matches(".financial-grid")?!!x._focusVisibleRow:x.tabIndex>=0&&!x.closest(".financial-grid")));if(first?._focusVisibleRow)first._focusVisibleRow();else first?.focus({preventScroll:true});});}
 function arrangeSettingsAccordions(){
  const host=document.getElementById("accountContent");if(!host||document.getElementById("pageTitle")?.textContent!=="Settings")return;
  const configs=[["local-database-setup","Load Budget"],["backup-recovery-settings","Backup & Recovery"],["memory-diagnostics","Memory Diagnostics"]];
@@ -546,7 +546,7 @@ document.addEventListener("keydown",e=>{
  const current=items.indexOf(active);if(current<0)return;
  e.preventDefault();e.stopImmediatePropagation();items[Math.max(0,Math.min(items.length-1,current+(e.key==="ArrowDown"?1:-1)))].focus({preventScroll:true});
 },true);
-const settingsAccordionObserver=new MutationObserver(()=>arrangeSettingsAccordions());
+const settingsAccordionObserver=new MutationObserver(()=>{arrangeSettingsAccordions();if(document.getElementById("pageTitle")?.textContent==="Settings"&&!document.getElementById("detail")?.hidden&&(!document.activeElement||document.activeElement===document.body||document.activeElement===document.getElementById("back")))focusPageFirst();});
 settingsAccordionObserver.observe(document.getElementById("accountContent"),{childList:true,subtree:false});
 function show(page,fromHistory=false){if(document.getElementById("pageTitle")?.classList.contains("account-register-title")||document.getElementById("pageTitle")?.textContent==="Transactions")rememberTransactionView();const same=!!page&&!document.getElementById("detail").hidden&&document.getElementById("pageTitle").textContent===page;destroyGrids(same);if(!fromHistory)history.pushState({screen:page||"home"},"",page?"#"+encodeURIComponent(page):location.pathname+location.search);
 const home=!page;
