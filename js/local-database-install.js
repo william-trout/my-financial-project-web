@@ -522,7 +522,7 @@ async function loadCategoryCatalog(){
  }finally{db.close();}
 }
 async function loadBudgetMonth(month){
- if(!/^\\d{4}-\\d{2}$/.test(month))throw Error("Invalid budget month");
+ if(!/^\d{4}-\d{2}$/.test(month))throw Error("Invalid budget month");
  const bytes=await getFile();if(!bytes)return null;
  const SQL=await sql(),db=new SQL.Database(new Uint8Array(bytes));
  try{
