@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 142.0";
+document.getElementById("appBuild").textContent="JS 143";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -20,7 +20,7 @@ function makeGrid(parent,key,data,columns,sorter,searchButton,sortSelect){
  let ready=false,resetting=false;
 
  const host=addText(parent,"div","financial-grid ag-theme-quartz","");
- host.style.height=key==="accounts"?Math.min(340,85+data.length*45)+"px":"55vh";
+ host.style.height=key==="accounts"?Math.min(340,85+data.length*45)+"px":"min(55vh, calc(100dvh - 170px))";
  let api=null,cancelled=false;
  const stateKey=key==="accounts"?key+":"+parent.querySelector("h3")?.textContent:key==="register"?key+":"+(activeAccount?.id??activeAccount?.name):key;
  const restoreState=refreshGridState.get(stateKey);refreshGridState.delete(stateKey);
