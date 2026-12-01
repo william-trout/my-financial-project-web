@@ -532,7 +532,7 @@ async function loadBudgetMonth(month){
  }finally{db.close();}
 }
 async function saveBudgetAssignment(month,categoryId,amount){
- if(!/^\\d{4}-\\d{2}$/.test(month)||!Number.isFinite(amount))throw Error("Invalid budget assignment");
+ if(!/^\d{4}-\d{2}$/.test(month)||!Number.isFinite(amount))throw Error("Invalid budget assignment");
  const cents=Math.round(amount*100);
  return commitWorkingCopy(db=>{
   const read=(sql,args=[])=>{const st=db.prepare(sql),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
