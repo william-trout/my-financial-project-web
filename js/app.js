@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 135";
+document.getElementById("appBuild").textContent="JS 136";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -461,3 +461,11 @@ document.addEventListener("keydown",e=>{if(e.key!=="Escape"||e.defaultPrevented|
 
 // Permanent page context outside the scrolling main area.
 (()=>{const title=document.getElementById("pageTitle"),detail=document.getElementById("detail"),bar=document.getElementById("transactionContext"),back=document.getElementById("back"),main=document.querySelector("main");let previousScreen;function sync(){const register=title.classList.contains("account-register-title"),all=title.textContent==="Transactions",home=detail.hidden;bar.hidden=false;back.hidden=home;document.getElementById("contextAccount").textContent=home?"Home":register?(activeAccount?.name||title.firstChild?.textContent||""):all?"All Accounts":title.textContent;document.getElementById("contextBalance").textContent=!home&&register?(title.querySelector(".account-header-balance")?.textContent||""):"";const screen=home?"home":register?"register:"+activeAccount?.name:title.textContent;if(previousScreen!==screen){main.scrollTop=0;previousScreen=screen;}}const observer=new MutationObserver(sync);observer.observe(title,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["class"]});observer.observe(detail,{attributes:true,attributeFilter:["hidden"]});back.addEventListener("pointerdown",e=>{if(typeof floatingSelect!=="undefined"&&floatingSelect){e.preventDefault();e.stopImmediatePropagation();closeFloatingSelect(false);back.dataset.skipClick="1";return;}const dialog=document.querySelector("dialog[open]");if(dialog){e.preventDefault();e.stopImmediatePropagation();dialog.close();back.dataset.skipClick="1";return;}const panel=document.querySelector(".register-filter-panel:not([hidden])");if(panel){e.preventDefault();e.stopImmediatePropagation();panel.querySelector(".search-panel-close")?.click();back.dataset.skipClick="1";}},true);back.addEventListener("click",e=>{if(back.dataset.skipClick){delete back.dataset.skipClick;e.stopImmediatePropagation();e.preventDefault();}},true);sync();})();
+
+// Backspace is text editing, never browser history navigation.
+window.addEventListener("keydown",event=>{
+ if(event.key!=="Backspace"&&event.keyCode!==8)return;
+ const target=event.composedPath?.()[0]||event.target;
+ const editable=target?.isContentEditable||(target?.matches?.("textarea,input:not([type]),input[type=text],input[type=search],input[type=number],input[type=password],input[type=email],input[type=tel],input[type=url]")&&!target.readOnly&&!target.disabled);
+ if(!editable&&!target?.closest?.(".amount-calculator-overlay"))event.preventDefault();
+},true);
