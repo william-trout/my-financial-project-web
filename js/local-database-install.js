@@ -521,6 +521,19 @@ async function loadCategoryCatalog(){
   return {groups,categories};
  }finally{db.close();}
 }
+async function loadBudgetWindow(months){
+ const bytes=await getFile();if(!bytes)return {monthMaps:months.map(()=>new Map()),summaries:new Map()};
+ const SQL=await sql(),db=new SQL.Database(new Uint8Array(bytes));
+ try{
+ db.run("CREATE TEMP TABLE mfp_budget_snapshot AS SELECT * FROM mfp_bucket_month");
+ const read=(q,args)=>{const st=db.prepare(q),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
+ const args=months.map(m=>m+"-01"),marks=args.map(()=>"?").join(",");
+ const maps=new Map(months.map(m=>[m,new Map()]));
+ for(const row of read("SELECT month,category_id,beginning,budgeted,activity,ending FROM temp.mfp_budget_snapshot WHERE month IN ("+marks+")",args))maps.get(row.month.slice(0,7)).set(String(row.category_id),row);
+ const summaries=new Map(read("SELECT * FROM (WITH totals AS (SELECT month,SUM(budgeted) budgeted,SUM(ending) bucket_total,SUM(next_buffer_reduction) next_buffer FROM temp.mfp_budget_snapshot GROUP BY month), changes AS (SELECT i.*,COALESCE(t.budgeted,0) budgeted,COALESCE(t.bucket_total,0) bucket_total,COALESCE(LAG(t.next_buffer) OVER(ORDER BY i.month),0) previous_overspending FROM mfp_income_month i LEFT JOIN totals t USING(month)), running AS (SELECT *,SUM(immediate+deferred_released-budgeted-previous_overspending) OVER(ORDER BY month) available FROM changes) SELECT *,available-immediate-deferred_released+budgeted carryover FROM running;) WHERE month IN ("+marks+")",args).map(row=>[row.month.slice(0,7),row]));
+ return {monthMaps:months.map(m=>maps.get(m)),summaries};
+ }finally{db.close();}
+}
 async function loadBudgetMonth(month){
  if(!/^\d{4}-\d{2}$/.test(month))throw Error("Invalid budget month");
  const bytes=await getFile();if(!bytes)return null;
@@ -608,7 +621,7 @@ async function saveBudgetCategory(action,values){
   }
  },action+" "+(values.name||values.id||""));
 }
-window.MFPInstalledDatabase={loadBudgetSummary,saveBudgetAssignment,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
+window.MFPInstalledDatabase={loadBudgetWindow,loadBudgetSummary,saveBudgetAssignment,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
 window.addEventListener("mfp-database-installed",dailyOnOpen);document.addEventListener("DOMContentLoaded",dailyOnOpen);document.addEventListener("visibilitychange",()=>{if(!document.hidden)dailyOnOpen();});
 document.addEventListener("DOMContentLoaded",()=>{const pending=sessionStorage.getItem("mfp-pending-file");if(pending)setTimeout(()=>missingFile(pending),500);});
 window.MFPEnsureSettingsPanel=installPanel;
