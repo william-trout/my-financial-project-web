@@ -314,7 +314,7 @@ const transactionViewStates=new Map();
 let currentTransactionViewKey=null;
 function transactionViewKey(account){return account?"account:"+account.id:"all-transactions";}
 function rememberTransactionView(){
- if(!currentTransactionViewKey)return;
+ if(!currentTransactionViewKey||!(document.getElementById("pageTitle")?.classList.contains("account-register-title")||document.getElementById("pageTitle")?.textContent==="Transactions"))return;
  const state=transactionViewStates.get(currentTransactionViewKey)||{};
  const root=document.getElementById("accountContent");
  const grid=root?.querySelector(".financial-grid"),api=grid?._gridApi,cell=api?.getFocusedCell();
