@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 137";
+document.getElementById("appBuild").textContent="JS 138";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -172,7 +172,7 @@ function filterDescription(parent,matched,total,criteria,onClear){const active=c
 function updateFilterToggle(button,active){button.classList.toggle("has-active-filters",active);button.setAttribute("aria-label",active?"Search filters active":"Search filters");}
 function customCategoryPicker(select){return select;}
 
-function clearableInput(input){if(input.dataset.clearable==="true")return;input.dataset.clearable="true";const wrap=document.createElement("span");wrap.className="clearable-input";input.parentNode.insertBefore(wrap,input);wrap.append(input);const clear=document.createElement("button");clear.type="button";clear.className="clear-input-button";clear.textContent="×";clear.setAttribute("aria-label","Clear "+(input.getAttribute("aria-label")||input.placeholder||"field"));clear.onclick=()=>{input.value="";input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));input.focus();};wrap.append(clear);const update=()=>{clear.hidden=!input.value;};input.addEventListener("input",update);input.addEventListener("change",update);update();}
+function clearableInput(input){if(input.dataset.clearable==="true")return;input.dataset.clearable="true";const wrap=document.createElement("span");wrap.className="clearable-input";input.parentNode.insertBefore(wrap,input);wrap.append(input);const clear=document.createElement("button");clear.type="button";clear.className="clear-input-button";clear.tabIndex=-1;clear.addEventListener("pointerdown",e=>e.preventDefault());clear.textContent="×";clear.setAttribute("aria-label","Clear "+(input.getAttribute("aria-label")||input.placeholder||"field"));clear.onclick=()=>{input.value="";input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));input.focus();};wrap.append(clear);const update=()=>{clear.hidden=!input.value;};input.addEventListener("input",update);input.addEventListener("change",update);update();}
 function bulkStatusControls(bar,refresh){
  const controls=[];
  for(const [field,label,choices] of [["bank","Bank Status…",[["uncleared","Uncleared"],["cleared","Cleared"],["reconciled","Reconciled"]]],["approval","Approval Status…",[["approved","Approved"],["unapproved","Not Approved"]]]]){
