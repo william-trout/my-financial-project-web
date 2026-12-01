@@ -1,0 +1,192 @@
+/* Shared transaction editor: used by account registers and the all-accounts Transactions page.
+   Prototype only: edits live in memory until reload. No user records are uploaded. */
+window.TransactionEditor=(()=>{
+function attachAutocomplete(input,kind,accounts=[],sourceAccount=()=>"",onPick=()=>{}){
+ const lookup=window.TransactionLookups;
+ const wrap=input.closest(".clearable-input")?.parentElement||input.parentElement;wrap.classList.add("autocomplete-field");
+ input.setAttribute("autocomplete","off");input.setAttribute("role","combobox");input.setAttribute("aria-autocomplete","list");
+ const list=document.createElement("div");list.className="autocomplete-results";list.setAttribute("role","listbox");list.hidden=true;wrap.append(list);
+ let active=-1; const listId="tx-options-"+Math.random().toString(36).slice(2);list.id=listId;input.setAttribute("aria-controls",listId);function hide(){list.hidden=true;active=-1;input.setAttribute("aria-expanded","false");input.removeAttribute("aria-activedescendant");}function highlight(i){const options=[...list.children];if(!options.length)return;active=(i+options.length)%options.length;options.forEach((o,j)=>{o.setAttribute("aria-selected",String(j===active));o.style.background=j===active?"#d5e7fa":"";});input.setAttribute("aria-activedescendant",options[active].id);options[active].scrollIntoView({block:"nearest"});}
+ let picked=kind==="category"?lookup.findCategory(input.value)?.name||"":input.value;
+ function matches(){if(kind==="category")return lookup.categoryMatches(input.value);
+ if(kind==="split"){
+ const q=input.value.trim().toLocaleLowerCase();
+ return [...lookup.categoryMatches(input.value),...accounts.filter(a=>a.name!==sourceAccount()&&(!q||a.name.toLocaleLowerCase().includes(q))).map(a=>({name:a.name,account:true}))];
+ }
+ const q=input.value.trim().toLocaleLowerCase();
+ return lookup.payeeMatches(input.value);}
+ function choose(value){input.value=typeof value==="string"?value:value.account&&kind==="split"?"Transfer : "+value.name:value.key||value.name;picked=input.value;hide();onPick(value);input.dispatchEvent(new Event("change",{bubbles:true}));}
+ function update(){
+   const results=matches();active=-1;input.removeAttribute("aria-activedescendant");list.replaceChildren();
+   for(const item of results){const option=document.createElement("button");option.type="button";option.tabIndex=-1;option.id=listId+"-"+list.children.length;option.className="autocomplete-option";option.setAttribute("role","option");option.textContent=kind==="payee"?(typeof item==="string"?item:"Transfer → "+item.name):kind==="split"?(item.account?"Transfer → "+item.name:item.key):item.key;option.addEventListener("pointerdown",e=>e.preventDefault());option.onclick=()=>choose(item);list.append(option);}
+   list.hidden=!results.length;input.setAttribute("aria-expanded",String(!list.hidden));
+ }
+ input.addEventListener("input",()=>{picked="";update();});
+ 
+ input.addEventListener("blur",hide);
+ input.addEventListener("keydown",e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(e.key==="Escape"&&!list.hidden){e.preventDefault();e.stopPropagation();hide();}else if(e.key==="ArrowDown"||e.key==="ArrowUp"){if(!list.hidden){e.preventDefault();e.stopPropagation();highlight(active<0?(e.key==="ArrowDown"?0:list.children.length-1):active+(e.key==="ArrowDown"?1:-1));}}else if(e.key==="Enter"&&list.hidden){update();if(!list.hidden){e.preventDefault();e.stopPropagation();highlight(0);}}else if(e.key==="Enter"&&!list.hidden&&active>=0){e.preventDefault();e.stopPropagation();list.children[active]?.click();}else if(e.key==="Tab")hide();});
+ return {valid:()=>kind!=="category"||!!lookup.findCategory(input.value),selected:()=>picked};
+}
+function makeClearable(input){if(input.dataset.clearable)return;input.dataset.clearable="true";const parent=input.parentNode;const wrap=document.createElement("span");wrap.className="clearable-input";parent.insertBefore(wrap,input);wrap.append(input);const button=document.createElement("button");button.type="button";button.className="clear-input-button";button.textContent="×";button.setAttribute("aria-label","Clear "+(input.getAttribute("aria-label")||input.placeholder||"field"));wrap.append(button);const update=()=>{button.hidden=!input.value;};button.addEventListener("pointerdown",e=>e.preventDefault());button.onclick=()=>{input.value="";input.focus();input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));update();};input.addEventListener("input",update);input.addEventListener("change",update);update();}
+function openAmountCalculator(input){
+ const existing=document.querySelector(".amount-calculator-overlay");if(existing)existing.remove();
+ const backdrop=document.createElement("div");backdrop.className="amount-calculator-overlay";
+ const panel=document.createElement("section");panel.className="amount-calculator";panel.setAttribute("role","dialog");panel.setAttribute("aria-modal","true");panel.setAttribute("aria-label","Amount calculator");
+ const heading=document.createElement("strong");heading.textContent="Calculator";
+ const expression=document.createElement("div");expression.className="calculator-expression";expression.setAttribute("aria-live","polite");
+ const display=document.createElement("output");display.className="calculator-display";display.setAttribute("aria-label","Calculator result");
+ const grid=document.createElement("div");grid.className="calculator-keys";
+ const actions=document.createElement("div");actions.className="calculator-actions";
+ panel.append(heading,expression,display,grid,actions);backdrop.append(panel);
+ let current=input.value&&Number.isFinite(Number(input.value))?String(Number(input.value)):"0";
+ let accumulator=null,operator=null,fresh=true,invalid=false;
+ const format=n=>Number.isFinite(n)?String(Math.round((n+Number.EPSILON)*1e10)/1e10):"Error";
+ function show(){display.textContent=current;expression.textContent=operator!==null?format(accumulator)+" "+operator:"";display.classList.toggle("calculator-error",invalid);}
+ function calculate(a,op,b){if(op==="+")return a+b;if(op==="−")return a-b;if(op==="×")return a*b;if(op==="÷")return b===0?NaN:a/b;return b;}
+ function press(key){
+  if(key==="C"){current="0";accumulator=null;operator=null;fresh=true;invalid=false;}
+  else if(key==="⌫"){if(invalid){current="0";invalid=false;}else current=current.length<=1?"0":current.slice(0,-1);fresh=false;}
+  else if(key==="±"){if(!invalid&&current!=="0")current=current.startsWith("-")?current.slice(1):"-"+current;}
+  else if(key==="."){if(invalid)return;if(fresh){current="0.";fresh=false;}else if(!current.includes("."))current+=".";}
+  else if(/^\d$/.test(key)){if(invalid){current="0";invalid=false;}if(fresh||current==="0"){current=key;fresh=false;}else if(current.replace(/[^\d]/g,"").length<14)current+=key;}
+  else if(["+","−","×","÷"].includes(key)){if(invalid)return;const value=Number(current);if(operator!==null&&!fresh){const result=calculate(accumulator,operator,value);current=format(result);if(!Number.isFinite(result)){invalid=true;operator=null;accumulator=null;show();return;}accumulator=result;}else if(accumulator===null)accumulator=value;operator=key;fresh=true;}
+  else if(key==="="){if(operator!==null&&!invalid){const result=calculate(accumulator,operator,Number(current));current=format(result);invalid=!Number.isFinite(result);accumulator=null;operator=null;fresh=true;}}
+  show();
+ }
+ for(const key of ["C","⌫","÷","×","7","8","9","−","4","5","6","+","1","2","3","=","±","0","."]){const button=document.createElement("button");button.type="button";button.textContent=key;button.className="calculator-key"+(["+","−","×","÷","="].includes(key)?" calculator-operator":"");button.onclick=()=>press(key);grid.append(button);}
+ function close(){backdrop.remove();input.focus();}
+ const cancel=document.createElement("button");cancel.type="button";cancel.className="editor-secondary";cancel.textContent="Cancel";cancel.onclick=close;
+ const ok=document.createElement("button");ok.type="button";ok.className="editor-primary";ok.textContent="OK";ok.onclick=()=>{if(operator!==null)press("=");const value=Number(current);if(invalid||!Number.isFinite(value)){display.textContent="Invalid calculation";return;}if(value<0){display.textContent="Use a positive amount";return;}const rounded=Math.round((value+Number.EPSILON)*100)/100;input.value=rounded.toFixed(2);input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));close();};
+ actions.append(cancel,ok);
+ backdrop.addEventListener("keydown",event=>{event.stopPropagation();if(event.key==="Escape"){event.preventDefault();close();}else if(event.key==="Enter"&&!event.target.matches("button")){event.preventDefault();ok.click();}else if(event.key==="Tab"){const buttons=[...panel.querySelectorAll("button")];if(event.shiftKey&&document.activeElement===buttons[0]){event.preventDefault();buttons.at(-1).focus();}else if(!event.shiftKey&&document.activeElement===buttons.at(-1)){event.preventDefault();buttons[0].focus();}}else if(event.key==="Backspace"){event.preventDefault();press("⌫");}else{const mapped=event.key==="*"?"×":event.key==="/"?"÷":event.key==="-"?"−":event.key; if((/^[0-9.+]$/.test(mapped))||["−","×","÷","="].includes(mapped)){event.preventDefault();press(mapped);}}});
+ backdrop.addEventListener("pointerdown",event=>{if(event.target===backdrop)close();});
+ document.body.append(backdrop);show();cancel.focus();
+}
+function addAmountCalculator(input){
+ const wrap=input.closest(".clearable-input");if(!wrap||wrap.parentElement?.classList.contains("amount-input-tools"))return;
+ const tools=document.createElement("div");tools.className="amount-input-tools";wrap.before(tools);tools.append(wrap);
+ const button=document.createElement("button");button.type="button";button.className="amount-calculator-button";button.setAttribute("aria-label","Open calculator for "+(input.getAttribute("aria-label")||"amount"));button.title="Calculator";button.textContent="▦";button.onclick=()=>openAmountCalculator(input);tools.append(button);
+}
+function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCancel,onDelete}){
+ const previousFocus=document.activeElement;
+ const existing=document.getElementById("transaction-editor-overlay");if(existing)existing.remove();
+ const overlay=document.createElement("div");overlay.className="editor-overlay";overlay.id="transaction-editor-overlay";
+ const dialog=document.createElement("section");dialog.className="editor-dialog";dialog.setAttribute("role","dialog");dialog.setAttribute("aria-modal","true");dialog.setAttribute("aria-label",transaction?"Edit transaction":"Add transaction");
+ const title=document.createElement("h3");title.textContent=transaction?"Edit Transaction":"Add Transaction";dialog.append(title);
+ const form=document.createElement("form");form.className="transaction-form";dialog.append(form);
+ function field(label,type,value,required=false){
+   const wrap=document.createElement("label");wrap.textContent=label;
+   const input=document.createElement("input");input.type=type;input.value=value??"";input.required=required;
+   if(type==="number"){input.step="0.01";input.inputMode="decimal";}
+   wrap.append(input);form.append(wrap);if(type==="text"||type==="number")makeClearable(input);return input;
+ }
+ const accountWrap=document.createElement("label");accountWrap.textContent="Account";
+ const account=document.createElement("select");account.required=true;
+ for(const a of accounts){const opt=document.createElement("option");opt.value=a.name;opt.textContent=a.name;account.append(opt);}
+ account.value=transaction?.account||defaultAccount||accounts[0]?.name||"";accountWrap.append(account);form.append(accountWrap);
+ const date=field("Date","date",transaction?.date||new Date().toLocaleDateString("en-CA"),true);
+ const payee=field("Payee","text",transaction?.payee||"",false);
+ attachAutocomplete(payee,"payee");
+ const category=field("Category","text",transaction?.splits?"":transaction?.transferTo?"Transfer : "+transaction.transferTo:(window.TransactionLookups.incomeCategory(transaction?.category)||transaction?.category||(transaction?.amount>0&&accounts.find(a=>a.name===transaction.account)?.onBudget?"Income Available This Month":"")),false);
+ // Use a non-label container so tapping autocomplete suggestions cannot activate the field label.
+ const categoryField=category.closest("label");const categoryTitle=document.createElement("label");categoryTitle.textContent="Category";category.id="transaction-category-input";categoryTitle.htmlFor=category.id;categoryField.replaceChild(categoryTitle,categoryField.firstChild);const categoryContainer=document.createElement("div");categoryContainer.className="category-editor-field";categoryField.replaceWith(categoryContainer);categoryContainer.append(categoryTitle,categoryField.querySelector(".clearable-input"));
+ const categoryAutocomplete=attachAutocomplete(category,"split",accounts,()=>account.value);
+ const amountWrap=document.createElement("div");amountWrap.className="editor-amount-row";const amountLabel=document.createElement("label");amountLabel.textContent="Amount";const amount=document.createElement("input");amount.type="number";amount.step="0.01";amount.min="0";amount.inputMode="decimal";amount.required=true;amount.placeholder="0.00";amount.value=transaction?Math.abs(transaction.amount).toFixed(2):"";amountLabel.append(amount);makeClearable(amount);addAmountCalculator(amount);const directionLabel=document.createElement("label");directionLabel.textContent="Transaction";const direction=document.createElement("select");direction.setAttribute("aria-label","Transaction direction");directionLabel.append(direction);amountWrap.append(amountLabel,directionLabel);form.append(amountWrap);
+function updateDirection(reset=false){const credit=accounts.find(a=>a.name===account.value)?.type==="credit";const previous=reset?"out":direction.value||(transaction?.amount>=0?"in":"out");direction.replaceChildren();for(const [value,label] of [["out",credit?"Purchase":"Expense"],["in",credit?"Payment":"Deposit"]]){const opt=document.createElement("option");opt.value=value;opt.textContent=label;direction.append(opt);}direction.value=previous;}updateDirection();
+ const approvedWrap=document.createElement("label");approvedWrap.className="editor-check";
+ const approved=document.createElement("input");approved.type="checkbox";approved.checked=transaction?.approved??true;
+ approvedWrap.append(approved,document.createTextNode(" Approved"));const statusRow=document.createElement("div");statusRow.className="editor-transaction-status";const clearedWrap=document.createElement("label");clearedWrap.className="editor-check";const cleared=document.createElement("input");cleared.type="checkbox";cleared.checked=transaction?.cleared===true||transaction?.reconciled===true;cleared.disabled=transaction?.reconciled===true;clearedWrap.append(cleared,document.createTextNode(" Cleared"));statusRow.append(approvedWrap,clearedWrap);form.append(statusRow);function updateClearedWarning(){dialog.classList.toggle("editor-bank-cleared",transaction?.reconciled===true||transaction?.reconciliation_id!=null);}cleared.addEventListener("change",updateClearedWarning);updateClearedWarning();
+ function accountForCategory(value){const match=/^transfer\s*:\s*(.+)$/i.exec(value.trim());return match?accounts.find(a=>a.name!==account.value&&a.name.toLocaleLowerCase()===match[1].trim().toLocaleLowerCase()):null;}
+ const splitToggle=document.createElement("label");splitToggle.className="editor-check";
+ const splitCheck=document.createElement("input");splitCheck.type="checkbox";splitCheck.checked=!!transaction?.splits;
+ splitToggle.append(splitCheck,document.createTextNode(" Split transaction"));form.append(splitToggle);
+ const splitArea=document.createElement("div");splitArea.className="editor-splits";form.append(splitArea);
+ function splitLine(cat="",amt="",kind="regular",destination="",splitPayee=""){
+ const line=document.createElement("div");line.className="editor-split-line";
+ const payeeInput=document.createElement("input");payeeInput.type="hidden";payeeInput.setAttribute("aria-label","Split payee");payeeInput.value=splitPayee;const recipient=document.createElement("input");recipient.type="text";recipient.placeholder="Category / account";recipient.setAttribute("aria-label","Split category or account");
+ recipient.value=kind==="transfer"?"Transfer : "+destination:cat;
+ const amountInput=document.createElement("input");amountInput.type="number";amountInput.step="0.01";amountInput.inputMode="decimal";amountInput.placeholder="Amount";amountInput.setAttribute("aria-label","Split amount");amountInput.value=amt;
+ const remove=document.createElement("button");remove.type="button";remove.textContent="×";remove.setAttribute("aria-label","Remove split");remove.onclick=()=>{line.remove();showCategoryWarning();};
+ const payeeWrap=document.createElement("div");payeeWrap.className="split-payee-wrap";payeeWrap.hidden=true;payeeWrap.append(payeeInput);const categoryWrap=document.createElement("div");categoryWrap.className="split-category-wrap";categoryWrap.append(recipient);const amountWrap=document.createElement("div");amountWrap.className="split-amount-wrap";amountWrap.append(amountInput);line.append(payeeWrap,categoryWrap,amountWrap,remove);makeClearable(payeeInput);makeClearable(recipient);makeClearable(amountInput);addAmountCalculator(amountInput);splitArea.insertBefore(line,addSplit);
+ attachAutocomplete(recipient,"split",accounts,()=>account.value,()=>showCategoryWarning());
+ recipient.addEventListener("input",showCategoryWarning);
+ return line;
+ }
+ const addSplit=document.createElement("button");addSplit.type="button";addSplit.textContent="+ Add split";addSplit.className="editor-secondary";splitArea.append(addSplit);
+ addSplit.onclick=()=>splitLine().querySelector('input[aria-label="Split category or account"]').focus();
+ const recalculate=document.createElement("button");recalculate.type="button";recalculate.className="editor-secondary";recalculate.textContent="Recalculate Total";recalculate.onclick=()=>{const values=[...splitArea.querySelectorAll(".editor-split-line input[aria-label='Split amount']")];if(values.some(v=>v.value===""||!Number.isFinite(Number(v.value))||Number(v.value)<0)){error.textContent="Enter a valid amount for each split first.";return;}const total=values.reduce((sum,v)=>sum+Math.round(Number(v.value)*100),0);amount.value=(total/100).toFixed(2);amount.dispatchEvent(new Event("input",{bubbles:true}));error.textContent="";};splitArea.append(recalculate);
+ for(const s of transaction?.splits||[])splitLine(s.category||"",Math.abs(s.amount),s.type==="transfer"||s.transferTo?"transfer":"regular",s.transferTo||"",s.payee||"");
+ function updateRequirements(){
+ const budget=accounts.find(a=>a.name===account.value)?.onBudget===true;
+ const transfer=!!accountForCategory(category.value)&&!splitCheck.checked;
+ categoryContainer.hidden=splitCheck.checked;
+ splitArea.hidden=!splitCheck.checked;
+ splitToggle.hidden=false;
+ category.required=false;
+ if(form.querySelector(".category-warning"))showCategoryWarning();
+ }
+ splitCheck.onchange=updateRequirements;account.onchange=()=>{updateDirection(true);updateRequirements();};
+ payee.addEventListener("input",updateRequirements);payee.addEventListener("change",updateRequirements);
+ updateRequirements();
+ const error=document.createElement("p");error.className="editor-error";error.setAttribute("role","alert");form.append(error);
+ const warning=document.createElement("p");warning.className="category-warning";warning.setAttribute("role","status");form.append(warning);
+ function showCategoryWarning(){
+ const budget=accounts.find(a=>a.name===account.value)?.onBudget;
+ if(!budget||(!splitCheck.checked&&accountForCategory(category.value))){warning.textContent="";category.removeAttribute("aria-invalid");return;}
+ const splits=splitCheck.checked?[...splitArea.querySelectorAll(".editor-split-line")].map(line=>{
+ const name=line.querySelector('input[aria-label="Split category or account"]').value;
+ return accountForCategory(name)?{type:"transfer",transferTo:accountForCategory(name).name}:{category:name};
+ }):null;
+ const problem=window.TransactionLookups.categoryProblem({account:account.value,category:category.value,splits},accounts);
+ warning.textContent=problem?"⚠ "+problem+" — you can save and fix it later.":"";
+ category.setAttribute("aria-invalid",String(!!problem&&!splits));
+ }
+ function applyIncomeDirection(){if(window.TransactionLookups.incomeCategory(category.value)&&accounts.find(a=>a.name===account.value)?.onBudget&&!splitCheck.checked)direction.value="in";}
+ category.addEventListener("input",showCategoryWarning);category.addEventListener("change",()=>{applyIncomeDirection();showCategoryWarning();});account.addEventListener("change",applyIncomeDirection);
+ splitArea.addEventListener("input",showCategoryWarning);splitArea.addEventListener("change",showCategoryWarning);
+ account.addEventListener("change",showCategoryWarning);
+ payee.addEventListener("input",showCategoryWarning);
+ splitCheck.addEventListener("change",showCategoryWarning);
+ showCategoryWarning();
+ const actions=document.createElement("div");actions.className="editor-actions";
+ const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Cancel";cancel.className="editor-secondary";
+ const save=document.createElement("button");save.type="submit";save.textContent="Save Transaction";save.className="editor-primary";
+ if(onDelete&&transaction){const del=document.createElement('button');del.type='button';del.textContent='Delete';del.className='editor-secondary';del.onclick=async()=>{if(!confirm('Delete this transaction?'))return;del.disabled=save.disabled=cancel.disabled=true;try{await onDelete(transaction);close();}catch(e){error.textContent=e.message;}finally{del.disabled=save.disabled=cancel.disabled=false;}};actions.append(del);}actions.append(cancel,save);form.append(actions);
+ function restoreFocus(){if(previousFocus?.isConnected)previousFocus.focus();}
+ function close(){overlay.removeEventListener("keydown",onKey);window.closePrototypeModal(overlay);restoreFocus();}
+ function onKey(e){if(e.defaultPrevented||e.isComposing)return;if(e.key==="Escape"){e.preventDefault();e.stopPropagation();if(!save.disabled){close();onCancel?.();}}else if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();e.stopPropagation();if(!save.disabled&&!e.repeat)form.requestSubmit(save);}else if(e.key==="Tab"){const items=[...dialog.querySelectorAll("input,select,textarea,button,[tabindex]")].filter(el=>!el.disabled&&el.tabIndex>=0&&el.getClientRects().length&&!el.closest("[hidden]"));const first=items[0],last=items.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}else if(e.key==="Enter"&&e.target.matches("input:not([type=checkbox])")&&!e.ctrlKey&&!e.metaKey){e.preventDefault();}}
+ cancel.onclick=()=>{close();onCancel?.();};
+ form.onsubmit=async e=>{
+   e.preventDefault();if(save.disabled)return;error.textContent="";
+   const magnitude=Math.round(Number(amount.value)*100);const cents=(direction.value==="out"?-1:1)*magnitude;
+   if(!Number.isFinite(cents)||!amount.value||Number(amount.value)<0){error.textContent="Enter a valid amount.";return;}
+   const next={id:transaction?.id||"demo-new-"+Date.now()+"-"+Math.random().toString(36).slice(2),account:account.value,date:date.value,payee:payee.value.trim(),category:category.value.trim(),amount:cents/100,approved:approved.checked,cleared:cleared.checked};
+   if(!next.date||!next.account){error.textContent="Account and date are required.";return;}
+   if(splitCheck.checked){
+     const lines=[...splitArea.querySelectorAll(".editor-split-line")];
+     if(!lines.length){error.textContent="Add at least one split.";return;}
+     const splits=[];let sum=0;
+     for(const line of lines){
+       const p=line.querySelector('input[aria-label="Split category or account"]');
+       const amt=line.querySelector('input[aria-label="Split amount"]');
+       const value=(direction.value==="out"?-1:1)*Math.round(Number(amt.value)*100);
+       if(amt.value===""||!Number.isFinite(value)||Number(amt.value)<0){error.textContent="Every split needs a valid amount.";amt.focus();return;}
+       const splitPayee=line.querySelector('input[aria-label="Split payee"]').value.trim();const dest=/^transfer\s*:/i.test(p.value)?accountForCategory(p.value):null;
+       if(dest)splits.push({type:"transfer",transferTo:dest.name,payee:next.payee,amount:value/100});
+       else splits.push({payee:splitPayee,category:p.value.trim(),amount:value/100});
+       sum+=value;
+     }
+     if(sum!==cents){error.textContent="Split amounts must add up to "+(cents/100).toFixed(2)+".";return;}
+     next.category="Split";next.splits=splits;
+   }else{
+     const dest=/^transfer\s*:/i.test(next.category||"")?accountForCategory(next.category):null;
+     if(dest){next.type="transfer";next.transferTo=dest.name;next.category="";}
+     
+   }
+   save.disabled=cancel.disabled=true;try{await onSave(next,transaction);window.TransactionLookups.addPayee(next.payee);close();}catch(e){error.textContent=e.message;}finally{save.disabled=cancel.disabled=false;}
+ };
+ overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay,()=>{overlay.removeEventListener("keydown",onKey);restoreFocus();onCancel?.();});overlay.addEventListener("keydown",onKey);
+ payee.focus();
+}
+return {open,attachAmountCalculator(input){makeClearable(input);addAmountCalculator(input);}};
+})();
