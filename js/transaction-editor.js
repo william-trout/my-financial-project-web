@@ -99,7 +99,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  function accountForCategory(value){const match=/^transfer\s*:\s*(.+)$/i.exec(value.trim());return match?accounts.find(a=>a.name!==account.value&&a.name.toLocaleLowerCase()===match[1].trim().toLocaleLowerCase()):null;}
  const splitToggle=document.createElement("label");splitToggle.className="editor-check";
  const splitCheck=document.createElement("input");splitCheck.type="checkbox";splitCheck.checked=!!transaction?.splits;
- splitToggle.append(splitCheck,document.createTextNode(" Split transaction"));form.append(splitToggle);
+ splitToggle.append(splitCheck,document.createTextNode(" Split"));form.append(splitToggle);
  const splitArea=document.createElement("div");splitArea.className="editor-splits";form.append(splitArea);
  function splitLine(cat="",amt="",kind="regular",destination="",splitPayee=""){
  const line=document.createElement("div");line.className="editor-split-line";
