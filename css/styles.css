@@ -207,3 +207,5 @@ main:has(#detail:not([hidden]) .register-nav){max-width:none;width:100%;padding:
 .floating-select-menu{font:inherit;font-size:13px;background:white;}
 .floating-select-menu .custom-category-option{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #e4e9ee;border-radius:0;padding:10px;font:inherit;color:#173a59;background:white;white-space:normal;}
 .floating-select-menu .floating-select-active{background:#e2effb;outline:1px solid #1769aa;outline-offset:-1px;}
+
+.editor-split-line{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) auto;gap:4px;align-items:center;padding:4px 0}.editor-split-line>.split-category-wrap{grid-column:1;grid-row:1;min-width:0}.editor-split-line>.split-amount-wrap{grid-column:2;grid-row:1;min-width:0}.editor-split-line>button{grid-column:3;grid-row:1;padding:0 6px;min-width:24px}
