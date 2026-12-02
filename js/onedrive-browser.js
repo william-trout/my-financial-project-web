@@ -1,0 +1,164 @@
+/* v246: Read-only OneDrive browser. OAuth authorization code + PKCE; no server or secret. */
+(function(){
+"use strict";
+const GRAPH="https://graph.microsoft.com/v1.0",AUTH="https://login.microsoftonline.com/consumers/oauth2/v2.0",SCOPE="https://graph.microsoft.com/Files.Read";
+const CLIENT="mfp-onedrive-client-id",LAST="mfp-onedrive-last-folder",PENDING="mfp-onedrive-pkce";
+const redirect=location.origin+location.pathname;
+let token="",expires=0,authError="",returned=false;
+const b64=bytes=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const random=()=>b64(crypto.getRandomValues(new Uint8Array(32)));
+const validClient=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+const connected=()=>!!token&&Date.now()<expires-30000;
+async function signIn(id){
+ if(!validClient(id))throw Error("Enter the Microsoft application (client) ID.");
+ const verifier=random(),state=random(),challenge=b64(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier))));
+ localStorage.setItem(CLIENT,id);
+ sessionStorage.setItem(PENDING,JSON.stringify({id,verifier,state,redirect,created:Date.now()}));
+ const url=new URL(AUTH+"/authorize");
+ url.search=new URLSearchParams({client_id:id,response_type:"code",redirect_uri:redirect,response_mode:"query",scope:SCOPE,state,code_challenge:challenge,code_challenge_method:"S256",prompt:"select_account"}).toString();
+ location.assign(url.href);
+}
+async function finishSignIn(){
+ const p=new URLSearchParams(location.search);
+ if(!p.has("code")&&!p.has("error"))return;
+ let pending;try{pending=JSON.parse(sessionStorage.getItem(PENDING)||"null");}catch{}
+ if(!pending)return;
+ sessionStorage.removeItem(PENDING);
+ // Remove the code before loading other app components or external requests.
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261202-246#Settings");
+ returned=true;
+ try{
+  if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
+  if(p.has("error"))throw Error("Microsoft sign-in was not completed: "+p.get("error"));
+  const result=await fetch(AUTH+"/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({client_id:pending.id,grant_type:"authorization_code",code:p.get("code"),redirect_uri:redirect,code_verifier:pending.verifier,scope:SCOPE}),cache:"no-store",credentials:"omit"});
+  const data=await result.json();
+  if(!result.ok||!data.access_token)throw Error("Microsoft sign-in failed: "+(data.error_description||data.error||result.status));
+  token=data.access_token;expires=Date.now()+Number(data.expires_in||3600)*1000;
+ }catch(e){authError=e.message;}
+}
+const ready=finishSignIn();
+async function graph(path){
+ if(!connected())throw Error("OneDrive sign-in expired. Close this window and sign in again.");
+ const url=new URL(path.startsWith("https://")?path:GRAPH+path);
+ if(url.origin!=="https://graph.microsoft.com"||!url.pathname.startsWith("/v1.0/"))throw Error("Unexpected Microsoft Graph URL.");
+ for(let attempt=0;attempt<3;attempt++){
+  const r=await fetch(url.href,{headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit"});
+  if(r.status===401){token="";throw Error("OneDrive session expired. Close this window and sign in again.");}
+  if((r.status===429||r.status===503)&&attempt<2){await new Promise(resolve=>setTimeout(resolve,Math.min(30,Math.max(1,Number(r.headers.get("Retry-After"))||2))*1000));continue;}
+  if(!r.ok){const e=Error("OneDrive request failed ("+r.status+").");e.status=r.status;throw e;}
+  return r.json();
+ }
+}
+const endpoint=id=>id==="root"?"/me/drive/root":"/me/drive/items/"+encodeURIComponent(id);
+async function children(id){
+ let next=endpoint(id)+"/children?$select=id,name,folder,file,size,lastModifiedDateTime,eTag,remoteItem&$top=200";
+ const all=[],seen=new Set();
+ while(next){if(seen.has(next))throw Error("Repeated OneDrive pagination link.");seen.add(next);const data=await graph(next);if(!Array.isArray(data.value))throw Error("Invalid OneDrive listing.");all.push(...data.value);next=data["@odata.nextLink"]||"";}
+ return all;
+}
+const relevant=n=>/^(Budget\.ymeta|Budget\.yfull)$|\.ydiff$|\.ydevice$/i.test(n);
+async function discover(root,list,progress,signal){
+ const stack=[root],seen=new Set(),files=[];let folders=0,shortcuts=0;
+ while(stack.length){
+  if(signal?.aborted)throw Error("Scan cancelled.");
+  const current=stack.pop();
+  if(seen.has(current.id))throw Error("Repeated OneDrive folder; scan stopped.");
+  seen.add(current.id);folders++;
+  progress("Scanning "+folders+" folders · "+files.length+" YNAB files found…");
+  const items=await list(current.id);
+  for(const item of items){
+   if(signal?.aborted)throw Error("Scan cancelled.");
+   if(item.remoteItem){shortcuts++;continue;}
+   const path=current.path+"/"+item.name;
+   if(item.folder)stack.push({id:item.id,path});
+   else if(item.file&&relevant(item.name))files.push({...item,path});
+  }
+ }
+ const budgets=files.filter(f=>/^Budget\.ymeta$/i.test(f.name)).map(meta=>({path:meta.path.slice(0,-meta.name.length-1),files:[],meta,latest:"",snapshots:0,diffs:0,bytes:0}));
+ const byPath=new Map(budgets.map(b=>[b.path,b]));
+ for(const f of files){
+  let p=f.path.slice(0,f.path.lastIndexOf("/")),b;
+  while(p){b=byPath.get(p);if(b)break;p=p.slice(0,p.lastIndexOf("/"));}
+  if(!b)continue;
+  b.files.push(f);b.latest=[b.latest,f.lastModifiedDateTime||""].sort().pop();b.bytes+=Number(f.size||0);
+  if(/\.yfull$/i.test(f.name))b.snapshots++;
+  if(/\.ydiff$/i.test(f.name))b.diffs++;
+ }
+ budgets.sort((a,b)=>b.latest.localeCompare(a.latest)||a.path.localeCompare(b.path));
+ return {budgets,folders,shortcuts,orphanFiles:files.length-budgets.reduce((n,b)=>n+b.files.length,0)};
+}
+async function readFile(f){
+ const meta=await graph(endpoint(f.id)+"?$select=id,eTag,size,@microsoft.graph.downloadUrl");
+ if(f.eTag&&meta.eTag!==f.eTag)throw Error("OneDrive file changed during the scan. Rescan the budget: "+f.name);
+ const url=meta["@microsoft.graph.downloadUrl"];
+ if(!url||new URL(url).protocol!=="https:")throw Error("OneDrive did not provide a secure download URL for "+f.name);
+ // No bearer token on the short-lived preauthenticated download URL.
+ const r=await fetch(url,{credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer"});
+ if(!r.ok)throw Error("Could not read "+f.name+" ("+r.status+").");
+ const bytes=await r.arrayBuffer();
+ if(Number.isFinite(f.size)&&bytes.byteLength!==f.size)throw Error("OneDrive file size changed during import: "+f.name);
+ return new TextDecoder().decode(bytes);
+}
+function wrappers(budget,read=readFile){
+ return budget.files.map(f=>({name:f.name,webkitRelativePath:"OneDrive"+f.path,text:()=>read(f)}));
+}
+function lastFolder(){try{return JSON.parse(localStorage.getItem(LAST)||"null");}catch{return null;}}
+function node(tag,text){const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;}
+function btn(text,action){const b=node("button",text);b.type="button";b.style.cssText="padding:9px;margin:3px;min-height:40px";b.onclick=action;return b;}
+async function browse(onSelected){
+ await ready;
+ const dialog=node("dialog");dialog.style.cssText="box-sizing:border-box;width:min(96vw,740px);max-height:88dvh;overflow:auto;border:1px solid #173852;border-radius:10px;padding:12px;color:#173852";
+ const h=node("h3","Browse OneDrive"),status=node("p",authError),body=node("div"),actions=node("div");
+ status.setAttribute("role","status");status.style.overflowWrap="anywhere";
+ const abort=new AbortController();let busy=false,stack=[{id:"root",path:"/OneDrive"}];
+ function close(){abort.abort();dialog.close();}
+ const cancel=btn("Close",close);actions.append(cancel);dialog.append(h,status,body,actions);document.body.append(dialog);
+ dialog.addEventListener("cancel",e=>{e.preventDefault();close();});dialog.onclose=()=>{abort.abort();dialog.remove();};
+ dialog.showModal();
+ function message(e){if(!abort.signal.aborted)status.textContent=e.message||String(e);}
+ function guard(fn){return async()=>{if(busy||abort.signal.aborted)return;busy=true;try{await fn();}catch(e){message(e);}finally{busy=false;}};}
+ function config(){
+  body.replaceChildren();
+  const info=node("p","One-time setup: register a Microsoft single-page application for personal Microsoft accounts with delegated Microsoft Graph Files.Read permission. No client secret is needed.");
+  const a=node("a","Microsoft Entra app registrations");a.href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade";a.target="_blank";a.rel="noopener noreferrer";
+  const uri=node("p","SPA redirect URI: "+redirect);uri.style.overflowWrap="anywhere";
+  const label=node("label","Application (client) ID");const input=node("input");input.type="text";input.autocomplete="off";input.value=localStorage.getItem(CLIENT)||"";input.style.cssText="width:100%;box-sizing:border-box;margin:6px 0;padding:8px";label.append(input);
+  body.append(info,a,uri,label,btn("Sign in to OneDrive",guard(()=>signIn(input.value.trim()))));
+ }
+ async function showFolder(){
+  const current=stack[stack.length-1];status.textContent="Reading "+current.path+"…";body.replaceChildren();
+  const items=await children(current.id);if(abort.signal.aborted)return;
+  status.textContent=current.path;
+  const controls=node("div");if(stack.length>1)controls.append(btn("↑ Parent folder",guard(async()=>{stack.pop();await showFolder();})));
+  controls.append(btn("Scan this folder for YNAB4 budgets",guard(()=>scan(current))));
+  const last=lastFolder();if(stack.length===1&&last?.id&&last.id!=="root")controls.append(btn("Last scanned folder",guard(async()=>{try{stack=[stack[0],last];await showFolder();}catch(e){stack=[stack[0]];await showFolder();throw e;}})));
+  controls.append(btn("Disconnect",()=>{token="";expires=0;close();}));
+  body.append(controls);
+  const list=node("div");for(const f of items.filter(x=>x.folder&&!x.remoteItem).sort((a,b)=>a.name.localeCompare(b.name))){
+   const b=btn("📁 "+f.name,guard(async()=>{stack.push({id:f.id,path:current.path+"/"+f.name});await showFolder();}));b.style.display="block";b.style.width="100%";b.style.textAlign="left";list.append(b);
+  }
+  if(!list.children.length)list.append(node("p","No subfolders. You can still scan this folder."));
+  body.append(list);
+ }
+ async function scan(current){
+  body.replaceChildren();
+  const result=await discover(current,children,m=>{status.textContent=m;},abort.signal);
+  if(abort.signal.aborted)return;
+  localStorage.setItem(LAST,JSON.stringify(current));
+  status.textContent=result.budgets.length+" budgets in "+result.folders+" folders. "+(result.shortcuts?result.shortcuts+" shared shortcuts skipped. ":"")+(result.orphanFiles?result.orphanFiles+" files without budget metadata ignored. ":"")+"Counts include inactive data folders; dates are file modification dates.";
+  body.append(btn("Back to folders",guard(showFolder)));
+  if(!result.budgets.length){body.append(node("p","No complete budget metadata found. Choose a higher-level folder."));return;}
+  const wrap=node("div");wrap.style.overflowX="auto";const table=node("table");table.style.cssText="width:100%;border-collapse:collapse;font-size:13px";
+  const header=node("tr");for(const v of ["Budget / path","Last modified","Snapshots","Diffs","Listed size",""])header.append(node("th",v));table.append(header);
+  for(const b of result.budgets){
+   const tr=node("tr");const name=node("td",b.path);name.style.cssText="overflow-wrap:anywhere;min-width:130px";tr.append(name);
+   for(const v of [b.latest?new Date(b.latest).toLocaleString():"Unknown",b.snapshots,b.diffs,(b.bytes/1048576).toFixed(1)+" MB"]){const td=node("td",String(v));td.style.padding="5px";tr.append(td);}
+   const choose=node("td");const select=btn("Select",()=>{if(busy||abort.signal.aborted)return;onSelected(wrappers(b),b.path);close();});select.disabled=!b.snapshots;choose.append(select);tr.append(choose);table.append(tr);
+  }
+  wrap.append(table);body.append(wrap);
+ }
+ if(connected())await guard(showFolder)();else config();
+}
+window.MFPOneDrive={browse,connected};
+if(returned)document.addEventListener("DOMContentLoaded",()=>{ready.then(()=>{const b=document.getElementById("ynab4-browse-onedrive");if(b)b.click();});},{once:true});
+})();
