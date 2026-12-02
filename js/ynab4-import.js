@@ -1,4 +1,4 @@
-/* YNAB4 .yfull -> standalone SQLite download. Never touches the installed budget. */
+/* v245 YNAB4 folder/ZIP reconstruction -> standalone SQLite download. Never touches the installed budget. */
 (function(){
 "use strict";
 const BASE=String.raw`
@@ -54,10 +54,195 @@ function importInto(db,x,progress){
   db.run("COMMIT");
  }catch(e){db.run("ROLLBACK");throw e;}
 }
-async function convert(file,progress){
+function revision(s){
+ const m=/^([A-Za-z0-9]+)-(\d+)$/.exec(s||"");
+ if(!m||!Number.isSafeInteger(+m[2]))throw Error("Unrecognized YNAB revision: "+s);
+ return [m[1],+m[2]];
+}
+function knowledge(s){
+ const k=new Map();
+ if(s==null||s==="")return k;
+ if(typeof s!=="string")throw Error("Unsupported YNAB knowledge format.");
+ for(const part of s.split(",")){const [d,n]=revision(part.trim());k.set(d,Math.max(k.get(d)??-1,n));}
+ return k;
+}
+function covers(k,v){const [d,n]=revision(v);return (k.get(d)??-1)>=n;}
+function canonical(o){
+ if(o===null||typeof o!=="object")return JSON.stringify(o);
+ if(Array.isArray(o))return "["+o.map(canonical).join(",")+"]";
+ return "{"+Object.keys(o).sort().map(k=>JSON.stringify(k)+":"+canonical(o[k])).join(",")+"}";
+}
+function reconstruct(snapshot,diffs,devices,snapshotKnowledge=[]){
+ const x=JSON.parse(JSON.stringify(snapshot)), base=knowledge(x.fileMetaData?.currentKnowledge);
+ if(!base.size)throw Error("Snapshot lacks internal revision knowledge.");
+ const target=new Map(base),byDevice=new Map(),guidById=new Map();
+ const extend=k=>{for(const [d,n] of k)target.set(d,Math.max(target.get(d)??-1,n));};
+ const bind=(id,guid)=>{if(!id||!guid)throw Error("Missing device identifier.");if(guidById.has(id)&&guidById.get(id)!==guid)throw Error("Conflicting device identifiers: "+id);guidById.set(id,guid);};
+ for(const d of devices){bind(d.shortDeviceId,d.deviceGUID);extend(knowledge(d.knowledge));extend(knowledge(d.knowledgeInFullBudgetFile));}
+ for(const s of snapshotKnowledge)extend(s);
+ for(const {data:f,path} of diffs){
+  const [d,start]=revision(f.startVersion),[e,end]=revision(f.endVersion);
+  if(d!==e||d!==f.shortDeviceId||end<start||!Array.isArray(f.items))throw Error("Invalid update range: "+path);
+  bind(d,f.deviceGUID);extend(new Map([[d,end]]));
+  if(end<=(base.get(d)??-1))continue;
+  const revisions=byDevice.get(d)||new Map();byDevice.set(d,revisions);
+  for(const item of f.items){
+   const [i,n]=revision(item?.entityVersion);
+   if(i!==d||n<=start||n>end||!item.entityId||!item.entityType)throw Error("Invalid update item in "+path);
+   if(n<=(base.get(d)??-1))continue;
+   const old=revisions.get(n);
+   if(old&&canonical(old.item)!==canonical(item))throw Error("Different updates have revision "+item.entityVersion);
+   if(!old)revisions.set(n,{item,path});
+  }
+ }
+ const pending=[];
+ for(const [d,end] of target){
+  const start=base.get(d)??0,rs=byDevice.get(d)||new Map();
+  if(end<=start)continue;
+  const ordered=[...rs.keys()].sort((a,b)=>a-b);
+  let expected=start+1;
+  for(const n of ordered){if(n!==expected)throw Error("Missing update "+d+"-"+expected+" (next available "+d+"-"+n+").");expected++;pending.push(rs.get(n));}
+  if(expected!==end+1)throw Error("Missing update "+d+"-"+expected+"; device reports "+d+"-"+end+".");
+ }
+ const top={account:"accounts",payee:"payees",masterCategory:"masterCategories",transaction:"transactions",monthlyBudget:"monthlyBudgets",scheduledTransaction:"scheduledTransactions",accountMapping:"accountMappings"};
+ const child={category:["masterCategories","subCategories","masterCategoryId"],monthlyCategoryBudget:["monthlyBudgets","monthlySubCategoryBudgets","parentMonthlyBudgetId"]};
+ const maps=new Map(), children=new Map();
+ for(const [type,key] of Object.entries(top)){
+  const m=new Map();maps.set(type,m);
+  for(const a of x[key]||[]){if(!a.entityId||m.has(a.entityId))throw Error("Duplicate snapshot "+type);m.set(a.entityId,a);}
+ }
+ for(const [type,[parentKey,childKey,field]] of Object.entries(child)){
+  const m=new Map();children.set(type,m);
+  for(const p of x[parentKey]||[])for(const a of p[childKey]||[]){
+   if(!a.entityId||m.has(a.entityId))throw Error("Duplicate snapshot "+type);
+   m.set(a.entityId,{...a,[field]:a[field]||p.entityId});
+  }
+ }
+ let applied=0,skipped=0,ignored=0;const used=new Set();
+ function accept(old,item){
+  if(!old)return true;
+  if(old.entityVersion===item.entityVersion)return false;
+  if(!old.entityVersion)throw Error("Existing entity lacks revision: "+item.entityId);
+  const [a,n]=revision(old.entityVersion),[b,m]=revision(item.entityVersion);
+  if(a===b)return m>n;
+  if(covers(knowledge(item.madeWithKnowledge),old.entityVersion))return true;
+  if(covers(knowledge(old.madeWithKnowledge),item.entityVersion))return false;
+  throw Error("Unresolved cross-device change for "+item.entityType+" "+item.entityId+" ("+old.entityVersion+" versus "+item.entityVersion+").");
+ }
+ // Dependencies across independent device streams are handled through explicit
+ // madeWithKnowledge; unresolved concurrent updates are not guessed.
+ const remaining=pending.slice(),seen=new Map(base);
+ while(remaining.length){
+  let progressed=false;
+  for(let i=0;i<remaining.length;i++){
+   const {item,path}=remaining[i], [d,n]=revision(item.entityVersion);
+   if(n!==(seen.get(d)??0)+1)continue;
+   const dependencies=knowledge(item.madeWithKnowledge);
+   if([...dependencies].some(([k,v])=>k!==d&&(seen.get(k)??0)<v))continue;
+   const type=item.entityType;
+   const m=maps.get(type)||children.get(type);
+   if(m){
+    const old=m.get(item.entityId);
+    if(accept(old,item)){
+     const next={...item};
+     // Group/month children are separate entities, not embedded changes.
+     if(type==="masterCategory")delete next.subCategories;
+     if(type==="monthlyBudget")delete next.monthlySubCategoryBudgets;
+     if(child[type]&&!next[child[type][2]]&&old?.[child[type][2]])next[child[type][2]]=old[child[type][2]];
+     m.set(item.entityId,next);applied++;
+    }else skipped++;
+   }else if(type==="budgetMetaData"){
+    if(accept(x.budgetMetaData,item)){x.budgetMetaData={...item};applied++;}else skipped++;
+   }else if(["scheduledTransaction","accountMapping"].includes(type)){ignored++;}
+   else throw Error("Unsupported update entity type: "+type+" in "+path);
+   seen.set(d,n);used.add(path);remaining.splice(i,1);i--;progressed=true;
+  }
+  if(!progressed)throw Error("Missing or circular cross-device update dependencies.");
+ }
+ for(const [type,key] of Object.entries(top))if(Array.isArray(x[key])||maps.get(type).size)x[key]=[...maps.get(type).values()];
+ for(const [type,[parentKey,childKey,field]] of Object.entries(child)){
+  const parents=new Map((x[parentKey]||[]).map(p=>[p.entityId,p]));
+  for(const p of parents.values())p[childKey]=[];
+  for(const a of children.get(type).values()){
+   const p=parents.get(a[field]);
+   if(!p)throw Error("Missing parent for "+type+" "+a.entityId);
+   p[childKey].push(a);
+  }
+ }
+ x.fileMetaData.currentKnowledge=[...target].map(([d,n])=>d+"-"+n).join(",");
+ return {x,report:{applied,skipped,ignored,updates:used.size,knowledge:x.fileMetaData.currentKnowledge}};
+}
+async function readZip(file){
+ const buf=await file.arrayBuffer(),v=new DataView(buf),b=new Uint8Array(buf);
+ let e=-1;for(let i=b.length-22;i>=Math.max(0,b.length-65557);i--)if(v.getUint32(i,true)===0x06054b50&&i+22+v.getUint16(i+20,true)===b.length){e=i;break;}
+ if(e<0||v.getUint16(e+4,true)||v.getUint16(e+6,true))throw Error("Unsupported or invalid ZIP archive.");
+ const count=v.getUint16(e+10,true),size=v.getUint32(e+12,true);let p=v.getUint32(e+16,true);
+ if(count===65535||p+size>e)throw Error("ZIP64 or invalid directory; extract the folder first.");
+ const entries=[],names=new Set();let total=0;
+ for(let i=0;i<count;i++){
+  if(p+46>e||v.getUint32(p,true)!==0x02014b50)throw Error("Invalid ZIP entry.");
+  const flags=v.getUint16(p+8,true),method=v.getUint16(p+10,true),packed=v.getUint32(p+20,true),unpacked=v.getUint32(p+24,true),nl=v.getUint16(p+28,true),xl=v.getUint16(p+30,true),cl=v.getUint16(p+32,true),off=v.getUint32(p+42,true);
+  if(p+46+nl+xl+cl>e)throw Error("Truncated ZIP entry.");
+  const path=new TextDecoder().decode(b.subarray(p+46,p+46+nl));p+=46+nl+xl+cl;
+  if(!/(?:Budget\.ymeta|Budget\.yfull|\.ydiff|\.ydevice)$/i.test(path))continue;
+  if(names.has(path)||path.split("/").includes("..")||path.startsWith("/")||flags&1||![0,8].includes(method))throw Error("Unsupported or duplicate ZIP entry: "+path);
+  names.add(path);total+=unpacked;
+  if(total>512*1024*1024||unpacked>128*1024*1024)throw Error("ZIP budget exceeds safe memory limits; select an extracted folder.");
+  entries.push({path,async text(){
+   if(off+30>b.length||v.getUint32(off,true)!==0x04034b50)throw Error("Invalid ZIP local header.");
+   const begin=off+30+v.getUint16(off+26,true)+v.getUint16(off+28,true);
+   if(begin+packed>b.length)throw Error("Truncated ZIP data.");
+   const bytes=b.subarray(begin,begin+packed);
+   let out=bytes;if(method===8){
+    if(typeof DecompressionStream!=="function")throw Error("ZIP extraction unsupported; select an extracted folder.");
+    const reader=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader(),parts=[];let n=0;
+    try{for(;;){const r=await reader.read();if(r.done)break;n+=r.value.length;if(n>unpacked)throw Error("Invalid ZIP expanded size.");parts.push(r.value);}}finally{await reader.cancel();}
+    out=new Uint8Array(n);let at=0;for(const part of parts){out.set(part,at);at+=part.length;}
+   }
+   if(out.length!==unpacked)throw Error("ZIP size mismatch: "+path);
+   let crc=0xffffffff;for(const byte of out){crc^=byte;for(let j=0;j<8;j++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}
+   // Central directory CRC is captured per entry below.
+   if(((crc^0xffffffff)>>>0)!==entries.find(a=>a.path===path).crc)throw Error("ZIP checksum mismatch: "+path);
+   return new TextDecoder().decode(out);
+  },crc:v.getUint32(p-46-nl-xl-cl+16,true)});
+ }
+ return entries;
+}
+async function loadBudgetSource(files,progress){
+ const parse=async f=>{try{return JSON.parse(await f.text());}catch(e){throw Error("Cannot read "+f.path+": "+e.message);}};
+ if(files.length===1&&/\.yfull$/i.test(files[0].name)&&!files[0].webkitRelativePath){
+  const f=files[0];return {x:await parse({path:f.name,text:()=>f.text()}),report:{mode:"snapshot only; updates not checked",applied:0,updates:0},source:f.name};
+ }
+ const entries=files.length===1&&/\.zip$/i.test(files[0].name)?await readZip(files[0]):files.map(f=>({path:f.webkitRelativePath||f.name,text:()=>f.text()}));
+ const metas=entries.filter(f=>/(^|\/)Budget\.ymeta$/i.test(f.path));
+ if(metas.length!==1)throw Error("Select one complete .ynab4 budget folder or ZIP (exactly one Budget.ymeta is required).");
+ const meta=await parse(metas[0]),rel=meta.relativeDataFolderName;
+ if(typeof rel!=="string"||!/^[^/\\]+$/.test(rel)||rel==="."||rel==="..")throw Error("Invalid active budget folder in Budget.ymeta.");
+ const prefix=metas[0].path.slice(0,-"Budget.ymeta".length)+rel+"/",active=entries.filter(f=>f.path.startsWith(prefix));
+ const snapshots=active.filter(f=>/(^|\/)Budget\.yfull$/i.test(f.path));
+ if(!snapshots.length)throw Error("No Budget.yfull in the active data folder.");
+ const candidates=[],diffs=[],devices=[];
+ for(const f of snapshots){const data=await parse(f);validateSource(data);candidates.push({data,path:f.path,k:knowledge(data.fileMetaData?.currentKnowledge)});}
+ const revisions=candidates.map(c=>c.k);
+ const max=new Map();for(const k of revisions)for(const [d,n] of k)max.set(d,Math.max(max.get(d)??-1,n));
+ candidates.sort((a,b)=>[...max].filter(([d,n])=>(b.k.get(d)??-1)<n).length-[...max].filter(([d,n])=>(a.k.get(d)??-1)<n).length);
+ const diffFiles=active.filter(f=>/\.ydiff$/i.test(f.path));
+ for(let i=0;i<diffFiles.length;i++){const f=diffFiles[i];if(i%50===0){progress("Reading incremental updates "+i+" / "+diffFiles.length+"…");await yieldUI();}const data=await parse(f);if(data.budgetDataGUID&&data.budgetDataGUID!==rel)throw Error("Update belongs to a different budget: "+f.path);diffs.push({data,path:f.path});}
+ for(const f of active.filter(f=>/\.ydevice$/i.test(f.path)))devices.push(await parse(f));
+ let errors=[];
+ for(const c of candidates){
+  try{
+   progress("Reconstructing budget from "+c.path+"…");await yieldUI();
+   const r=reconstruct(c.data,diffs,devices,revisions);validateSource(r.x);
+   return {...r,source:c.path,report:{...r.report,mode:"folder reconstruction",snapshots:snapshots.length,diffs:diffFiles.length,devices:devices.length}};
+  }catch(e){errors.push(e.message);}
+ }
+ throw Error("No snapshot can be safely brought up to date. "+errors.slice(0,3).join(" | "));
+}
+async function convert(files,progress){
  const schema=window.MFPImportSchema?.();if(!schema||schema.version!==4)throw Error("Import schema is unavailable or unsupported. Please update the application.");
  progress("Reading YNAB4 file…");await yieldUI();
- const raw=await file.text();let x;try{x=JSON.parse(raw);}catch{throw Error("Could not parse YNAB4 JSON.");}
+ const {x,report,source}=await loadBudgetSource(files,progress);
  validateSource(x);progress("Creating new SQLite database…");await yieldUI();
  const SQL=await window.initSqlJs({locateFile:f=>"https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.13.0/"+f});
  const db=new SQL.Database();
@@ -72,9 +257,10 @@ async function convert(file,progress){
   db.run("INSERT INTO mfp_monthly_balances SELECT * FROM mfp_bucket_month");
   await yieldUI();
   db.run("INSERT INTO mfp_monthly_summary SELECT * FROM mfp_budget_summary");
-  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[4,null,229,229,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 4","Integrity and source record count checks"]);
-  db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["source_file",file.name]);
+  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[4,null,245,245,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 4","Integrity and source record count checks"]);
+  db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["source_file",source]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["imported_at",new Date().toISOString()]);
+  db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["ynab4_reconstruction",JSON.stringify(report)]);
   db.run("PRAGMA user_version=4");
   progress("Validating imported records…");await yieldUI();
   if(queryOne(db,"PRAGMA integrity_check")!=="ok")throw Error("SQLite integrity check failed.");
@@ -85,7 +271,7 @@ async function convert(file,progress){
   for(const t of x.transactions)if(!t.isTombstone&&t.accountId)expectedBalances.set(t.accountId,(expectedBalances.get(t.accountId)||0)+Math.round(Number(t.amount||0)*100));
   const balanceRows=db.exec("SELECT account_id,CAST(ROUND(SUM(amount_milliunits)*100) AS INTEGER) FROM transactions WHERE COALESCE(deleted,0)=0 GROUP BY account_id")[0]?.values||[];
   for(const [id,cents] of balanceRows)if(cents!==(expectedBalances.get(id)||0))throw Error("Account balance validation failed.");
-  const result=db.export();return {bytes:result,counts:expected};
+  const result=db.export();return {bytes:result,counts:expected,report};
  }finally{db.close();}
 }
 function cleanName(value){
@@ -108,24 +294,27 @@ function panel(){
  const host=document.getElementById("accountContent");if(!host||host.querySelector("#ynab4-import-settings"))return;
  const section=document.createElement("section");section.id="ynab4-import-settings";section.className="panel";
  const heading=document.createElement("h3");heading.textContent="Import YNAB4";
- const info=document.createElement("p");info.textContent="Create a new SQLite file from a .yfull budget. Your working database will not be changed. The result is offered for download; load it separately in Load Budget.";
+ const info=document.createElement("p");info.textContent="Select the complete .ynab4 folder (including subfolders) or its ZIP archive to reconstruct the budget and apply outstanding updates. A single .yfull can still be imported as an unchecked snapshot. Your working database will not be changed.";
  const label=document.createElement("label");label.textContent="New budget name (without .sqlite)";label.style.cssText="display:block;font-weight:600;margin:10px 0 4px";
  const name=document.createElement("input");name.type="text";name.placeholder="Personal Budget";name.maxLength=160;name.style.cssText="display:block;box-sizing:border-box;width:100%;padding:10px;border:1px solid #9aafc0;border-radius:7px";
- const picker=document.createElement("input");picker.type="file";picker.accept=".yfull,application/json";picker.style.cssText="display:block;max-width:100%;margin:12px 0";
+ const folderLabel=document.createElement("label");folderLabel.textContent="Select complete YNAB4 budget folder";folderLabel.style.display="block";
+ const picker=document.createElement("input");picker.type="file";picker.setAttribute("webkitdirectory","");picker.multiple=true;picker.style.cssText="display:block;max-width:100%;margin:8px 0";folderLabel.append(picker);
+ const zipLabel=document.createElement("label");zipLabel.textContent="Or select downloaded ZIP / single .yfull";zipLabel.style.display="block";
+ const archive=document.createElement("input");archive.type="file";archive.accept=".zip,.yfull";archive.style.cssText=picker.style.cssText;zipLabel.append(archive);picker.onchange=()=>{if(picker.files.length)archive.value="";};archive.onchange=()=>{if(archive.files.length)picker.value="";};
  const button=document.createElement("button");button.type="button";button.textContent="Import and download SQLite";button.style.cssText="min-height:44px;padding:10px 14px;border:0;border-radius:8px;background:#173852;color:white;font-weight:600";
  const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="overflow-wrap:anywhere";
  const warning=document.createElement("p");warning.textContent="For privacy, conversion runs on this device. Android Chrome chooses the download destination. The app can detect names it previously exported, but cannot inspect your Downloads folder for existing filenames. Check there before importing; Chrome may rename a duplicate download.";warning.style.cssText="font-size:12px;color:#555";
  button.onclick=async()=>{
   if(button.disabled)return;let filename;
-  try{filename=cleanName(name.value);reserveName(filename);if(!picker.files?.[0])throw Error("Select a YNAB4 .yfull file.");if(!/\.yfull$/i.test(picker.files[0].name))throw Error("Choose a .yfull file.");
-   button.disabled=true;const result=await convert(picker.files[0],message=>{status.textContent=message;});
+  try{filename=cleanName(name.value);reserveName(filename);const selected=Array.from(picker.files.length?picker.files:archive.files);if(!selected.length)throw Error("Select a complete YNAB4 budget folder or ZIP.");if(!picker.files.length&&/\.yfull$/i.test(selected[0].name)&&!confirm("Import a snapshot only? Outstanding YNAB4 updates will not be checked."))return;
+   button.disabled=true;const result=await convert(selected,message=>{status.textContent=message;});
    // Repeat check immediately before offering the file.
    reserveName(filename);await saveFile(result.bytes,filename);rememberName(filename);
-   status.textContent="Download requested: "+filename+" — "+result.counts.accounts+" accounts, "+result.counts.transactions+" transactions. Verify the file in Downloads before using Load Budget. Current budget unchanged.";
+   status.textContent="Download requested: "+filename+" — "+result.counts.accounts+" accounts, "+result.counts.transactions+" transactions. "+result.report.mode+"; "+result.report.applied+" entity changes applied from "+result.report.updates+" update files. "+(result.report.knowledge?"Final knowledge: "+result.report.knowledge+". ":"")+"Verify the file in Downloads before using Load Budget. Current budget unchanged.";
   }catch(e){status.textContent="Import failed: "+(e?.message||String(e));alert(status.textContent);}
   finally{button.disabled=false;}
  };
- section.append(heading,info,label,name,picker,button,status,warning);
+ section.append(heading,info,label,name,folderLabel,zipLabel,button,status,warning);
  const load=host.querySelector("#local-database-setup");if(load)load.after(section);else host.append(section);
 }
 const observer=new MutationObserver(panel);observer.observe(document.getElementById("accountContent"),{childList:true,subtree:false});
