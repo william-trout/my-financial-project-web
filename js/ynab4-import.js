@@ -1,4 +1,4 @@
-/* v247 YNAB4 folder/ZIP reconstruction -> standalone SQLite download. Never touches the installed budget. */
+/* v248 YNAB4 folder/ZIP reconstruction -> standalone SQLite download. Never touches the installed budget. */
 (function(){
 "use strict";
 const BASE=String.raw`
@@ -257,7 +257,7 @@ async function convert(files,progress){
   db.run("INSERT INTO mfp_monthly_balances SELECT * FROM mfp_bucket_month");
   await yieldUI();
   db.run("INSERT INTO mfp_monthly_summary SELECT * FROM mfp_budget_summary");
-  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[4,null,247,247,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 4","Integrity and source record count checks"]);
+  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[4,null,248,248,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 4","Integrity and source record count checks"]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["source_file",source]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["imported_at",new Date().toISOString()]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["ynab4_reconstruction",JSON.stringify(report)]);
