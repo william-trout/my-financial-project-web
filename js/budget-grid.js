@@ -1,4 +1,4 @@
-/* Budget grid v242: AG Grid Community with application-owned category grouping. */
+/* Budget grid v243: AG Grid Community with application-owned category grouping. */
 (function(){
 const MONTH_KEY="mfp-budget-first-month";let currentMonth=null,showHidden=false,collapsed=new Set(JSON.parse(localStorage.getItem("mfp-budget-collapsed")||'["MasterCategory/__Hidden__"]')),api=null,serial=0,pendingMonthFocus=null,pendingHeaderMonth=null,orderTimer=null,orderPending=null,orderSaving=Promise.resolve();
 const fmt=c=>new Intl.NumberFormat("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}).format((Number(c)||0)/100);
@@ -49,7 +49,7 @@ window.MFPRenderBudget=async function(){
  try{
  
  const db=window.MFPInstalledDatabase;if(!db){clearTimeout(loadingTimer);summary.hidden=false;summary.textContent="Load a budget in Settings first.";return;}
- const catalog=await db.loadCategoryCatalog();if(!catalog||run!==serial)return;
+ const catalog=await db.loadCategoryCatalog();if(run!==serial)return;if(!catalog){clearTimeout(loadingTimer);summary.hidden=false;summary.textContent="Load a budget in Settings first.";return;}
  window._budgetCategoryGroups=catalog.groups;
  const width=host.clientWidth;const portrait=width<600;const categoryWidth=portrait?Math.max(135,Math.round(width*.40)):Math.max(135,Math.round(width*.18));const monthCount=3;const monthSpace=Math.max(0,width-categoryWidth-(portrait?2:8))/(portrait?1:3);const amountWidth=Math.floor(monthSpace/3);const budgetedWidth=Math.floor(monthSpace-2*amountWidth);const months=Array.from({length:monthCount},(_,i)=>shift(currentMonth,i));
  let {monthMaps,summaries}=await db.loadBudgetWindow(months);
@@ -61,7 +61,7 @@ window.MFPRenderBudget=async function(){
  const rows=[];
  for(const group of groups){
   const children=(byGroup.get(String(group.id))||[]).filter(c=>hiddenGroup(group)||showHidden||!c.hidden);
-  if(!hiddenGroup(group)&&!children.length)continue;
+  // Keep empty groups visible so newly created groups can be maintained and populated.
   const totals=months.map((m,j)=>children.reduce((a,c)=>{const v=monthMaps[j]?.get(String(c.id));for(const f of ["beginning","budgeted","activity","ending"])a[f]+=Number(v?.[f]||0);return a;},{beginning:0,budgeted:0,activity:0,ending:0}));
   const base={id:"group:"+group.id,isGroup:true,group,category:group.name+(group.hidden?" (hidden)":""),children:children.length};
   months.forEach((m,j)=>{for(const f of ["beginning","budgeted","activity","ending"])base[m+":"+f]=totals[j][f];});

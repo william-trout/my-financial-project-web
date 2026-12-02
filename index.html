@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#173a59">
 <title>My Financial Project</title>
-<link rel="stylesheet" href="css/styles.css?v=20261202-242">
+<link rel="stylesheet" href="css/styles.css?v=20261202-243">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/styles/ag-grid.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/styles/ag-theme-quartz.css">
 <style>
@@ -77,14 +77,13 @@ body:has(#accountContent .budget-screen-grid)>header{display:none!important}
 <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/dist/ag-grid-community.min.js" defer></script>
 </head>
 <body>
-<header style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><h1 style="font-size:clamp(12px,4.1vw,19px);white-space:nowrap;flex:1;min-width:0;margin:0">My Financial Project <small style="font-size:10px;font-weight:normal;white-space:nowrap">v242 · <span id="appBuild">JS pending</span> · <span id="dbBuild">DB —</span></small></h1><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header><div id="transactionContext"><button id="back" type="button" aria-label="Back to Home" title="Back to Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button><span id="contextAccount"></span><span id="contextBalance"></span></div>
+<header style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><h1 style="font-size:clamp(12px,4.1vw,19px);white-space:nowrap;flex:1;min-width:0;margin:0">My Financial Project <small style="font-size:10px;font-weight:normal;white-space:nowrap">v243 · <span id="appBuild">JS pending</span> · <span id="dbBuild">DB —</span></small></h1><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header><div id="transactionContext"><button id="back" type="button" aria-label="Back to Home" title="Back to Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button><span id="contextAccount"></span><span id="contextBalance"></span></div>
 <main>
 <section id="home">
 
 <div class="grid">
 <button class="tile" data-page="Accounts"><span class="symbol">💼</span><strong>Accounts</strong><small>Balances &amp; registers</small></button>
 <button class="tile" data-page="Transactions"><span class="symbol">↔️</span><strong>Transactions</strong><small>Search &amp; manage</small></button>
-<button class="tile" data-page="Categories"><span class="symbol">🗂️</span><strong>Categories</strong><small>Groups &amp; subcategories</small></button>
 <button class="tile" data-page="Budget"><span class="symbol">📊</span><strong>Budget</strong><small>Categories &amp; balances</small></button>
 <button class="tile" data-page="Import"><span class="symbol">📥</span><strong>Import</strong><small>Empower &amp; YNAB</small></button>
 <button class="tile" data-page="Reports"><span class="symbol">📅</span><strong>Reports</strong><small>Monthly summaries</small></button>
@@ -102,6 +101,22 @@ document.addEventListener("keydown",function(e){
   if(!primary||!primary.getClientRects().length)return;
   e.preventDefault();e.stopImmediatePropagation();primary.click();
 },true);
+function mainMenuArrowTarget(rects,index,key){
+ if(!rects.length)return -1;
+ if(index<0)return 0;
+ const rows=[];
+ for(const i of rects.map((_,i)=>i).sort((a,b)=>rects[a].top-rects[b].top||rects[a].left-rects[b].left)){
+  const row=rows.find(r=>Math.abs(rects[r[0]].top-rects[i].top)<2);
+  if(row)row.push(i);else rows.push([i]);
+ }
+ for(const row of rows)row.sort((a,b)=>rects[a].left-rects[b].left);
+ const r=rows.findIndex(row=>row.includes(index)),col=rows[r].indexOf(index);
+ if(key==="ArrowLeft"||key==="ArrowRight")return rows[r][col+(key==="ArrowLeft"?-1:1)]??index;
+ const adjacent=rows[r+(key==="ArrowUp"?-1:1)];
+ if(!adjacent)return index;
+ const center=i=>rects[i].left+rects[i].width/2;
+ return adjacent.reduce((best,i)=>Math.abs(center(i)-center(index))<Math.abs(center(best)-center(index))?i:best,adjacent[0]);
+}
 function focusMainMenuFirst(){
   const home=document.getElementById("home");
   if(home&&!home.hidden&&getComputedStyle(home).display!=="none")home.querySelector("button.tile:not(:disabled)")?.focus();
@@ -110,7 +125,7 @@ document.addEventListener("DOMContentLoaded",()=>{if(!location.hash){focusMainMe
 document.addEventListener("keydown",function(e){
   if(!["ArrowDown","ArrowUp","ArrowRight","ArrowLeft"].includes(e.key)||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
   const home=document.getElementById("home");
-  if(!home||home.hidden||getComputedStyle(home).display==="none")return;
+  if(!home||home.hidden||getComputedStyle(home).display==="none"||document.querySelector("dialog[open],.editor-overlay,.amount-calculator-overlay"))return;
   const tiles=[...home.querySelectorAll("button.tile:not(:disabled)")].filter(b=>b.getClientRects().length);
   if(!tiles.length)return;
   const active=document.activeElement;
@@ -118,9 +133,8 @@ document.addEventListener("keydown",function(e){
   if(active&&!tiles.includes(active)&&active!==document.body&&active!==document.documentElement)return;
   e.preventDefault();
   e.stopImmediatePropagation();
-  const i=tiles.indexOf(active),forward=e.key==="ArrowDown"||e.key==="ArrowRight";
-  const next=forward?Math.min(tiles.length-1,i<0?0:i+1):Math.max(0,i<0?tiles.length-1:i-1);
-  tiles[next].focus();
+  const next=mainMenuArrowTarget(tiles.map(b=>b.getBoundingClientRect()),tiles.indexOf(active),e.key);
+  if(next>=0)tiles[next].focus();
 },true);
 </script>
 <section id="detail" hidden>
@@ -130,11 +144,11 @@ document.addEventListener("keydown",function(e){
 </main>
 
 <script src="js/transaction-lookups.js?v=20261129-67" defer></script>
-<script src="js/transaction-editor.js?v=20261202-242" defer></script>
-<script src="js/local-database-install.js?v=20261202-242" defer></script>
-<script src="js/ynab4-import.js?v=20261202-242" defer></script>
-<script src="js/memory-diagnostics.js?v=20261202-242" defer></script>
-<script src="js/app.js?v=20261202-242" defer></script>
-<script src="js/budget-grid.js?v=20261202-242" defer></script>
+<script src="js/transaction-editor.js?v=20261202-243" defer></script>
+<script src="js/local-database-install.js?v=20261202-243" defer></script>
+<script src="js/ynab4-import.js?v=20261202-243" defer></script>
+<script src="js/memory-diagnostics.js?v=20261202-243" defer></script>
+<script src="js/app.js?v=20261202-243" defer></script>
+<script src="js/budget-grid.js?v=20261202-243" defer></script>
 </body>
 </html>
