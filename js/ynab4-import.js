@@ -1,4 +1,4 @@
-/* v249 YNAB4 folder/ZIP reconstruction -> standalone SQLite download. Never touches the installed budget. */
+/* v250 YNAB4 folder/ZIP reconstruction -> standalone SQLite download. Never touches the installed budget. */
 (function(){
 "use strict";
 const BASE=String.raw`
@@ -73,7 +73,7 @@ function canonical(o){
  return "{"+Object.keys(o).sort().map(k=>JSON.stringify(k)+":"+canonical(o[k])).join(",")+"}";
 }
 function reconstruct(snapshot,diffs,devices,snapshotKnowledge=[]){
- const x=JSON.parse(JSON.stringify(snapshot)), base=knowledge(x.fileMetaData?.currentKnowledge);
+ const x=snapshot, base=knowledge(x.fileMetaData?.currentKnowledge);
  if(!base.size)throw Error("Snapshot lacks internal revision knowledge.");
  const target=new Map(base),byDevice=new Map(),guidById=new Map();
  const extend=k=>{for(const [d,n] of k)target.set(d,Math.max(target.get(d)??-1,n));};
@@ -208,8 +208,9 @@ async function readZip(file){
  }
  return entries;
 }
-async function loadBudgetSource(files,progress){
- const parse=async f=>{try{return JSON.parse(await f.text());}catch(e){throw Error("Cannot read "+f.path+": "+e.message);}};
+async function loadBudgetSource(files,progress,signal){
+ const check=()=>{if(signal?.aborted)throw Error("Import cancelled.");};
+ const parse=async f=>{check();try{const raw=await f.text();check();return JSON.parse(raw);}catch(e){throw Error("Cannot read "+f.path+": "+e.message);}};
  if(files.length===1&&/\.yfull$/i.test(files[0].name)&&!files[0].webkitRelativePath){
   const f=files[0];return {x:await parse({path:f.name,text:()=>f.text()}),report:{mode:"snapshot only; updates not checked",applied:0,updates:0},source:f.name};
  }
@@ -222,42 +223,72 @@ async function loadBudgetSource(files,progress){
  const snapshots=active.filter(f=>/(^|\/)Budget\.yfull$/i.test(f.path));
  if(!snapshots.length)throw Error("No Budget.yfull in the active data folder.");
  const candidates=[],diffs=[],devices=[];
- for(const f of snapshots){const data=await parse(f);validateSource(data);candidates.push({data,path:f.path,k:knowledge(data.fileMetaData?.currentKnowledge)});}
- const revisions=candidates.map(c=>c.k);
- const max=new Map();for(const k of revisions)for(const [d,n] of k)max.set(d,Math.max(max.get(d)??-1,n));
+ let retained=null;
+ for(let n=0;n<snapshots.length;n++){
+  check();progress("Reading snapshots "+(n+1)+" / "+snapshots.length+"…");await yieldUI();
+  const f=snapshots[n],data=await parse(f);validateSource(data);
+  const c={f,path:f.path,k:knowledge(data.fileMetaData?.currentKnowledge)};
+  candidates.push(c);
+  // Retain just one full snapshot in memory; reload another only if needed.
+  if(!retained||[...retained.c.k].every(([d,v])=>(c.k.get(d)??-1)>=v))retained={c,data};
+ }
+ const revisions=candidates.map(c=>c.k),max=new Map();
+ for(const k of revisions)for(const [d,n] of k)max.set(d,Math.max(max.get(d)??-1,n));
  candidates.sort((a,b)=>[...max].filter(([d,n])=>(b.k.get(d)??-1)<n).length-[...max].filter(([d,n])=>(a.k.get(d)??-1)<n).length);
  const diffFiles=active.filter(f=>/\.ydiff$/i.test(f.path));
- for(let i=0;i<diffFiles.length;i++){const f=diffFiles[i];if(i%50===0){progress("Reading incremental updates "+i+" / "+diffFiles.length+"…");await yieldUI();}const data=await parse(f);if(data.budgetDataGUID&&data.budgetDataGUID!==rel)throw Error("Update belongs to a different budget: "+f.path);diffs.push({data,path:f.path});}
+ let completed=0,covered=0,next=0,failure=null,failed=false;
+ progress("Reading updates 0 / "+diffFiles.length+"…");await yieldUI();
+ // Four in flight at most; preserve file order and do not trust timestamps or names.
+ async function worker(){
+  while(!failed&&next<diffFiles.length){
+   try{
+    check();const n=next++,f=diffFiles[n],data=await parse(f);
+    if(data.budgetDataGUID&&data.budgetDataGUID!==rel)throw Error("Update belongs to a different budget: "+f.path);
+    const [d,start]=revision(data.startVersion),[e,end]=revision(data.endVersion);
+    if(d!==e||d!==data.shortDeviceId||end<start||!Array.isArray(data.items))throw Error("Invalid update range: "+f.path);
+    if(revisions.every(k=>(k.get(d)??-1)>=end)){
+     data.items=[];covered++;
+    }
+    diffs[n]={data,path:f.path};completed++;
+    const stats=files.stats?.();
+    progress("Reading updates "+completed+" / "+diffFiles.length+" · "+covered+" already covered"+(stats?" · "+stats.cacheHits+" cached":"")+"…");
+    await yieldUI();
+   }catch(e){if(!failed){failed=true;failure=e;}return;}
+  }
+ }
+ await Promise.all(Array.from({length:Math.min(4,diffFiles.length)},worker));if(failed)throw failure;check();
  for(const f of active.filter(f=>/\.ydevice$/i.test(f.path)))devices.push(await parse(f));
  let errors=[];
  for(const c of candidates){
   try{
    progress("Reconstructing budget from "+c.path+"…");await yieldUI();
-   const r=reconstruct(c.data,diffs,devices,revisions);validateSource(r.x);
-   return {...r,source:c.path,report:{...r.report,mode:"folder reconstruction",snapshots:snapshots.length,diffs:diffFiles.length,devices:devices.length}};
-  }catch(e){errors.push(e.message);}
+   check();let data;if(retained?.c===c){data=retained.data;retained=null;}else{retained=null;data=await parse(c.f);}const r=reconstruct(data,diffs,devices,revisions);validateSource(r.x);
+   return {...r,source:c.path,report:{...r.report,mode:"folder reconstruction",snapshots:snapshots.length,diffs:diffFiles.length,coveredDiffs:covered,devices:devices.length,...(files.stats?.()||{})}};
+  }catch(e){check();errors.push(e.message);}
  }
  throw Error("No snapshot can be safely brought up to date. "+errors.slice(0,3).join(" | "));
 }
-async function convert(files,progress){
+async function convert(files,progress,signal,useCache){
+ const check=()=>{if(signal?.aborted)throw Error("Import cancelled.");};
+ if(files.length===1&&files[0].prepare)files=await files[0].prepare(progress,signal,useCache);check();
  const schema=window.MFPImportSchema?.();if(!schema||schema.version!==4)throw Error("Import schema is unavailable or unsupported. Please update the application.");
  progress("Reading YNAB4 file…");await yieldUI();
- const {x,report,source}=await loadBudgetSource(files,progress);
+ const {x,report,source}=await loadBudgetSource(files,progress,signal);check();
  validateSource(x);progress("Creating new SQLite database…");await yieldUI();
  const SQL=await window.initSqlJs({locateFile:f=>"https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.13.0/"+f});
- const db=new SQL.Database();
+ check();const db=new SQL.Database();
  try{
   db.run(BASE);
   // Use the same schema-3 and schema-4 SQL definitions as the application's loader.
   db.run(schema.sql3);db.run(schema.sql4);
   importInto(db,x,progress);
-  progress("Building budget calculations (this may take a minute)…");await yieldUI();
+  progress("Building budget calculations (this may take a minute)…");await yieldUI();check();
   db.run("INSERT INTO mfp_monthly_activity SELECT * FROM mfp_category_activity");
-  await yieldUI();
+  await yieldUI();check();
   db.run("INSERT INTO mfp_monthly_balances SELECT * FROM mfp_bucket_month");
-  await yieldUI();
+  await yieldUI();check();
   db.run("INSERT INTO mfp_monthly_summary SELECT * FROM mfp_budget_summary");
-  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[4,null,249,249,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 4","Integrity and source record count checks"]);
+  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[4,null,250,250,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 4","Integrity and source record count checks"]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["source_file",source]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["imported_at",new Date().toISOString()]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["ynab4_reconstruction",JSON.stringify(report)]);
@@ -271,7 +302,7 @@ async function convert(files,progress){
   for(const t of x.transactions)if(!t.isTombstone&&t.accountId)expectedBalances.set(t.accountId,(expectedBalances.get(t.accountId)||0)+Math.round(Number(t.amount||0)*100));
   const balanceRows=db.exec("SELECT account_id,CAST(ROUND(SUM(amount_milliunits)*100) AS INTEGER) FROM transactions WHERE COALESCE(deleted,0)=0 GROUP BY account_id")[0]?.values||[];
   for(const [id,cents] of balanceRows)if(cents!==(expectedBalances.get(id)||0))throw Error("Account balance validation failed.");
-  const result=db.export();return {bytes:result,counts:expected,report};
+  check();const result=db.export();return {bytes:result,counts:expected,report};
  }finally{db.close();}
 }
 function cleanName(value){
@@ -299,12 +330,12 @@ function panel(){
  const name=document.createElement("input");name.type="text";name.placeholder="Personal Budget";name.maxLength=160;name.style.cssText="display:block;box-sizing:border-box;width:100%;padding:10px;border:1px solid #9aafc0;border-radius:7px";
  const sources=document.createElement("div");sources.style.cssText="display:grid;gap:6px;margin:10px 0";
  const sourceStatus=document.createElement("p");sourceStatus.setAttribute("role","status");sourceStatus.style.overflowWrap="anywhere";sourceStatus.textContent="No source selected.";
- let selected=[],sourceKind="";
+ let selected=[],sourceKind="",controller=null;
  function setSource(files,kind,label){selected=Array.from(files);sourceKind=kind;sourceStatus.textContent=label;}
  const sourceButton=(text,fn)=>{const b=document.createElement("button");b.type="button";b.textContent=text;b.style.cssText="min-height:44px;padding:8px;border:1px solid #9aafc0;border-radius:7px;background:white;color:#173852;text-align:left";b.onclick=fn;return b;};
  function selectBudget(files,kind,path){
   if(!section.isConnected)return;
-  setSource(files,kind,(kind==="folder"?"Local folder: ":"OneDrive: ")+path+" ("+files.length+" listed YNAB files)");
+  setSource(files,kind,(kind==="folder"?"Local folder: ":"OneDrive: ")+path+(kind==="onedrive"?" (active files scanned on import)":" ("+files.length+" listed YNAB files)"));
   if(!name.value)name.value=path.split("/").pop().replace(/\.ynab4$/i,"").replace(/[\\/:*?"<>|]/g,"-").slice(0,160);
  }
  function localPicker(title,folder=false){
@@ -332,18 +363,22 @@ function panel(){
  cloud.id="ynab4-browse-onedrive";cloud.style.cssText+=";background:#173852;color:white;font-weight:600";sources.append(cloud,sourceStatus);
  const button=document.createElement("button");button.type="button";button.textContent="Import and download SQLite";button.style.cssText="min-height:44px;padding:10px 14px;border:0;border-radius:8px;background:#173852;color:white;font-weight:600";
  const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="overflow-wrap:anywhere";
+ const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Cancel import";cancel.hidden=true;cancel.onclick=()=>{controller?.abort();status.textContent="Cancelling import…";};
+ const checkpointLabel=document.createElement("label"),checkpoint=document.createElement("input");checkpoint.type="checkbox";checkpointLabel.append(checkpoint,document.createTextNode(" Resume interrupted OneDrive downloads (temporary unencrypted files stored on this device, up to 128 MB of listed source files per budget)."));checkpointLabel.style.cssText="display:block;margin:8px 0;font-size:13px";
+ const clear=document.createElement("button");clear.type="button";clear.textContent="Clear import checkpoint";clear.onclick=async()=>{try{await window.MFPOneDrive.clearCheckpoint();status.textContent="Import checkpoint cleared.";}catch(e){status.textContent="Could not clear checkpoint: "+e.message;}};
  const warning=document.createElement("p");warning.textContent="For privacy, conversion runs on this device. Android Chrome chooses the download destination. The app can detect names it previously exported, but cannot inspect your Downloads folder for existing filenames. Check there before importing; Chrome may rename a duplicate download.";warning.style.cssText="font-size:12px;color:#555";
  button.onclick=async()=>{
   if(button.disabled)return;let filename;
   try{filename=cleanName(name.value);reserveName(filename);if(!selected.length)throw Error("Select a local or OneDrive budget source.");if(sourceKind==="snapshot"&&!confirm("Import a snapshot only? Outstanding YNAB4 updates will not be checked."))return;
-   button.disabled=true;for(const b of sources.querySelectorAll("button"))b.disabled=true;const result=await convert(selected.slice(),message=>{status.textContent=message;});
+   button.disabled=true;cancel.hidden=false;clear.disabled=true;checkpoint.disabled=true;controller=new AbortController();for(const b of sources.querySelectorAll("button"))b.disabled=true;const result=await convert(selected.slice(),message=>{status.textContent=message;},controller.signal,sourceKind==="onedrive"&&checkpoint.checked);if(controller.signal.aborted)throw Error("Import cancelled.");
    // Repeat check immediately before offering the file.
    reserveName(filename);await saveFile(result.bytes,filename);rememberName(filename);
-   status.textContent="Download requested: "+filename+" — "+result.counts.accounts+" accounts, "+result.counts.transactions+" transactions. "+result.report.mode+"; "+result.report.applied+" entity changes applied from "+result.report.updates+" update files. "+(result.report.knowledge?"Final knowledge: "+result.report.knowledge+". ":"")+"Verify the file in Downloads before using Load Budget. Current budget unchanged.";
-  }catch(e){status.textContent="Import failed: "+(e?.message||String(e));alert(status.textContent);}
-  finally{button.disabled=false;for(const b of sources.querySelectorAll("button"))b.disabled=false;}
+   if(sourceKind==="onedrive"&&checkpoint.checked){try{await window.MFPOneDrive.clearCheckpoint();}catch{}}
+   status.textContent="Download requested: "+filename+" — "+result.counts.accounts+" accounts, "+result.counts.transactions+" transactions. "+result.report.mode+"; "+result.report.applied+" entity changes applied from "+result.report.updates+" update files. "+(result.report.coveredDiffs!=null?result.report.coveredDiffs+" already-covered update files; "+(result.report.cacheHits||0)+" cached reads. ":"")+(result.report.knowledge?"Final knowledge: "+result.report.knowledge+". ":"")+"Verify the file in Downloads before using Load Budget. Current budget unchanged.";
+  }catch(e){status.textContent=controller?.signal.aborted?"Import cancelled. No database exported.":("Import failed: "+(e?.message||String(e)));if(!controller?.signal.aborted)alert(status.textContent);}
+  finally{controller=null;cancel.hidden=true;clear.disabled=false;checkpoint.disabled=false;button.disabled=false;for(const b of sources.querySelectorAll("button"))b.disabled=false;}
  };
- section.append(heading,info,sources,label,name,button,status,warning);
+ section.append(heading,info,sources,label,name,checkpointLabel,clear,button,cancel,status,warning);
  const load=host.querySelector("#local-database-setup");if(load)load.after(section);else host.append(section);
 }
 const observer=new MutationObserver(panel);observer.observe(document.getElementById("accountContent"),{childList:true,subtree:false});
