@@ -1,4 +1,4 @@
-/* Budget worker v204. SQLite and full-byte persistence run off the UI thread. */
+/* Budget worker v258. SQLite and full-byte persistence run off the UI thread. */
 "use strict";
 const NAME="mfp-installed-ynab4",STORE="files",KEY="source",JOURNAL="undo-journal",LIMIT=50,PAGE=4096;
 let SQL,db,bytes,revision,filename,queue=Promise.resolve();
@@ -57,4 +57,65 @@ async function save({month,categoryId,amount,months,context}){if(!/^\d{4}-\d{2}$
    const cols=Object.keys(data);db.run("INSERT INTO monthly_allocations("+cols.join(",")+") VALUES ("+cols.map(()=>"?").join(",")+")",cols.map(k=>data[k]));
   }
  refreshBudgetAssignment(db,{month,categoryId});db.run("COMMIT");}catch(e){db.run("ROLLBACK");throw e;}const next=db.export(),patch=delta(before,next);if(patch.pages.length){const entry={...patch,description:"Budget "+month+" "+categoryId,time:new Date().toISOString(),beforeContext:context,afterContext:context};try{await persist(next,entry);}catch(e){db.close();db=null;throw e;}bytes=next;}return readBudgetWindow(db,months);}
-self.onmessage=e=>{const {id,request}=e.data;queue=queue.then(async()=>{try{self.postMessage({id,result:await save(request)});}catch(error){self.postMessage({id,error:error.message||String(error)});}});};
+
+function copyPlan(source,destination){
+ const protectedIds=new Set(destination.filter(r=>Number(r.budgeted_milliunits||0)!==0).map(r=>String(r.category_id)));
+ const zeroRows=new Map();
+ for(const r of destination)if(!Number(r.deleted||0)&&!protectedIds.has(String(r.category_id))&&!zeroRows.has(String(r.category_id)))zeroRows.set(String(r.category_id),r.entity_id);
+ const changes=[];let skipped=0;
+ for(const r of source){
+  const cents=Number(r.budgeted_cents||0);if(!Number.isSafeInteger(cents))throw Error("Invalid source budget amount");
+  if(!cents)continue;
+  const id=String(r.category_id);
+  if(protectedIds.has(id)){skipped++;continue;}
+  changes.push({id,cents,existing:zeroRows.get(id)||null});
+ }
+ return {changes,skipped};
+}
+async function copyForward({month,context}){
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw Error("Invalid source budget month");
+ const [year,number]=month.split("-").map(Number),target=new Date(Date.UTC(year,number,1)).toISOString().slice(0,7);
+ await ensureOpen();
+ const read=(sql,args=[])=>{const st=db.prepare(sql),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
+ const before=bytes;
+ let report;
+ db.run("BEGIN");
+ try{
+  const source=read("SELECT a.category_id,a.budgeted_cents FROM mfp_category_allocations a JOIN categories c ON c.entity_id=a.category_id LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE a.month=? AND COALESCE(c.deleted,0)=0 AND c.entity_id NOT IN ('Category/__ImmediateIncome__','Category/__DeferredIncome__','Category/__Split__') AND LOWER(COALESCE(c.name,''))<>'__internal__' AND LOWER(COALESCE(g.name,''))<>'__internal__' AND LOWER(COALESCE(c.group_id,''))<>'mastercategory/__internal__'",[month+"-01"]);
+  const destination=read("SELECT a.* FROM monthly_allocations a JOIN monthly_budgets b ON b.entity_id=a.monthly_budget_id WHERE substr(b.month,1,7)=?",[target]);
+  const {changes,skipped}=copyPlan(source,destination);
+  report={target,copied:changes.length,skipped};
+  if(changes.length){
+   let budget=read("SELECT entity_id FROM monthly_budgets WHERE substr(month,1,7)=? AND COALESCE(deleted,0)=0 ORDER BY entity_id LIMIT 1",[target])[0]?.entity_id;
+   if(!budget){
+    budget=crypto.randomUUID();
+    const data={entity_id:budget,month:target+"-01"};
+    for(const col of read("PRAGMA table_info(monthly_budgets)"))if(col.notnull&&!col.dflt_value&&!(col.name in data)){
+     if(col.name==="budget_id")data[col.name]=budget;else throw Error("Monthly budget requires additional field: "+col.name);
+    }
+    const keys=Object.keys(data);db.run("INSERT INTO monthly_budgets("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>data[k]));
+   }
+   const columns=read("PRAGMA table_info(monthly_allocations)");
+   for(const c of changes){
+    if(c.existing)db.run("UPDATE monthly_allocations SET budgeted_milliunits=? WHERE entity_id=? AND COALESCE(budgeted_milliunits,0)=0",[c.cents/100,c.existing]);
+    else{
+     const data={entity_id:crypto.randomUUID(),monthly_budget_id:budget,category_id:c.id,budgeted_milliunits:c.cents/100,overspending_handling:"AffectsBuffer"};
+     for(const col of columns)if(col.notnull&&!col.dflt_value&&!(col.name in data))throw Error("Monthly allocation requires additional field: "+col.name);
+     const keys=Object.keys(data);db.run("INSERT INTO monthly_allocations("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>data[k]));
+    }
+   }
+   refreshBudgetCache(db);
+  }
+  db.run("COMMIT");
+ }catch(e){db.run("ROLLBACK");throw e;}
+ if(report.copied){
+  const next=db.export(),patch=delta(before,next);
+  if(patch.pages.length){
+   const entry={...patch,description:"Copy budget "+month+" to "+target+" ("+report.copied+" categories)",time:new Date().toISOString(),beforeContext:context,afterContext:context};
+   try{await persist(next,entry);}catch(e){db.close();db=null;throw e;}bytes=next;
+  }
+ }
+ return report;
+}
+
+self.onmessage=e=>{const {id,request}=e.data;queue=queue.then(async()=>{try{self.postMessage({id,result:await (request.operation==="copyForward"?copyForward(request):save(request))});}catch(error){self.postMessage({id,error:error.message||String(error)});}});};
