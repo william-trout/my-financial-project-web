@@ -1,4 +1,4 @@
-/* v254: Read-only OneDrive browser. OAuth authorization code + PKCE; no server or secret. */
+/* v255: Read-only OneDrive browser. OAuth authorization code + PKCE; no server or secret. */
 (function(){
 "use strict";
 const GRAPH="https://graph.microsoft.com/v1.0",AUTH="https://login.microsoftonline.com/consumers/oauth2/v2.0",SCOPE="https://graph.microsoft.com/Files.Read";
@@ -25,7 +25,7 @@ async function finishSignIn(){
  if(!pending)return;
  sessionStorage.removeItem(PENDING);
  // Remove the code before loading other app components or external requests.
- history.replaceState({screen:"Settings"},"",redirect+"?v=20261202-254#Settings");
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261202-255#Settings");
  returned=true;
  try{
   if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
