@@ -32,7 +32,7 @@ function applyDelta(bytes,entry,forward){const out=new Uint8Array(forward?entry.
 async function persistJournal(snapshot,next,journal,upgrade=false){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite"),os=tx.objectStore(STORE),b=os.get(KEY),j=os.get(JOURNAL),n=os.get("source-filename");let conflict=false;function check(){if([b,j,n].some(r=>r.readyState!=="done"))return;const current=new Uint8Array(b.result||[]),prior=new Uint8Array(snapshot.bytes||[]);if(n.result!==snapshot.filename||(j.result?.revision||null)!==snapshot.journal.revision||current.length!==prior.length||current.some((v,i)=>v!==prior[i])){conflict=true;tx.abort();return;}if(upgrade){os.put({bytes:snapshot.bytes,filename:snapshot.filename,journal:snapshot.journal,created:new Date().toISOString()},'schema-recovery:'+snapshot.filename+':S'+String(upgrade).padStart(3,'0'));os.put(snapshot.filename+'-S'+String(SCHEMA).padStart(3,'0'),'source-version');}os.put(next,KEY);os.put(journal,JOURNAL);}b.onsuccess=j.onsuccess=n.onsuccess=check;tx.oncomplete=()=>{db.close();resolve();};tx.onabort=()=>{db.close();reject(Error(conflict?"Budget changed in another tab; retry.":tx.error?.message||"Save aborted"));};});}
 function context(){return window.MFPCaptureUndoContext?.()||null;}
 function changed(ctx){window.dispatchEvent(new CustomEvent("mfp-database-installed",{detail:{undoContext:ctx}}));window.dispatchEvent(new Event("mfp-undo-changed"));}
-function commitWorkingCopy(mutator,description="Modify budget",afterContext=null){return queued(async()=>{await ensureDailyBackup();const snapshot=await journalSnapshot();if(!snapshot.bytes)throw Error("No installed database");if(await schemaVersion(snapshot.bytes)!==SCHEMA)throw Error("Database schema upgrade required");const original=new Uint8Array(snapshot.bytes),beforeContext=context(),SQL=await sql(),db=new SQL.Database(original);let next;try{db.run("BEGIN");const result=mutator(db);if(result?.then)throw Error("Database mutator must be synchronous");refreshBudgetCache(db);db.run("COMMIT");next=db.export();}finally{db.close();}const patch=delta(original,next);if(!patch.pages.length)return;await inspect(next);const entry={...patch,description:String(description),time:new Date().toISOString(),beforeContext,afterContext:afterContext||context()};const journal={revision:crypto.randomUUID(),undo:[...snapshot.journal.undo,entry].slice(-LIMIT),redo:[]};await persistJournal(snapshot,next,journal);changed(null);});}
+function commitWorkingCopy(mutator,description="Modify budget",afterContext=null,budgetEdit=null){return queued(async()=>{await ensureDailyBackup();const snapshot=await journalSnapshot();if(!snapshot.bytes)throw Error("No installed database");if(await schemaVersion(snapshot.bytes)!==SCHEMA)throw Error("Database schema upgrade required");const original=new Uint8Array(snapshot.bytes),beforeContext=context(),SQL=await sql(),db=new SQL.Database(original);let next,budgetResult;try{db.run("BEGIN");const result=mutator(db);if(result?.then)throw Error("Database mutator must be synchronous");if(budgetEdit)refreshBudgetAssignment(db,budgetEdit);else refreshBudgetCache(db);budgetResult=budgetEdit?readBudgetWindow(db,budgetEdit.months):null;db.run("COMMIT");next=db.export();}finally{db.close();}const patch=delta(original,next);if(!patch.pages.length)return budgetResult;await inspect(next);const entry={...patch,description:String(description),time:new Date().toISOString(),beforeContext,afterContext:afterContext||context()};const journal={revision:crypto.randomUUID(),undo:[...snapshot.journal.undo,entry].slice(-LIMIT),redo:[]};await persistJournal(snapshot,next,journal);if(budgetEdit){window.dispatchEvent(new Event("mfp-undo-changed"));return budgetResult;}changed(null);});}
 function moveHistory(forward,count=1){const currentContext=context();return queued(async()=>{await ensureDailyBackup();const snapshot=await journalSnapshot();if(!snapshot.bytes)throw Error("No installed budget");if(await schemaVersion(snapshot.bytes)!==SCHEMA)throw Error("Database schema upgrade required");const undo=[...snapshot.journal.undo],redo=[...snapshot.journal.redo],from=forward?redo:undo,to=forward?undo:redo;if(!Number.isInteger(count)||count<1||count>from.length)throw Error("No such history operation");let next=new Uint8Array(snapshot.bytes),ctx;for(let i=0;i<count;i++){const entry=from.pop();next=applyDelta(next,entry,forward);to.push(entry);ctx=forward?entry.afterContext:entry.beforeContext;}await inspect(next);await persistJournal(snapshot,next,{revision:crypto.randomUUID(),undo,redo});changed(currentContext||ctx);});}
 function clearHistory(){return queued(async()=>{const snapshot=await journalSnapshot();if(!snapshot.bytes)throw Error("No installed budget");await persistJournal(snapshot,snapshot.bytes,{revision:crypto.randomUUID(),undo:[],redo:[]});});}
 async function historyInfo(){const j=await readLocal(JOURNAL)||{undo:[],redo:[]};const brief=e=>({description:e.description,time:e.time});return {undo:j.undo.map(brief).reverse(),redo:j.redo.map(brief).reverse()};}
@@ -551,7 +551,28 @@ async function loadBudgetSummary(months){
  const SQL=await sql(),db=new SQL.Database(new Uint8Array(bytes));
  try{const st=db.prepare("SELECT month,carryover,immediate,deferred_released,budgeted,previous_overspending,available FROM mfp_monthly_summary WHERE month IN ("+months.map(()=>"?").join(",")+")");try{st.bind(months.map(m=>m+"-01"));const out=new Map();while(st.step()){const x=st.getAsObject();out.set(String(x.month).slice(0,7),x);}return out;}finally{st.free();}}finally{db.close();}
 }
-async function saveBudgetAssignment(month,categoryId,amount){
+function refreshBudgetAssignment(db,{month,categoryId}){
+ const m=month+"-01", bounds=db.exec("SELECT MIN(month),MAX(month) FROM mfp_monthly_summary")[0]?.values[0];
+ if(!bounds||!bounds[0]||m<bounds[0]||m>bounds[1]){refreshBudgetCache(db);return;}
+ const q=(sql,args)=>{const st=db.prepare(sql),rows=[];try{st.bind(args);while(st.step())rows.push(st.getAsObject());return rows;}finally{st.free();}};
+ const rows=q("SELECT * FROM mfp_monthly_balances WHERE category_id=? AND month>=? ORDER BY month",[categoryId,m]);
+ if(!rows.length){refreshBudgetCache(db);return;}
+ const allocation=q("SELECT budgeted_cents,handling FROM mfp_category_allocations WHERE category_id=? AND month=?",[categoryId,m])[0];
+ let beginning=rows[0].beginning;
+ for(const row of rows){const budgeted=row.month===m?(allocation?.budgeted_cents||0):row.budgeted,handling=row.month===m?(allocation?.handling||"AffectsBuffer"):row.handling,ending=beginning+budgeted+row.activity,reduction=ending<0&&handling==="AffectsBuffer"?-ending:0;
+ db.run("UPDATE mfp_monthly_balances SET beginning=?,budgeted=?,handling=?,ending=?,next_buffer_reduction=? WHERE month=? AND category_id=?",[beginning,budgeted,handling,ending,reduction,row.month,categoryId]);beginning=reduction?0:ending;}
+ const summaries=q("SELECT * FROM mfp_monthly_summary WHERE month>=? ORDER BY month",[m]);
+ let available=summaries[0].available-summaries[0].immediate-summaries[0].deferred_released+summaries[0].budgeted+summaries[0].previous_overspending;
+ let previous=summaries[0].previous_overspending;
+ for(const row of summaries){const t=q("SELECT COALESCE(SUM(budgeted),0) b,COALESCE(SUM(ending),0) e,COALESCE(SUM(next_buffer_reduction),0) n FROM mfp_monthly_balances WHERE month=?",[row.month])[0];available+=row.immediate+row.deferred_released-t.b-previous;db.run("UPDATE mfp_monthly_summary SET budgeted=?,bucket_total=?,previous_overspending=?,available=?,carryover=? WHERE month=?",[t.b,t.e,previous,available,available-row.immediate-row.deferred_released+t.b,row.month]);previous=t.n;}
+}
+function readBudgetWindow(db,months){
+ const read=(q,args)=>{const st=db.prepare(q),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
+ const args=months.map(m=>m+"-01"),marks=args.map(()=>"?").join(","),maps=new Map(months.map(m=>[m,new Map()]));
+ for(const row of read("SELECT month,category_id,beginning,budgeted,activity,ending FROM mfp_monthly_balances WHERE month IN ("+marks+")",args))maps.get(row.month.slice(0,7)).set(String(row.category_id),row);
+ return {monthMaps:months.map(m=>maps.get(m)),summaries:new Map(read("SELECT * FROM mfp_monthly_summary WHERE month IN ("+marks+")",args).map(row=>[row.month.slice(0,7),row]))};
+}
+async function saveBudgetAssignment(month,categoryId,amount,months=[month]){
  if(!/^\d{4}-\d{2}$/.test(month)||!Number.isFinite(amount))throw Error("Invalid budget assignment");
  const cents=Math.round(amount*100);
  return commitWorkingCopy(db=>{
@@ -580,7 +601,7 @@ async function saveBudgetAssignment(month,categoryId,amount){
    }
    const cols=Object.keys(data);db.run("INSERT INTO monthly_allocations("+cols.join(",")+") VALUES ("+cols.map(()=>"?").join(",")+")",cols.map(k=>data[k]));
   }
- }, "Budget "+month+" "+categoryId);
+ }, "Budget "+month+" "+categoryId,null,{month,categoryId,months});
 }
 async function saveBudgetCategory(action,values){
  return commitWorkingCopy(db=>{
