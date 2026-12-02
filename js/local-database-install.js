@@ -32,7 +32,7 @@ function applyDelta(bytes,entry,forward){const out=new Uint8Array(forward?entry.
 async function persistJournal(snapshot,next,journal,upgrade=false){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite"),os=tx.objectStore(STORE),b=os.get(KEY),j=os.get(JOURNAL),n=os.get("source-filename");let conflict=false;function check(){if([b,j,n].some(r=>r.readyState!=="done"))return;const current=new Uint8Array(b.result||[]),prior=new Uint8Array(snapshot.bytes||[]);if(n.result!==snapshot.filename||(j.result?.revision||null)!==snapshot.journal.revision||current.length!==prior.length||current.some((v,i)=>v!==prior[i])){conflict=true;tx.abort();return;}if(upgrade){os.put({bytes:snapshot.bytes,filename:snapshot.filename,journal:snapshot.journal,created:new Date().toISOString()},'schema-recovery:'+snapshot.filename+':S'+String(upgrade).padStart(3,'0'));os.put(snapshot.filename+'-S'+String(SCHEMA).padStart(3,'0'),'source-version');}os.put(next,KEY);os.put(journal,JOURNAL);}b.onsuccess=j.onsuccess=n.onsuccess=check;tx.oncomplete=()=>{db.close();resolve();};tx.onabort=()=>{db.close();reject(Error(conflict?"Budget changed in another tab; retry.":tx.error?.message||"Save aborted"));};});}
 function context(){return window.MFPCaptureUndoContext?.()||null;}
 function changed(ctx){window.dispatchEvent(new CustomEvent("mfp-database-installed",{detail:{undoContext:ctx}}));window.dispatchEvent(new Event("mfp-undo-changed"));}
-function commitWorkingCopy(mutator,description="Modify budget",afterContext=null,budgetEdit=null){return queued(async()=>{await ensureDailyBackup();const snapshot=await journalSnapshot();if(!snapshot.bytes)throw Error("No installed database");if(await schemaVersion(snapshot.bytes)!==SCHEMA)throw Error("Database schema upgrade required");const original=new Uint8Array(snapshot.bytes),beforeContext=context(),SQL=await sql(),db=new SQL.Database(original);let next,budgetResult;try{db.run("BEGIN");const result=mutator(db);if(result?.then)throw Error("Database mutator must be synchronous");if(budgetEdit)refreshBudgetAssignment(db,budgetEdit);else refreshBudgetCache(db);budgetResult=budgetEdit?readBudgetWindow(db,budgetEdit.months):null;db.run("COMMIT");next=db.export();}finally{db.close();}const patch=delta(original,next);if(!patch.pages.length)return budgetResult;await inspect(next);const entry={...patch,description:String(description),time:new Date().toISOString(),beforeContext,afterContext:afterContext||context()};const journal={revision:crypto.randomUUID(),undo:[...snapshot.journal.undo,entry].slice(-LIMIT),redo:[]};await persistJournal(snapshot,next,journal);if(budgetEdit){window.dispatchEvent(new Event("mfp-undo-changed"));return budgetResult;}changed(null);});}
+function commitWorkingCopy(mutator,description="Modify budget",afterContext=null,budgetEdit=null,skipBudgetRefresh=false){return queued(async()=>{await ensureDailyBackup();const snapshot=await journalSnapshot();if(!snapshot.bytes)throw Error("No installed database");if(await schemaVersion(snapshot.bytes)!==SCHEMA)throw Error("Database schema upgrade required");const original=new Uint8Array(snapshot.bytes),beforeContext=context(),SQL=await sql(),db=new SQL.Database(original);let next,budgetResult;try{db.run("BEGIN");const result=mutator(db);if(result?.then)throw Error("Database mutator must be synchronous");if(budgetEdit)refreshBudgetAssignment(db,budgetEdit);else if(!skipBudgetRefresh)refreshBudgetCache(db);budgetResult=budgetEdit?readBudgetWindow(db,budgetEdit.months):null;db.run("COMMIT");next=db.export();}finally{db.close();}const patch=delta(original,next);if(!patch.pages.length)return budgetResult;await inspect(next);const entry={...patch,description:String(description),time:new Date().toISOString(),beforeContext,afterContext:afterContext||context()};const journal={revision:crypto.randomUUID(),undo:[...snapshot.journal.undo,entry].slice(-LIMIT),redo:[]};await persistJournal(snapshot,next,journal);if(budgetEdit){window.dispatchEvent(new Event("mfp-undo-changed"));return budgetResult;}changed(null);});}
 function moveHistory(forward,count=1){const currentContext=context();return queued(async()=>{await ensureDailyBackup();const snapshot=await journalSnapshot();if(!snapshot.bytes)throw Error("No installed budget");if(await schemaVersion(snapshot.bytes)!==SCHEMA)throw Error("Database schema upgrade required");const undo=[...snapshot.journal.undo],redo=[...snapshot.journal.redo],from=forward?redo:undo,to=forward?undo:redo;if(!Number.isInteger(count)||count<1||count>from.length)throw Error("No such history operation");let next=new Uint8Array(snapshot.bytes),ctx;for(let i=0;i<count;i++){const entry=from.pop();next=applyDelta(next,entry,forward);to.push(entry);ctx=forward?entry.afterContext:entry.beforeContext;}await inspect(next);await persistJournal(snapshot,next,{revision:crypto.randomUUID(),undo,redo});changed(currentContext||ctx);});}
 function clearHistory(){return queued(async()=>{const snapshot=await journalSnapshot();if(!snapshot.bytes)throw Error("No installed budget");await persistJournal(snapshot,snapshot.bytes,{revision:crypto.randomUUID(),undo:[],redo:[]});});}
 async function historyInfo(){const j=await readLocal(JOURNAL)||{undo:[],redo:[]};const brief=e=>({description:e.description,time:e.time});return {undo:j.undo.map(brief).reverse(),redo:j.redo.map(brief).reverse()};}
@@ -588,21 +588,18 @@ async function saveBudgetAssignment(month,categoryId,amount,months=[month]){
  window.dispatchEvent(new Event("mfp-undo-changed"));
  return result;
 }
-async function moveBudgetItem(kind,id,direction){
+async function saveBudgetOrder(groups,categories){
  return commitWorkingCopy(db=>{
-  const table=kind==="group"?"category_groups":"categories";
-  const q=(sql,args=[])=>{const st=db.prepare(sql),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
   db.run("CREATE TABLE IF NOT EXISTS mfp_category_order (entity_id TEXT PRIMARY KEY, position INTEGER NOT NULL)");
-  const items=q("SELECT * FROM "+table),key=r=>String(r.entity_id??r.id);
-  const overrides=new Map(q("SELECT entity_id,position FROM mfp_category_order").map(r=>[String(r.entity_id),Number(r.position)]));
-  const initial=new Map(items.map((r,i)=>[key(r),i]));items.sort((a,b)=>(overrides.get(key(a))??initial.get(key(a)))-(overrides.get(key(b))??initial.get(key(b))));
-  const idx=items.findIndex(r=>key(r)===String(id));if(idx<0)throw Error("Category not found");
-  const parent=r=>String(r.group_id??r.parent_category_id??r.parent_id??r.master_category_id??r.category_group_id??"");
-  const neighbors=items.map((r,i)=>i).filter(i=>kind==="group"||parent(items[i])===parent(items[idx]));
-  const slot=neighbors.indexOf(idx),target=neighbors[slot+direction];if(target===undefined)return;
-  const moved=items.splice(idx,1)[0];items.splice(target,0,moved);
-  items.forEach((r,i)=>db.run("INSERT OR REPLACE INTO mfp_category_order(entity_id,position) VALUES (?,?)",[key(r),i]));
- },"Reorder budget "+kind);
+  groups.forEach((g,i)=>db.run("INSERT OR REPLACE INTO mfp_category_order(entity_id,position) VALUES (?,?)",[String(g.id),i]));
+  const cols=db.exec("PRAGMA table_info(categories)")[0]?.values.map(v=>v[1])||[];
+  const parent=["group_id","parent_category_id","parent_id","master_category_id","category_group_id"].find(c=>cols.includes(c));
+  const idCol=cols.includes("entity_id")?"entity_id":"id";
+  categories.forEach((c,i)=>{
+   db.run("INSERT OR REPLACE INTO mfp_category_order(entity_id,position) VALUES (?,?)",[String(c.id),i]);
+   if(parent)db.run("UPDATE categories SET "+parent+"=? WHERE "+idCol+"=? AND COALESCE("+parent+",'')<>?",[String(c.groupId),String(c.id),String(c.groupId)]);
+  });
+ },"Reorder budget categories",null,null,true);
 }
 async function saveBudgetCategory(action,values){
  return commitWorkingCopy(db=>{
@@ -645,7 +642,7 @@ async function saveBudgetCategory(action,values){
   }
  },action+" "+(values.name||values.id||""));
 }
-window.MFPInstalledDatabase={moveBudgetItem,loadBudgetWindow,loadBudgetSummary,saveBudgetAssignment,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
+window.MFPInstalledDatabase={saveBudgetOrder,loadBudgetWindow,loadBudgetSummary,saveBudgetAssignment,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
 window.addEventListener("mfp-database-installed",dailyOnOpen);document.addEventListener("DOMContentLoaded",dailyOnOpen);document.addEventListener("visibilitychange",()=>{if(!document.hidden)dailyOnOpen();});
 document.addEventListener("DOMContentLoaded",()=>{const pending=sessionStorage.getItem("mfp-pending-file");if(pending)setTimeout(()=>missingFile(pending),500);});
 window.MFPEnsureSettingsPanel=installPanel;
