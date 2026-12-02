@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 251";
+document.getElementById("appBuild").textContent="JS 252";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -553,7 +553,7 @@ function arrangeSettingsAccordions(){
 document.addEventListener("keydown",e=>{
  if(document.getElementById("pageTitle")?.textContent!=="Settings"||document.getElementById("detail")?.hidden||e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;
  const host=document.getElementById("accountContent"),openSection=document.activeElement?.closest("details.mfp-settings-accordion");
- if(e.key==="Escape"){const expanded=openSection?.open?openSection:[...host.querySelectorAll("details.mfp-settings-accordion[open]")][0];if(expanded){e.preventDefault();e.stopImmediatePropagation();expanded.open=false;expanded.querySelector("summary")?.focus({preventScroll:true});}return;}
+ if(e.key==="Escape"){if(e.repeat)return;const expanded=openSection?.open?openSection:[...host.querySelectorAll("details.mfp-settings-accordion[open]")][0];if(expanded){e.preventDefault();e.stopImmediatePropagation();expanded.open=false;expanded.querySelector("summary")?.focus({preventScroll:true});}return;}
  if(!["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key))return;
  const active=document.activeElement;
  if(active?.matches("input[type=text],input[type=password],textarea")&&["ArrowLeft","ArrowRight"].includes(e.key))return;
