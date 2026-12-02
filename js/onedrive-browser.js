@@ -1,4 +1,4 @@
-/* v251: Read-only OneDrive browser. OAuth authorization code + PKCE; no server or secret. */
+/* v252: Read-only OneDrive browser. OAuth authorization code + PKCE; no server or secret. */
 (function(){
 "use strict";
 const GRAPH="https://graph.microsoft.com/v1.0",AUTH="https://login.microsoftonline.com/consumers/oauth2/v2.0",SCOPE="https://graph.microsoft.com/Files.Read";
@@ -25,7 +25,7 @@ async function finishSignIn(){
  if(!pending)return;
  sessionStorage.removeItem(PENDING);
  // Remove the code before loading other app components or external requests.
- history.replaceState({screen:"Settings"},"",redirect+"?v=20261202-251#Settings");
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261202-252#Settings");
  returned=true;
  try{
   if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
@@ -270,16 +270,16 @@ function bindDialogClose(dialog,close,onClosed=()=>{}){
  const escape=e=>{if(!dialog.open||e.key!=="Escape"||e.isComposing)return;e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)close();};
  window.addEventListener("keydown",escape,true);
  dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
- dialog.addEventListener("close",()=>{window.removeEventListener("keydown",escape,true);onClosed();dialog.remove();if(previous?.isConnected)previous.focus({preventScroll:true});},{once:true});
+ dialog.addEventListener("close",()=>{window.removeEventListener("keydown",escape,true);dialog.remove();const handled=onClosed();if(!handled&&previous?.isConnected)previous.focus({preventScroll:true});},{once:true});
 }
 function browseLocal(files,onSelected){
  const result=discoverLocal(files);
  const dialog=node("dialog");dialog.style.cssText="box-sizing:border-box;width:min(96vw,740px);max-height:88dvh;overflow:auto;border:1px solid #173852;border-radius:10px;padding:12px;color:#173852";
  const status=node("p",discoveryStatus(result));status.setAttribute("role","status");
- const body=node("div"),close=()=>dialog.close();
- renderBudgetTable(body,result,b=>{onSelected(localWrappers(b),b.path);close();});
+ const body=node("div"),close=()=>dialog.close();let chosen=null;
+ renderBudgetTable(body,result,b=>{chosen=b;close();});
  dialog.append(node("h3","Select Local YNAB4 Budget"),status,body,btn("Close",close));
- bindDialogClose(dialog,close);document.body.append(dialog);dialog.showModal();
+ bindDialogClose(dialog,close,()=>{if(!chosen)return false;onSelected(localWrappers(chosen),chosen.path);return true;});document.body.append(dialog);dialog.showModal();
 }
 
 async function browse(onSelected){
@@ -294,10 +294,10 @@ async function browse(onSelected){
  const dialog=node("dialog");dialog.style.cssText="box-sizing:border-box;width:min(96vw,740px);max-height:88dvh;overflow:auto;border:1px solid #173852;border-radius:10px;padding:12px;color:#173852";
  const h=node("h3","Browse OneDrive"),status=node("p",authError),body=node("div"),actions=node("div");
  status.setAttribute("role","status");status.style.overflowWrap="anywhere";
- const abort=new AbortController();let busy=false,stack=[{id:"root",path:"/OneDrive"}];
+ const abort=new AbortController();let chosen=null,busy=false,stack=[{id:"root",path:"/OneDrive"}];
  function close(){abort.abort();dialog.close();}
  const cancel=btn("Close",close);actions.append(cancel);dialog.append(h,status,body,actions);document.body.append(dialog);
- bindDialogClose(dialog,close,()=>abort.abort());
+ bindDialogClose(dialog,close,()=>{abort.abort();if(!chosen)return false;const b=chosen;onSelected([{prepare:(progress,signal,useCache)=>prepareBudget(b,progress,signal,useCache)}],b.path);return true;});
  dialog.showModal();
  function message(e){if(!abort.signal.aborted)status.textContent=e.message||String(e);}
  function guard(fn){return async()=>{if(busy||abort.signal.aborted)return;busy=true;try{await fn();}catch(e){message(e);}finally{busy=false;}};}
@@ -340,10 +340,10 @@ async function browse(onSelected){
   localStorage.setItem(LAST,JSON.stringify(current));
   status.textContent=discoveryStatus(result);
   body.append(btn("Back to folders",guard(showFolder)));
-  renderBudgetTable(body,result,b=>{if(busy||abort.signal.aborted)return;onSelected([{prepare:(progress,signal,useCache)=>prepareBudget(b,progress,signal,useCache)}],b.path);close();});
+  renderBudgetTable(body,result,b=>{if(busy||abort.signal.aborted)return;chosen=b;close();});
  }
  if(connected())await guard(showFolder)();else config();
 }
 window.MFPOneDrive={browse,connected,browseLocal,clearCheckpoint};
-if(returned)document.addEventListener("DOMContentLoaded",()=>{ready.then(()=>{const b=document.getElementById("ynab4-browse-onedrive");if(b)b.click();});},{once:true});
+if(returned)document.addEventListener("DOMContentLoaded",()=>{ready.then(()=>{const b=document.getElementById("ynab4-browse-onedrive");if(b){const details=b.closest("details.mfp-settings-accordion");if(details)details.open=true;b.click();}});},{once:true});
 })();
