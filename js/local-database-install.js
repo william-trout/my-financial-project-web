@@ -595,7 +595,7 @@ async function moveBudgetItem(kind,id,direction){
   db.run("CREATE TABLE IF NOT EXISTS mfp_category_order (entity_id TEXT PRIMARY KEY, position INTEGER NOT NULL)");
   const items=q("SELECT * FROM "+table),key=r=>String(r.entity_id??r.id);
   const overrides=new Map(q("SELECT entity_id,position FROM mfp_category_order").map(r=>[String(r.entity_id),Number(r.position)]));
-  items.sort((a,b)=>(overrides.get(key(a))??items.indexOf(a))-(overrides.get(key(b))??items.indexOf(b)));
+  const initial=new Map(items.map((r,i)=>[key(r),i]));items.sort((a,b)=>(overrides.get(key(a))??initial.get(key(a)))-(overrides.get(key(b))??initial.get(key(b))));
   const idx=items.findIndex(r=>key(r)===String(id));if(idx<0)throw Error("Category not found");
   const parent=r=>String(r.group_id??r.parent_category_id??r.parent_id??r.master_category_id??r.category_group_id??"");
   const neighbors=items.map((r,i)=>i).filter(i=>kind==="group"||parent(items[i])===parent(items[idx]));
