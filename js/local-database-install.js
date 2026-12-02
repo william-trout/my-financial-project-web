@@ -579,7 +579,7 @@ function budgetWorkerSave(month,categoryId,amount,months){
 }
 async function saveBudgetAssignment(month,categoryId,amount,months=[month]){
  if(!/^\d{4}-\d{2}$/.test(month)||!Number.isFinite(amount))throw Error("Invalid budget assignment");
- await ensureDailyBackup();
+ // Daily backups are scheduled on app open, not on each budget keystroke.
  const result=await budgetWorkerSave(month,categoryId,amount,months);
  window.dispatchEvent(new Event("mfp-undo-changed"));
  return result;
