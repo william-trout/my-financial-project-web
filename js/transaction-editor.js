@@ -92,6 +92,25 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  // Use a non-label container so tapping autocomplete suggestions cannot activate the field label.
  const categoryField=category.closest("label");const categoryTitle=document.createElement("label");categoryTitle.textContent="Category";category.id="transaction-category-input";categoryTitle.htmlFor=category.id;categoryField.replaceChild(categoryTitle,categoryField.firstChild);const categoryContainer=document.createElement("div");categoryContainer.className="category-editor-field";categoryField.replaceWith(categoryContainer);categoryContainer.append(categoryTitle,categoryField.querySelector(".clearable-input"));
  const categoryAutocomplete=attachAutocomplete(category,"split",accounts,()=>account.value);
+ const transferBudgetWrap=document.createElement("label");
+ transferBudgetWrap.textContent="Budget category (on-budget side)";
+ transferBudgetWrap.style.cssText="grid-column:1/-1;display:block";
+ const transferBudgetInput=document.createElement("input");transferBudgetInput.type="text";
+ transferBudgetInput.value=transaction?.transferTo?(transaction.category||""):"";
+ transferBudgetInput.placeholder="Select a budget category";
+ transferBudgetWrap.append(transferBudgetInput);
+ categoryContainer.after(transferBudgetWrap);
+ attachAutocomplete(transferBudgetInput,"split",accounts,()=>account.value);
+ function syncTransferBudgetCategory(){
+  const destination=accountForCategory(category.value);
+  const sourceAccount=accounts.find(a=>a.name===account.value);
+  const cross=!!destination&&!!sourceAccount&&!!sourceAccount.onBudget!==!!destination.onBudget;
+  transferBudgetWrap.hidden=!cross||splitCheck.checked;
+  if(cross&&!transferBudgetInput.dataset.initialized){
+   transferBudgetInput.value=sourceAccount.onBudget?(transaction?.category&&!/^Transfer\s*:/i.test(transaction.category)?transaction.category:""):(transaction?.category&&!/^Transfer\s*:/i.test(transaction.category)?transaction.category:"Income Available This Month");
+   transferBudgetInput.dataset.initialized="1";
+  }
+ }
  const amountWrap=document.createElement("div");amountWrap.className="editor-amount-row";const amountLabel=document.createElement("label");amountLabel.textContent="Amount";const amount=document.createElement("input");amount.type="number";amount.step="0.01";amount.min="0";amount.inputMode="decimal";amount.required=true;amount.placeholder="0.00";amount.value=transaction?Math.abs(transaction.amount).toFixed(2):"";amountLabel.append(amount);makeClearable(amount);addAmountCalculator(amount);const directionLabel=document.createElement("label");directionLabel.textContent="Transaction";const direction=document.createElement("select");direction.setAttribute("aria-label","Transaction direction");directionLabel.append(direction);amountWrap.append(amountLabel,directionLabel);form.append(amountWrap);
 function updateDirection(reset=false){const credit=accounts.find(a=>a.name===account.value)?.type==="credit";const previous=reset?"out":direction.value||(transaction?.amount>=0?"in":"out");direction.replaceChildren();for(const [value,label] of [["out",credit?"Purchase":"Expense"],["in",credit?"Payment":"Deposit"]]){const opt=document.createElement("option");opt.value=value;opt.textContent=label;direction.append(opt);}direction.value=previous;}updateDirection();
  const approvedWrap=document.createElement("label");approvedWrap.className="editor-check";
@@ -124,7 +143,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  splitArea.hidden=!splitCheck.checked;
  splitToggle.hidden=false;
  category.required=false;
- if(form.querySelector(".category-warning"))showCategoryWarning();
+ syncTransferBudgetCategory();if(form.querySelector(".category-warning"))showCategoryWarning();
  }
  splitCheck.onchange=()=>{updateRequirements();if(splitCheck.checked&&!splitArea.querySelector('.editor-split-line'))splitLine().querySelector('input[aria-label="Split category or account"]').focus();};account.onchange=()=>{updateDirection(true);updateRequirements();};
  payee.addEventListener("input",updateRequirements);payee.addEventListener("change",updateRequirements);
@@ -143,7 +162,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  category.setAttribute("aria-invalid",String(!!problem&&!splits));
  }
  function applyIncomeDirection(){if(window.TransactionLookups.incomeCategory(category.value)&&accounts.find(a=>a.name===account.value)?.onBudget&&!splitCheck.checked)direction.value="in";}
- category.addEventListener("input",showCategoryWarning);category.addEventListener("change",()=>{applyIncomeDirection();showCategoryWarning();});account.addEventListener("change",applyIncomeDirection);
+ category.addEventListener("input",()=>{syncTransferBudgetCategory();showCategoryWarning();});category.addEventListener("change",()=>{syncTransferBudgetCategory();applyIncomeDirection();showCategoryWarning();});account.addEventListener("change",applyIncomeDirection);
  splitArea.addEventListener("input",showCategoryWarning);splitArea.addEventListener("change",showCategoryWarning);
  account.addEventListener("change",showCategoryWarning);
  payee.addEventListener("input",showCategoryWarning);
@@ -181,7 +200,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
      next.category="Split";next.splits=splits;
    }else{
      const dest=/^transfer\s*:/i.test(next.category||"")?accountForCategory(next.category):null;
-     if(dest){next.type="transfer";next.transferTo=dest.name;next.category="";}
+     if(dest){next.type="transfer";next.transferTo=dest.name;next.transferCategory=transferBudgetWrap.hidden?"":transferBudgetInput.value.trim();next.category="";if(!transferBudgetWrap.hidden&&!next.transferCategory){error.textContent="Choose a budget category for this cross-budget transfer.";return;}}
      
    }
    save.disabled=cancel.disabled=true;try{await onSave(next,transaction);window.TransactionLookups.addPayee(next.payee);close();}catch(e){error.textContent=e.message;}finally{save.disabled=cancel.disabled=false;}
