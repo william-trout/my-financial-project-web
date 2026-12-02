@@ -1,4 +1,4 @@
-/* Budget grid v213: AG Grid Community with application-owned category grouping. */
+/* Budget grid v214: AG Grid Community with application-owned category grouping. */
 (function(){
 const MONTH_KEY="mfp-budget-first-month";let currentMonth=null,showHidden=false,collapsed=new Set(JSON.parse(localStorage.getItem("mfp-budget-collapsed")||"[]")),api=null,serial=0,orderTimer=null,orderPending=null,orderSaving=Promise.resolve();
 const fmt=c=>new Intl.NumberFormat("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}).format((Number(c)||0)/100);
@@ -23,7 +23,7 @@ window.MFPRenderBudget=async function(){
  const db=window.MFPInstalledDatabase;if(!db){clearTimeout(loadingTimer);summary.hidden=false;summary.textContent="Load a budget in Settings first.";return;}
  const catalog=await db.loadCategoryCatalog();if(!catalog||run!==serial)return;
  window._budgetCategoryGroups=catalog.groups;
- const width=host.clientWidth;const categoryWidth=width<500?Math.max(145,Math.floor(width*.43)):Math.max(145,Math.floor(width*.19));const monthCount=width<500?1:3;const amountWidth=Math.max(62,Math.min(76,Math.floor((width-categoryWidth-5)/(monthCount*3))));const months=Array.from({length:monthCount},(_,i)=>shift(currentMonth,i));
+ const width=host.clientWidth;const categoryWidth=width<500?Math.max(145,Math.floor(width*.43)):Math.max(145,Math.floor(width*.19));const monthCount=3;const amountWidth=Math.max(62,Math.min(76,Math.floor((width-categoryWidth-5)/(monthCount*3))));const months=Array.from({length:monthCount},(_,i)=>shift(currentMonth,i));
  let {monthMaps,summaries}=await db.loadBudgetWindow(months);
 
  if(run!==serial)return;
@@ -54,7 +54,7 @@ window.MFPRenderBudget=async function(){
  if(!data.isGroup&&String(oldGroupId)!==String(data.group.id)){for(const groupRow of allGroups){const sign=String(groupRow.group.id)===String(oldGroupId)?-1:String(groupRow.group.id)===String(data.group.id)?1:0;if(!sign)continue;for(const m of months){for(const field of ["beginning","budgeted","activity","ending"]){groupRow[m+":"+field]+=sign*Number(data[m+":"+field]||0);}}}}
  api.setGridOption("rowData",rows.slice());api.ensureIndexVisible(Math.min(to,rows.length-1));api.setFocusedCell(Math.min(to,rows.length-1),"category");
  orderPending={groups:allGroups.map(r=>({id:r.group.id})),categories:allCats.map(r=>({id:r.item.id,groupId:r.group.id}))};
- clearTimeout(orderTimer);orderTimer=setTimeout(()=>{const snapshot=orderPending;orderPending=null;orderSaving=orderSaving.catch(()=>{}).then(()=>db.saveBudgetOrder(snapshot.groups,snapshot.categories)).catch(e=>{alert("Could not save category order: "+e.message);});},650);
+ clearTimeout(orderTimer);orderTimer=setTimeout(()=>{const snapshot=orderPending;orderPending=null;orderSaving=orderSaving.catch(()=>{}).then(()=>db.saveBudgetOrder(snapshot.groups,snapshot.categories)).catch(e=>{alert("Could not save category order: "+e.message);});},2500);
 }; const toggleGroup=(groupId,expand)=>{const id=String(groupId);if(expand)collapsed.delete(id);else collapsed.add(id);localStorage.setItem("mfp-budget-collapsed",JSON.stringify([...collapsed]));window.MFPRenderBudget();};
  const editableColumns=()=>["category",...api.getAllDisplayedColumns().map(c=>c.getColId()).filter(id=>id.endsWith(":budgeted"))];
  const nextCategoryRow=(start,step,col="category")=>{for(let i=start+step;i>=0&&i<api.getDisplayedRowCount();i+=step){const data=api.getDisplayedRowAtIndex(i)?.data;if(data&&(col==="category"||!data.isGroup))return i;}return -1;};
@@ -64,7 +64,7 @@ window.MFPRenderBudget=async function(){
   const wrap=document.createElement("div");wrap.style.cssText="display:flex;align-items:center;gap:3px;min-width:0;height:100%";
   const d=p.data;if(!d)return wrap;
   if(d.isGroup){wrap.style.fontWeight="700";const toggle=btn(collapsed.has(String(d.group.id))?"▸":"▾","Expand or collapse group",()=>{const id=String(d.group.id);collapsed.has(id)?collapsed.delete(id):collapsed.add(id);localStorage.setItem("mfp-budget-collapsed",JSON.stringify([...collapsed]));window.MFPRenderBudget();});toggle.style.cssText="display:inline-flex;align-items:center;justify-content:center;flex:0 0 28px;width:28px;height:27px;padding:0;font-size:20px;line-height:1;border:0;background:transparent;color:inherit;touch-action:manipulation";wrap.append(toggle);}
-  else wrap.style.paddingLeft="10px";
+  else wrap.style.paddingLeft="19px";
   const name=document.createElement("span");name.textContent=d.isGroup?d.group.name:d.item.name;name.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1";wrap.append(name);
   name.onclick=e=>{e.stopPropagation();action(d.isGroup?"renameGroup":"renameCategory",d.isGroup?d.group:d.item);};
   const handle=btn("⠿","Reorder with Ctrl+Up / Ctrl+Down",()=>{});handle.style.cssText="font-size:16px;padding:0 2px;cursor:default;color:#64748b";handle.onclick=e=>{e.stopPropagation();api.setFocusedCell(p.node.rowIndex,"category");};wrap.insertBefore(handle,wrap.firstChild);wrap.append(btn("+","Add category",()=>action("addCategory",{groupId:d.group.id})));return wrap;
