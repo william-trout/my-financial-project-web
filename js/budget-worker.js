@@ -8,7 +8,21 @@ async function snapshot(){const idb=await store();return new Promise((ok,bad)=>{
 async function currentRevision(){const idb=await store();return new Promise((ok,bad)=>{const tx=idb.transaction(STORE),r=tx.objectStore(STORE).get(JOURNAL);tx.oncomplete=()=>{idb.close();ok(r.result?.revision||null);};tx.onerror=()=>{idb.close();bad(tx.error);};});}
 async function ensureOpen(){const rev=await currentRevision();if(db&&rev===revision)return;db?.close();db=null;const snap=await snapshot();if(!snap.bytes)throw Error("No installed budget");await engine();db=new SQL.Database(new Uint8Array(snap.bytes));if(db.exec("PRAGMA user_version")[0]?.values[0][0]!==4)throw Error("Database schema 4 required");bytes=new Uint8Array(snap.bytes);revision=snap.journal.revision||null;filename=snap.filename;}
 function refreshBudgetCache(db){db.run("DELETE FROM mfp_monthly_activity; INSERT INTO mfp_monthly_activity SELECT * FROM mfp_category_activity; DELETE FROM mfp_monthly_balances; INSERT INTO mfp_monthly_balances SELECT * FROM mfp_bucket_month; DELETE FROM mfp_monthly_summary; INSERT INTO mfp_monthly_summary SELECT * FROM mfp_budget_summary;");}
-function refreshBudgetAssignment(db,{month,categoryId}
+function refreshBudgetAssignment(db,{month,categoryId}){
+ const m=month+"-01", bounds=db.exec("SELECT MIN(month),MAX(month) FROM mfp_monthly_summary")[0]?.values[0];
+ if(!bounds||!bounds[0]||m<bounds[0]||m>bounds[1]){refreshBudgetCache(db);return;}
+ const q=(sql,args)=>{const st=db.prepare(sql),rows=[];try{st.bind(args);while(st.step())rows.push(st.getAsObject());return rows;}finally{st.free();}};
+ const rows=q("SELECT * FROM mfp_monthly_balances WHERE category_id=? AND month>=? ORDER BY month",[categoryId,m]);
+ if(!rows.length){refreshBudgetCache(db);return;}
+ const allocation=q("SELECT budgeted_cents,handling FROM mfp_category_allocations WHERE category_id=? AND month=?",[categoryId,m])[0];
+ let beginning=rows[0].beginning;
+ for(const row of rows){const budgeted=row.month===m?(allocation?.budgeted_cents||0):row.budgeted,handling=row.month===m?(allocation?.handling||"AffectsBuffer"):row.handling,ending=beginning+budgeted+row.activity,reduction=ending<0&&handling==="AffectsBuffer"?-ending:0;
+ db.run("UPDATE mfp_monthly_balances SET beginning=?,budgeted=?,handling=?,ending=?,next_buffer_reduction=? WHERE month=? AND category_id=?",[beginning,budgeted,handling,ending,reduction,row.month,categoryId]);beginning=reduction?0:ending;}
+ const summaries=q("SELECT * FROM mfp_monthly_summary WHERE month>=? ORDER BY month",[m]);
+ let available=summaries[0].available-summaries[0].immediate-summaries[0].deferred_released+summaries[0].budgeted+summaries[0].previous_overspending;
+ let previous=summaries[0].previous_overspending;
+ for(const row of summaries){const t=q("SELECT COALESCE(SUM(budgeted),0) b,COALESCE(SUM(ending),0) e,COALESCE(SUM(next_buffer_reduction),0) n FROM mfp_monthly_balances WHERE month=?",[row.month])[0];available+=row.immediate+row.deferred_released-t.b-previous;db.run("UPDATE mfp_monthly_summary SET budgeted=?,bucket_total=?,previous_overspending=?,available=?,carryover=? WHERE month=?",[t.b,t.e,previous,available,available-row.immediate-row.deferred_released+t.b,row.month]);previous=t.n;}
+}
 function readBudgetWindow(db,months){
  const read=(q,args)=>{const st=db.prepare(q),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
  const args=months.map(m=>m+"-01"),marks=args.map(()=>"?").join(","),maps=new Map(months.map(m=>[m,new Map()]));
