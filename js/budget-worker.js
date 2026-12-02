@@ -1,0 +1,46 @@
+/* Budget worker v204. SQLite and full-byte persistence run off the UI thread. */
+"use strict";
+const NAME="mfp-installed-ynab4",STORE="files",KEY="source",JOURNAL="undo-journal",LIMIT=50,PAGE=4096;
+let SQL,db,bytes,revision,filename,queue=Promise.resolve();
+async function engine(){if(!SQL){importScripts("https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.13.0/sql-wasm.js");SQL=await initSqlJs({locateFile:f=>"https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.13.0/"+f});}return SQL;}
+function store(){return new Promise((ok,bad)=>{const r=indexedDB.open(NAME,1);r.onsuccess=()=>ok(r.result);r.onerror=()=>bad(r.error);});}
+async function snapshot(){const idb=await store();return new Promise((ok,bad)=>{const tx=idb.transaction(STORE),os=tx.objectStore(STORE),a=os.get(KEY),j=os.get(JOURNAL),f=os.get("source-filename");tx.oncomplete=()=>{idb.close();ok({bytes:a.result,journal:j.result||{revision:null,undo:[],redo:[]},filename:f.result});};tx.onerror=()=>{idb.close();bad(tx.error);};});}
+async function currentRevision(){const idb=await store();return new Promise((ok,bad)=>{const tx=idb.transaction(STORE),r=tx.objectStore(STORE).get(JOURNAL);tx.oncomplete=()=>{idb.close();ok(r.result?.revision||null);};tx.onerror=()=>{idb.close();bad(tx.error);};});}
+async function ensureOpen(){const rev=await currentRevision();if(db&&rev===revision)return;db?.close();db=null;const snap=await snapshot();if(!snap.bytes)throw Error("No installed budget");await engine();db=new SQL.Database(new Uint8Array(snap.bytes));if(db.exec("PRAGMA user_version")[0]?.values[0][0]!==4)throw Error("Database schema 4 required");bytes=new Uint8Array(snap.bytes);revision=snap.journal.revision||null;filename=snap.filename;}
+function refreshBudgetCache(db){db.run("DELETE FROM mfp_monthly_activity; INSERT INTO mfp_monthly_activity SELECT * FROM mfp_category_activity; DELETE FROM mfp_monthly_balances; INSERT INTO mfp_monthly_balances SELECT * FROM mfp_bucket_month; DELETE FROM mfp_monthly_summary; INSERT INTO mfp_monthly_summary SELECT * FROM mfp_budget_summary;");}
+function refreshBudgetAssignment(db,{month,categoryId}
+function readBudgetWindow(db,months){
+ const read=(q,args)=>{const st=db.prepare(q),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
+ const args=months.map(m=>m+"-01"),marks=args.map(()=>"?").join(","),maps=new Map(months.map(m=>[m,new Map()]));
+ for(const row of read("SELECT month,category_id,beginning,budgeted,activity,ending FROM mfp_monthly_balances WHERE month IN ("+marks+")",args))maps.get(row.month.slice(0,7)).set(String(row.category_id),row);
+ return {monthMaps:months.map(m=>maps.get(m)),summaries:new Map(read("SELECT * FROM mfp_monthly_summary WHERE month IN ("+marks+")",args).map(row=>[row.month.slice(0,7),row]))};
+}
+function delta(a,b){const pages=[];for(let i=0;i<Math.max(a.length,b.length);i+=PAGE){const x=a.slice(i,i+PAGE),y=b.slice(i,i+PAGE);if(x.length!==y.length||x.some((v,k)=>v!==y[k]))pages.push({offset:i,before:x,after:y});}return {beforeLength:a.length,afterLength:b.length,pages};}
+async function persist(next,entry){const idb=await store();return new Promise((ok,bad)=>{const tx=idb.transaction(STORE,"readwrite"),os=tx.objectStore(STORE),j=os.get(JOURNAL),f=os.get("source-filename");let conflict=false;function check(){if(j.readyState!=="done"||f.readyState!=="done")return;if((j.result?.revision||null)!==revision||f.result!==filename){conflict=true;tx.abort();return;}const journal={revision:crypto.randomUUID(),undo:[...(j.result?.undo||[]),entry].slice(-LIMIT),redo:[]};os.put(next,KEY);os.put(journal,JOURNAL);revision=journal.revision;}j.onsuccess=f.onsuccess=check;tx.oncomplete=()=>{idb.close();ok();};tx.onabort=()=>{idb.close();bad(Error(conflict?"Database changed in another tab; retry.":tx.error?.message||"Save aborted"));};});}
+async function save({month,categoryId,amount,months,context}){if(!/^\d{4}-\d{2}$/.test(month)||!Number.isFinite(amount))throw Error("Invalid budget assignment");await ensureOpen();const cents=Math.round(amount*100),before=bytes;db.run("BEGIN");try{const read=(sql,args=[])=>{const st=db.prepare(sql),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
+  const budgets=read("PRAGMA table_info(monthly_budgets)").map(x=>x.name);
+  const alloc=read("PRAGMA table_info(monthly_allocations)").map(x=>x.name);
+  if(!budgets.includes("month")||!alloc.includes("budgeted_milliunits"))throw Error("Monthly budget schema not supported");
+  const m=month+"-01";
+  let budget=read("SELECT entity_id FROM monthly_budgets WHERE substr(month,1,7)=? LIMIT 1",[month])[0]?.entity_id;
+  if(!budget){
+   budget=crypto.randomUUID();
+   const data={entity_id:budget,month:m};
+   for(const col of read("PRAGMA table_info(monthly_budgets)"))if(col.notnull&&!col.dflt_value&&!(col.name in data)){
+    if(col.name==="budget_id")data[col.name]=budget;
+    else throw Error("Monthly budget requires additional field: "+col.name);
+   }
+   const cols=Object.keys(data);db.run("INSERT INTO monthly_budgets("+cols.join(",")+") VALUES ("+cols.map(()=>"?").join(",")+")",cols.map(k=>data[k]));
+  }
+  const prior=read("SELECT entity_id FROM monthly_allocations WHERE monthly_budget_id=? AND category_id=? LIMIT 1",[budget,categoryId])[0];
+  if(prior)db.run("UPDATE monthly_allocations SET budgeted_milliunits=? WHERE entity_id=?",[cents/100,prior.entity_id]);
+  else {
+   const data={entity_id:crypto.randomUUID(),monthly_budget_id:budget,category_id:categoryId,budgeted_milliunits:cents/100};
+   for(const col of read("PRAGMA table_info(monthly_allocations)"))if(col.notnull&&!col.dflt_value&&!(col.name in data)){
+    if(col.name==="overspending_handling")data[col.name]="AffectsBuffer";
+    else throw Error("Monthly allocation requires additional field: "+col.name);
+   }
+   const cols=Object.keys(data);db.run("INSERT INTO monthly_allocations("+cols.join(",")+") VALUES ("+cols.map(()=>"?").join(",")+")",cols.map(k=>data[k]));
+  }
+ refreshBudgetAssignment(db,{month,categoryId});db.run("COMMIT");}catch(e){db.run("ROLLBACK");throw e;}const next=db.export(),patch=delta(before,next);if(patch.pages.length){const entry={...patch,description:"Budget "+month+" "+categoryId,time:new Date().toISOString(),beforeContext:context,afterContext:context};try{await persist(next,entry);}catch(e){db.close();db=null;throw e;}bytes=next;}return readBudgetWindow(db,months);}
+self.onmessage=e=>{const {id,request}=e.data;queue=queue.then(async()=>{try{self.postMessage({id,result:await save(request)});}catch(error){self.postMessage({id,error:error.message||String(error)});}});};
