@@ -1,4 +1,4 @@
-/* v247: Read-only OneDrive browser. OAuth authorization code + PKCE; no server or secret. */
+/* v248: Read-only OneDrive browser. OAuth authorization code + PKCE; no server or secret. */
 (function(){
 "use strict";
 const GRAPH="https://graph.microsoft.com/v1.0",AUTH="https://login.microsoftonline.com/consumers/oauth2/v2.0",SCOPE="https://graph.microsoft.com/Files.Read";
@@ -25,7 +25,7 @@ async function finishSignIn(){
  if(!pending)return;
  sessionStorage.removeItem(PENDING);
  // Remove the code before loading other app components or external requests.
- history.replaceState({screen:"Settings"},"",redirect+"?v=20261202-247#Settings");
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261202-248#Settings");
  returned=true;
  try{
   if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
@@ -144,6 +144,13 @@ function renderBudgetTable(body,result,chooseBudget){
   }
   wrap.append(table);body.append(wrap);
 }
+function bindDialogClose(dialog,close,onClosed=()=>{}){
+ const previous=document.activeElement;
+ const escape=e=>{if(!dialog.open||e.key!=="Escape"||e.isComposing)return;e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)close();};
+ window.addEventListener("keydown",escape,true);
+ dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
+ dialog.addEventListener("close",()=>{window.removeEventListener("keydown",escape,true);onClosed();dialog.remove();if(previous?.isConnected)previous.focus({preventScroll:true});},{once:true});
+}
 function browseLocal(files,onSelected){
  const result=discoverLocal(files);
  const dialog=node("dialog");dialog.style.cssText="box-sizing:border-box;width:min(96vw,740px);max-height:88dvh;overflow:auto;border:1px solid #173852;border-radius:10px;padding:12px;color:#173852";
@@ -151,28 +158,44 @@ function browseLocal(files,onSelected){
  const body=node("div"),close=()=>dialog.close();
  renderBudgetTable(body,result,b=>{onSelected(localWrappers(b),b.path);close();});
  dialog.append(node("h3","Select Local YNAB4 Budget"),status,body,btn("Close",close));
- dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
+ bindDialogClose(dialog,close);document.body.append(dialog);dialog.showModal();
 }
 
 async function browse(onSelected){
  await ready;
+ // A configured app starts Microsoft authorization from Browse OneDrive itself.
+ // On a returned error, show setup rather than entering an authorization loop.
+ const saved=localStorage.getItem(CLIENT)||"";
+ if(!connected()&&!returned&&!authError&&validClient(saved)){
+  try{await signIn(saved);return;}catch(e){authError=e.message;}
+ }
+ returned=false;
  const dialog=node("dialog");dialog.style.cssText="box-sizing:border-box;width:min(96vw,740px);max-height:88dvh;overflow:auto;border:1px solid #173852;border-radius:10px;padding:12px;color:#173852";
  const h=node("h3","Browse OneDrive"),status=node("p",authError),body=node("div"),actions=node("div");
  status.setAttribute("role","status");status.style.overflowWrap="anywhere";
  const abort=new AbortController();let busy=false,stack=[{id:"root",path:"/OneDrive"}];
  function close(){abort.abort();dialog.close();}
  const cancel=btn("Close",close);actions.append(cancel);dialog.append(h,status,body,actions);document.body.append(dialog);
- dialog.addEventListener("cancel",e=>{e.preventDefault();close();});dialog.onclose=()=>{abort.abort();dialog.remove();};
+ bindDialogClose(dialog,close,()=>abort.abort());
  dialog.showModal();
  function message(e){if(!abort.signal.aborted)status.textContent=e.message||String(e);}
  function guard(fn){return async()=>{if(busy||abort.signal.aborted)return;busy=true;try{await fn();}catch(e){message(e);}finally{busy=false;}};}
  function config(){
   body.replaceChildren();
-  const info=node("p","One-time setup: register a Microsoft single-page application for personal Microsoft accounts with delegated Microsoft Graph Files.Read permission. No client secret is needed.");
-  const a=node("a","Microsoft Entra app registrations");a.href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade";a.target="_blank";a.rel="noopener noreferrer";
+  const info=node("p","One-time setup: the registration link opens Microsoft, where you may first be asked to sign in. Register a single-page application supporting personal Microsoft accounts with delegated Microsoft Graph Files.Read permission. Copy its Application (client) ID here. No client secret is needed.");
+  const a=node("a","Register application with Microsoft");a.href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade";a.target="_blank";a.rel="noopener noreferrer";
   const uri=node("p","SPA redirect URI: "+redirect);uri.style.overflowWrap="anywhere";
   const label=node("label","Application (client) ID");const input=node("input");input.type="text";input.autocomplete="off";input.value=localStorage.getItem(CLIENT)||"";input.style.cssText="width:100%;box-sizing:border-box;margin:6px 0;padding:8px";label.append(input);
-  body.append(info,a,uri,label,btn("Sign in to OneDrive",guard(()=>signIn(input.value.trim()))));
+  const help=node("p","After saving the application ID, close this popup or return to Settings. Click Browse OneDrive again to start Microsoft sign-in automatically.");
+  const save=btn("Save application ID",guard(async()=>{
+   const id=input.value.trim();
+   if(!validClient(id)){status.textContent="Enter the Application (client) ID from your Microsoft app registration (a 36-character GUID).";input.focus();return;}
+   localStorage.setItem(CLIENT,id);authError="";returned=false;status.textContent="Application ID saved. Close this popup, then click Browse OneDrive again.";
+   save.disabled=true;
+  }));
+  input.addEventListener("input",()=>{save.disabled=false;});
+  input.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();e.stopPropagation();save.click();}});
+  body.append(info,a,uri,label,help,save);
  }
  async function showFolder(){
   const current=stack[stack.length-1];status.textContent="Reading "+current.path+"…";body.replaceChildren();
@@ -181,7 +204,7 @@ async function browse(onSelected){
   const controls=node("div");if(stack.length>1)controls.append(btn("↑ Parent folder",guard(async()=>{stack.pop();await showFolder();})));
   controls.append(btn("Scan this folder for YNAB4 budgets",guard(()=>scan(current))));
   const last=lastFolder();if(stack.length===1&&last?.id&&last.id!=="root")controls.append(btn("Last scanned folder",guard(async()=>{try{stack=[stack[0],last];await showFolder();}catch(e){stack=[stack[0]];await showFolder();throw e;}})));
-  controls.append(btn("Disconnect",()=>{token="";expires=0;close();}));
+  controls.append(btn("Disconnect",()=>{token="";expires=0;close();}));controls.append(btn("Change application ID",()=>{token="";expires=0;localStorage.removeItem(CLIENT);authError="";status.textContent="";config();}));
   body.append(controls);
   const list=node("div");for(const f of items.filter(x=>x.folder&&!x.remoteItem).sort((a,b)=>a.name.localeCompare(b.name))){
    const b=btn("📁 "+f.name,guard(async()=>{stack.push({id:f.id,path:current.path+"/"+f.name});await showFolder();}));b.style.display="block";b.style.width="100%";b.style.textAlign="left";list.append(b);
