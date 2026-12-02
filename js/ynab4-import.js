@@ -1,4 +1,4 @@
-/* v246 YNAB4 folder/ZIP reconstruction -> standalone SQLite download. Never touches the installed budget. */
+/* v247 YNAB4 folder/ZIP reconstruction -> standalone SQLite download. Never touches the installed budget. */
 (function(){
 "use strict";
 const BASE=String.raw`
@@ -257,7 +257,7 @@ async function convert(files,progress){
   db.run("INSERT INTO mfp_monthly_balances SELECT * FROM mfp_bucket_month");
   await yieldUI();
   db.run("INSERT INTO mfp_monthly_summary SELECT * FROM mfp_budget_summary");
-  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[4,null,246,246,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 4","Integrity and source record count checks"]);
+  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[4,null,247,247,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 4","Integrity and source record count checks"]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["source_file",source]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["imported_at",new Date().toISOString()]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["ynab4_reconstruction",JSON.stringify(report)]);
@@ -294,7 +294,7 @@ function panel(){
  const host=document.getElementById("accountContent");if(!host||host.querySelector("#ynab4-import-settings"))return;
  const section=document.createElement("section");section.id="ynab4-import-settings";section.className="panel";
  const heading=document.createElement("h3");heading.textContent="Import YNAB4";
- const info=document.createElement("p");info.textContent="Select a OneDrive budget, complete local .ynab4 folder (including subfolders) or ZIP archive to reconstruct the budget and apply outstanding updates. A single .yfull can still be imported as an unchecked snapshot. Your working database will not be changed.";
+ const info=document.createElement("p");info.textContent="Browse a local folder or OneDrive to discover budgets and reconstruct outstanding updates. Browse Local File imports one .yfull snapshot without checking updates. Your working database will not be changed.";
  const label=document.createElement("label");label.textContent="New budget name (without .sqlite)";label.style.cssText="display:block;font-weight:600;margin:10px 0 4px";
  const name=document.createElement("input");name.type="text";name.placeholder="Personal Budget";name.maxLength=160;name.style.cssText="display:block;box-sizing:border-box;width:100%;padding:10px;border:1px solid #9aafc0;border-radius:7px";
  const sources=document.createElement("div");sources.style.cssText="display:grid;gap:6px;margin:10px 0";
@@ -302,17 +302,33 @@ function panel(){
  let selected=[],sourceKind="";
  function setSource(files,kind,label){selected=Array.from(files);sourceKind=kind;sourceStatus.textContent=label;}
  const sourceButton=(text,fn)=>{const b=document.createElement("button");b.type="button";b.textContent=text;b.style.cssText="min-height:44px;padding:8px;border:1px solid #9aafc0;border-radius:7px;background:white;color:#173852;text-align:left";b.onclick=fn;return b;};
- function localPicker(title,accept,folder=false){
+ function selectBudget(files,kind,path){
+  if(!section.isConnected)return;
+  setSource(files,kind,(kind==="folder"?"Local folder: ":"OneDrive: ")+path+" ("+files.length+" listed YNAB files)");
+  if(!name.value)name.value=path.split("/").pop().replace(/\.ynab4$/i,"").replace(/[\\/:*?"<>|]/g,"-").slice(0,160);
+ }
+ function localPicker(title,folder=false){
   const input=document.createElement("input");input.type="file";input.hidden=true;
-  if(folder){input.setAttribute("webkitdirectory","");input.multiple=true;}else input.accept=accept;
+  if(folder){input.setAttribute("webkitdirectory","");input.multiple=true;}else input.accept=".yfull";
   const b=sourceButton(title,()=>{input.value="";input.click();});
-  input.onchange=()=>{if(input.files.length)setSource(input.files,folder?"folder":accept===".zip"?"zip":"snapshot",title+": "+(folder?input.files[0].webkitRelativePath.split("/")[0]+" ("+input.files.length+" files)":input.files[0].name));};
+  input.onchange=()=>{
+   if(!input.files.length)return;
+   try{
+    const files=Array.from(input.files);
+    if(folder){
+     if(!window.MFPOneDrive?.browseLocal)throw Error("Budget discovery unavailable; refresh the application.");
+     window.MFPOneDrive.browseLocal(files,(chosen,path)=>selectBudget(chosen,"folder",path));
+    }else{
+     if(files.length!==1||!/\.yfull$/i.test(files[0].name))throw Error("Select one .yfull file.");
+     setSource(files,"snapshot","Local file: "+files[0].name);
+    }
+   }catch(e){sourceStatus.textContent=e.message+" Previously selected source, if any, is unchanged.";}
+  };
   sources.append(b,input);
  }
- localPicker("Browse Local Folder","",true);
- localPicker("Browse Local ZIP File",".zip");
- localPicker("Browse Local .yfull File",".yfull");
- const cloud=sourceButton("☁ Browse OneDrive",async()=>{try{if(!window.MFPOneDrive)throw Error("OneDrive browser is unavailable; refresh the application.");await window.MFPOneDrive.browse((files,path)=>{setSource(files,"onedrive","OneDrive: "+path+" ("+files.length+" listed YNAB files)");if(!name.value)name.value=path.split("/").pop().replace(/\.ynab4$/i,"").replace(/[\\/:*?"<>|]/g,"-").slice(0,160);});}catch(e){sourceStatus.textContent=e.message;}});
+ localPicker("Browse Local File");
+ localPicker("Browse Local Folder",true);
+ const cloud=sourceButton("☁ Browse OneDrive",async()=>{try{if(!window.MFPOneDrive)throw Error("OneDrive browser is unavailable; refresh the application.");await window.MFPOneDrive.browse((files,path)=>selectBudget(files,"onedrive",path));}catch(e){sourceStatus.textContent=e.message;}});
  cloud.id="ynab4-browse-onedrive";cloud.style.cssText+=";background:#173852;color:white;font-weight:600";sources.append(cloud,sourceStatus);
  const button=document.createElement("button");button.type="button";button.textContent="Import and download SQLite";button.style.cssText="min-height:44px;padding:10px 14px;border:0;border-radius:8px;background:#173852;color:white;font-weight:600";
  const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="overflow-wrap:anywhere";
