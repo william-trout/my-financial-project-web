@@ -571,7 +571,7 @@ async function loadCategoryCatalog(){
     const groupId=parent==null?"":String(parent);
     const group=String(r.group_name??r.master_category_name??r.category_group_name??groupNames.get(groupId)??categoryNames.get(groupId)??"Uncategorized");
     const hidden=!!Number(r.hidden||0)||groups.some(g=>g.id===groupId&&g.hidden)||/^hidden(?:\\s+categories)?$/i.test(group);
-    return {id,name:String(r.name||""),group,groupId,hidden,transactionCount:counts.get(id)||0,position:index};
+    return {id,name:String(r.name||""),group,groupId,hidden,ownHidden:!!Number(r.hidden||0),transactionCount:counts.get(id)||0,position:index};
   });
   const order=tables.has("mfp_category_order")?new Map(read("SELECT entity_id,position FROM mfp_category_order").map(r=>[String(r.entity_id),Number(r.position)])):new Map();
   const income=x=>/^(income|inflow)/i.test(x.name||"");
@@ -703,7 +703,7 @@ async function saveBudgetCategory(action,values){
       if(!col)throw Error("Category grouping column unavailable");
       if(!read("SELECT entity_id FROM category_groups WHERE entity_id=? AND COALESCE(deleted,0)=0",[values.groupId]).length)throw Error("Choose a valid category group");
       data[col]=values.groupId;
-      if(read("SELECT 1 FROM category_groups WHERE entity_id=? AND (COALESCE(hidden,0)=1 OR entity_id='MasterCategory/__Hidden__')",[values.groupId]).length)data.hidden=1;
+      if(values.groupId==="MasterCategory/__Hidden__")data.hidden=1;
     }
     const keys=Object.keys(data);
     db.run("INSERT INTO "+table+" ("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>data[k]));
@@ -717,7 +717,7 @@ async function saveBudgetCategory(action,values){
       }else{
        const dest=read("SELECT entity_id,hidden FROM category_groups WHERE entity_id=? AND COALESCE(deleted,0)=0",[values.groupId])[0];
        if(!dest)throw Error("Choose a valid destination group");
-       db.run("UPDATE categories SET name=?,group_id=?,hidden=? WHERE entity_id=?",[name,dest.entity_id,(values.hidden||dest.hidden||dest.entity_id==="MasterCategory/__Hidden__")?1:0,qid]);
+       db.run("UPDATE categories SET name=?,group_id=?,hidden=? WHERE entity_id=?",[name,dest.entity_id,(values.hidden||dest.entity_id==="MasterCategory/__Hidden__")?1:0,qid]);
       }
     }else if(action==="renameCategory"||action==="renameGroup"){if(!name)throw Error("Name is required");db.run("UPDATE "+table+" SET name=? WHERE "+idCol+"=?",[name,qid]);}
     else if(action==="moveCategory"){
