@@ -1,4 +1,4 @@
-/* Budget grid v194: AG Grid Community with application-owned category grouping. */
+/* Budget grid v195: AG Grid Community with application-owned category grouping. */
 (function(){
 let currentMonth=null,showHidden=false,collapsed=new Set(JSON.parse(localStorage.getItem("mfp-budget-collapsed")||"[]")),api=null,serial=0;
 const fmt=c=>new Intl.NumberFormat("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}).format((Number(c)||0)/100);
