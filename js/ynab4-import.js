@@ -1,4 +1,4 @@
-/* v251 YNAB4 folder/ZIP reconstruction -> standalone SQLite download. Never touches the installed budget. */
+/* v252 YNAB4 folder/ZIP reconstruction -> standalone SQLite download. Never touches the installed budget. */
 (function(){
 "use strict";
 const BASE=String.raw`
@@ -282,7 +282,7 @@ async function convert(files,progress,signal,useCache){
  const schema=window.MFPImportSchema?.();if(!schema||schema.version!==4)throw Error("Import schema is unavailable or unsupported. Please update the application.");
  progress("Reading YNAB4 file…");await yieldUI();
  const {x,report,source}=await loadBudgetSource(files,progress,signal);check();
- validateSource(x);progress("Creating new SQLite database…");await yieldUI();
+ validateSource(x);progress("Creating new budget…");await yieldUI();
  const SQL=await window.initSqlJs({locateFile:f=>"https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.13.0/"+f});
  check();const db=new SQL.Database();
  try{
@@ -296,13 +296,13 @@ async function convert(files,progress,signal,useCache){
   db.run("INSERT INTO mfp_monthly_balances SELECT * FROM mfp_bucket_month");
   await yieldUI();check();
   db.run("INSERT INTO mfp_monthly_summary SELECT * FROM mfp_budget_summary");
-  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[4,null,251,251,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 4","Integrity and source record count checks"]);
+  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[4,null,252,252,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 4","Integrity and source record count checks"]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["source_file",source]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["imported_at",new Date().toISOString()]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["ynab4_reconstruction",JSON.stringify(report)]);
   db.run("PRAGMA user_version=4");
   progress("Validating imported records…");await yieldUI();
-  if(queryOne(db,"PRAGMA integrity_check")!=="ok")throw Error("SQLite integrity check failed.");
+  if(queryOne(db,"PRAGMA integrity_check")!=="ok")throw Error("Budget integrity check failed.");
   const expected={accounts:x.accounts.length,transactions:x.transactions.length,transaction_splits:countSplits(x),monthly_budgets:x.monthlyBudgets.length};
   for(const [table,n] of Object.entries(expected))if(queryOne(db,"SELECT COUNT(*) FROM "+table)!==n)throw Error("Validation failed for "+table);
   // Compare source and SQLite balances, including tombstones, in integer cents.
@@ -318,7 +318,7 @@ function cleanName(value){
  return name+".sqlite";
 }
 function registry(){try{return JSON.parse(localStorage.getItem("mfp-ynab4-exported-names")||"[]");}catch{return [];}}
-function reserveName(name){const names=registry();if(names.some(x=>x.toLowerCase()===name.toLowerCase()))throw Error("A budget named "+name+" has already been exported from this application. Choose a different name.");}
+function reserveName(name){const names=registry();if(names.some(x=>x.toLowerCase()===name.toLowerCase()))throw Error("A budget named "+name.replace(/\.sqlite$/i,"")+" has already been exported from this application. Choose a different name.");}
 function rememberName(name){const names=registry();if(!names.some(x=>x.toLowerCase()===name.toLowerCase()))localStorage.setItem("mfp-ynab4-exported-names",JSON.stringify([...names,name]));}
 async function saveFile(bytes,name){
  const blob=new Blob([bytes],{type:"application/x-sqlite3"});
@@ -334,12 +334,22 @@ function panel(){
  const section=document.createElement("section");section.id="ynab4-import-settings";section.className="panel";
  const heading=document.createElement("h3");heading.textContent="Import YNAB4";
  const info=document.createElement("p");info.textContent="Browse a local folder or OneDrive to discover budgets and reconstruct outstanding updates. Browse Local File imports one .yfull snapshot without checking updates. Your working database will not be changed.";
- const label=document.createElement("label");label.textContent="New budget name (without .sqlite)";label.style.cssText="display:block;font-weight:600;margin:10px 0 4px";
+ const label=document.createElement("label");label.textContent="New Budget Name";label.style.cssText="display:block;font-weight:600;margin:10px 0 4px";
  const name=document.createElement("input");name.type="text";name.placeholder="Personal Budget";name.maxLength=160;name.style.cssText="display:block;box-sizing:border-box;width:100%;padding:10px;border:1px solid #9aafc0;border-radius:7px";
  const sources=document.createElement("div");sources.style.cssText="display:grid;gap:6px;margin:10px 0";
  const sourceStatus=document.createElement("p");sourceStatus.setAttribute("role","status");sourceStatus.style.overflowWrap="anywhere";sourceStatus.textContent="No source selected.";
  let selected=[],sourceKind="",controller=null;
- function setSource(files,kind,label){selected=Array.from(files);sourceKind=kind;sourceStatus.textContent=label;}
+ function showImportControls(){
+  if(!section.isConnected||document.getElementById("pageTitle")?.textContent!=="Settings")return;
+  const accordion=section.closest("details.mfp-settings-accordion");if(accordion)accordion.open=true;
+  requestAnimationFrame(()=>{
+   if(!section.isConnected||document.querySelector("dialog[open]"))return;
+   const details=section.closest("details.mfp-settings-accordion");if(details)details.open=true;
+   button.focus({preventScroll:true});
+   button.scrollIntoView({block:"nearest",inline:"nearest"});
+  });
+ }
+ function setSource(files,kind,label){selected=Array.from(files);sourceKind=kind;sourceStatus.textContent=label;showImportControls();}
  const sourceButton=(text,fn)=>{const b=document.createElement("button");b.type="button";b.textContent=text;b.style.cssText="min-height:44px;padding:8px;border:1px solid #9aafc0;border-radius:7px;background:white;color:#173852;text-align:left";b.onclick=fn;return b;};
  function selectBudget(files,kind,path){
   if(!section.isConnected)return;
@@ -367,9 +377,9 @@ function panel(){
  }
  localPicker("Browse Local File");
  localPicker("Browse Local Folder",true);
- const cloud=sourceButton("☁ Browse OneDrive",async()=>{try{if(!window.MFPOneDrive)throw Error("OneDrive browser is unavailable; refresh the application.");await window.MFPOneDrive.browse((files,path)=>selectBudget(files,"onedrive",path));}catch(e){sourceStatus.textContent=e.message;}});
- cloud.id="ynab4-browse-onedrive";cloud.style.cssText+=";background:#173852;color:white;font-weight:600";sources.append(cloud,sourceStatus);
- const button=document.createElement("button");button.type="button";button.textContent="Import and download SQLite";button.style.cssText="min-height:44px;padding:10px 14px;border:0;border-radius:8px;background:#173852;color:white;font-weight:600";
+ const cloud=sourceButton("Browse OneDrive",async()=>{try{const details=section.closest("details.mfp-settings-accordion");if(details)details.open=true;if(!window.MFPOneDrive)throw Error("OneDrive browser is unavailable; refresh the application.");await window.MFPOneDrive.browse((files,path)=>selectBudget(files,"onedrive",path));}catch(e){sourceStatus.textContent=e.message;}});
+ cloud.id="ynab4-browse-onedrive";sources.append(cloud,sourceStatus);
+ const button=document.createElement("button");button.type="button";button.textContent="Import and Download";button.style.cssText="min-height:44px;padding:10px 14px;border:0;border-radius:8px;background:#173852;color:white;font-weight:600";
  const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="overflow-wrap:anywhere";
  const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Cancel import";cancel.hidden=true;cancel.onclick=()=>{controller?.abort();status.textContent="Cancelling import…";};
  const checkpointLabel=document.createElement("label"),checkpoint=document.createElement("input");checkpoint.type="checkbox";checkpointLabel.append(checkpoint,document.createTextNode(" Resume interrupted OneDrive downloads (temporary unencrypted files stored on this device, up to 128 MB of listed source files per budget)."));checkpointLabel.style.cssText="display:block;margin:8px 0;font-size:13px";
@@ -382,7 +392,7 @@ function panel(){
    // Repeat check immediately before offering the file.
    reserveName(filename);await saveFile(result.bytes,filename);rememberName(filename);
    if(sourceKind==="onedrive"&&checkpoint.checked){try{await window.MFPOneDrive.clearCheckpoint();}catch{}}
-   status.textContent="Download requested: "+filename+" — "+result.counts.accounts+" accounts, "+result.counts.transactions+" transactions. "+result.report.mode+"; "+result.report.applied+" entity changes applied from "+result.report.updates+" update files. "+(result.report.coveredDiffs!=null?result.report.coveredDiffs+" already-covered update files; "+(result.report.cacheHits||0)+" cached reads. ":"")+(result.report.knowledge?"Final knowledge: "+result.report.knowledge+". ":"")+"Verify the file in Downloads before using Load Budget. Current budget unchanged.";
+   status.textContent="Download requested: "+filename.replace(/\.sqlite$/i,"")+" — "+result.counts.accounts+" accounts, "+result.counts.transactions+" transactions. "+result.report.mode+"; "+result.report.applied+" entity changes applied from "+result.report.updates+" update files. "+(result.report.coveredDiffs!=null?result.report.coveredDiffs+" already-covered update files; "+(result.report.cacheHits||0)+" cached reads. ":"")+(result.report.knowledge?"Final knowledge: "+result.report.knowledge+". ":"")+"Verify the file in Downloads before using Load Budget. Current budget unchanged.";
   }catch(e){status.textContent=controller?.signal.aborted?"Import cancelled. No database exported.":("Import failed: "+(e?.message||String(e)));if(!controller?.signal.aborted)alert(status.textContent);}
   finally{controller=null;cancel.hidden=true;clear.disabled=false;checkpoint.disabled=false;button.disabled=false;for(const b of sources.querySelectorAll("button"))b.disabled=false;}
  };
