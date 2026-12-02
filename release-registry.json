@@ -18,5 +18,10 @@
     "schema": 3,
     "commit": "b071a9e5519abfad2756e838e2bc10b5edbe058c",
     "path": "releases/v184/"
+  },
+  "194": {
+    "schema": 3,
+    "commit": "78d8cce30e153d552216c118398589e0044f8a6b",
+    "path": "releases/v194/"
   }
 }
