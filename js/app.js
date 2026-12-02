@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 240";
+document.getElementById("appBuild").textContent="JS 241";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -95,6 +95,16 @@ async function jumpToTransfer(id){
  show("Accounts");showRegister(a);transferHighlightIndex=located?.index??null;selectedMonth="all";registerSearch="";registerCategory="all";registerStatus="all";registerApproval="all";registerValidity="all";transferHighlight=id;renderRegister();
  }catch(error){alert("Could not open linked transfer: "+error.message);}
 }
+window.MFPJumpToBudgetTransaction=async function(id,closeDialog){
+ const located=await window.MFPInstalledDatabase.locateTransaction(id,{sort:"date-asc",month:"all"});
+ const account=located&&sampleAccounts.find(a=>String(a.id)===String(located.account_id));
+ if(!account)throw Error("Transaction or account is no longer available");
+ if(closeDialog?.()===false)return;
+ transferHighlight=String(located.id);transferHighlightIndex=located.index;
+ transactionViewStates.set(transactionViewKey(account),{month:"all",search:"",sort:"date-asc",category:"all",status:"all",approval:"all",panelOpen:false,selected:[]});
+ showRegister(account);
+ setBackButton("Budget");document.getElementById("back").onclick=()=>show("Budget");
+};
 function sqlGridRow(t,key){
  const account=sampleAccounts.find(a=>a.name===t.account);
  const invalid=t.category?.startsWith("Invalid category")?t.category:"";
@@ -345,7 +355,7 @@ activeAccount=account;const view=transactionViewStates.get(transactionViewKey(ac
 setBackButton("Accounts");
 document.getElementById("back").onclick=()=>show("Accounts");
 renderRegister();
-if(!same)focusPageFirst();
+if(!same&&!transferHighlight)focusPageFirst();
 }
 
 
@@ -572,24 +582,7 @@ async function renderBudgetCategoryScreen(screen){
  makeButton("+ Subcategory",()=>editCategory("addCategory"));
  const toggle=makeButton("Show hidden",()=>{categoryShowHidden=!categoryShowHidden;refresh();});
  const content=addText(host,"div","category-maintenance-content","");
- const ask=message=>window.prompt(message);
- const editCategory=async(action,item)=>{
-   let values={id:item?.id,name:item?.name,groupId:item?.groupId};
-   if(action==="addGroup"||action==="renameGroup"||action==="addCategory"||action==="renameCategory"){
-     const name=ask(action.startsWith("add")?"New name:":"Rename to:");
-     if(!name?.trim())return;values.name=name.trim();
-   }
-   if(action==="addCategory"||action==="moveCategory"){
-     const groups=window._budgetCategoryGroups||[];
-     const choices=groups.map((g,i)=>(i+1)+". "+g.name).join("\\n");
-     const input=ask("Choose category group number:\\n"+choices);
-     if(input==null)return;const group=groups[Number(input)-1];if(!group){alert("Select a valid group number");return;}values.groupId=group.id;
-   }
-   if(action==="hideCategory"||action==="hideGroup")values.hidden=!item.hidden;
-   if(action.startsWith("delete")&&!confirm("Permanently delete "+item.name+"? Only unused categories can be deleted."))return;
-   try{await window.MFPInstalledDatabase.saveBudgetCategory(action,values);await refresh();}
-   catch(error){alert(error.message);}
- };
+ const editCategory=(action,item)=>window.MFPEditBudgetCategory(action,item,window._budgetCategoryGroups||[],refresh);
  const refresh=async()=>{
   toggle.textContent=categoryShowHidden?"Hide hidden":"Show hidden";
   content.replaceChildren();
@@ -597,24 +590,22 @@ async function renderBudgetCategoryScreen(screen){
    const catalog=await window.MFPInstalledDatabase?.loadCategoryCatalog();
    if(!host.isConnected||document.getElementById("pageTitle")?.textContent!==screen)return;
    if(!catalog){addText(content,"p","","Load your SQLite budget in Settings.");return;}
-   const {groups,categories}=catalog;const budgetValues=screen==="Budget"?await window.MFPInstalledDatabase.loadBudgetMonth(budgetMonth):null;window._budgetCategoryGroups=groups.filter(g=>!g.hidden);
+   const {groups,categories}=catalog;const budgetValues=screen==="Budget"?await window.MFPInstalledDatabase.loadBudgetMonth(budgetMonth):null;window._budgetCategoryGroups=groups;
    const byGroup=new Map(groups.map(g=>[g.id,[]]));
    for(const c of categories){if(!byGroup.has(c.groupId))byGroup.set(c.groupId,[]);byGroup.get(c.groupId).push(c);}
    addText(content,"p","",categories.filter(c=>!c.hidden).length+" active subcategories; "+categories.filter(c=>c.hidden).length+" hidden.");
    for(const group of [...groups,...[...byGroup.keys()].filter(id=>!groups.some(g=>g.id===id)).map(id=>({id,name:categories.find(c=>c.groupId===id)?.group||"Other",hidden:false}))]){
      const items=byGroup.get(group.id)||[];
-     if(!categoryShowHidden&&(group.hidden||!items.some(c=>!c.hidden)))continue;
+     if(!categoryShowHidden&&!group.hidden&&!items.some(c=>!c.hidden))continue;
      const section=document.createElement("section");section.className="account-group";
      const head=document.createElement("div");head.style.cssText="display:flex;align-items:center;gap:8px;flex-wrap:wrap";
-     const open=!categorySectionsOpen.has(group.id);
-     const exp=makeButton((open?"▾ ":"▸ ")+group.name+" ("+items.length+")",()=>{body.hidden=!body.hidden;exp.textContent=(body.hidden?"▸ ":"▾ ")+group.name+" ("+items.length+")";if(body.hidden)categorySectionsOpen.add(group.id);else categorySectionsOpen.delete(group.id);},head);
+     const open=group.hidden?categorySectionsOpen.has("open:"+group.id):!categorySectionsOpen.has(group.id);
+     const exp=makeButton((open?"▾ ":"▸ ")+group.name+" ("+items.length+")",()=>{body.hidden=!body.hidden;exp.textContent=(body.hidden?"▸ ":"▾ ")+group.name+" ("+items.length+")";if(group.hidden){if(body.hidden)categorySectionsOpen.delete("open:"+group.id);else categorySectionsOpen.add("open:"+group.id);}else if(body.hidden)categorySectionsOpen.add(group.id);else categorySectionsOpen.delete(group.id);},head);
      exp.style.flex="1";exp.style.textAlign="left";
-     makeButton("✎",()=>editCategory("renameGroup",group),head).title="Rename group";
-     makeButton(group.hidden?"Unhide":"Hide",()=>editCategory("hideGroup",group),head);
-     makeButton("Delete",()=>editCategory("deleteGroup",group),head);
+     if(group.id!=="MasterCategory/__Hidden__")makeButton("Edit",()=>editCategory("renameGroup",group),head);
      const body=document.createElement("div");body.hidden=!open;section.append(head,body);
      for(const item of items){
-       if(!categoryShowHidden&&item.hidden)continue;
+       if(!categoryShowHidden&&item.hidden&&!group.hidden)continue;
        const row=document.createElement("div");row.style.cssText="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 4px;border-bottom:1px solid #dbe3e9";
        const label=addText(row,"span","",item.name+(item.hidden?" (hidden)":""));label.style.flex="1";
        if(screen==="Budget"){
@@ -624,10 +615,7 @@ async function renderBudgetCategoryScreen(screen){
         numbers.style.cssText="font-size:12px;flex-basis:100%;text-align:right";
        }
        const count=addText(row,"span","",item.transactionCount+" txns");count.style.fontSize="12px";
-       makeButton("✎",()=>editCategory("renameCategory",item),row).title="Rename";
-       makeButton("Move",()=>editCategory("moveCategory",item),row);
-       makeButton(item.hidden?"Unhide":"Hide",()=>editCategory("hideCategory",item),row);
-       makeButton("Delete",()=>editCategory("deleteCategory",item),row);
+       makeButton("Edit",()=>editCategory("renameCategory",item),row);label.style.cursor="pointer";label.onclick=()=>editCategory("renameCategory",item);
        body.append(row);
      }
      content.append(section);

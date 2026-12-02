@@ -560,17 +560,17 @@ async function loadCategoryCatalog(){
   const read=(statement,args=[])=>{const st=db.prepare(statement),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
   const tables=new Set(read("SELECT name FROM sqlite_master WHERE type='table'").map(r=>r.name));
   const groupsTable=["category_groups","master_categories","category_group"].find(t=>tables.has(t));
-  const groups=groupsTable?read('SELECT * FROM "'+groupsTable+'"').map((g,i)=>({id:String(g.entity_id??g.id),name:String(g.name||""),hidden:!!Number(g.deleted||g.hidden||0),position:i})):[];
+  const groups=groupsTable?read('SELECT * FROM "'+groupsTable+'"').filter(g=>!Number(g.deleted||0)).map((g,i)=>({id:String(g.entity_id??g.id),name:String(g.name||""),hidden:!!Number(g.hidden||0)||String(g.entity_id??g.id)==="MasterCategory/__Hidden__",position:i})):[];
   const groupNames=new Map(groups.map(g=>[g.id,g.name]));
   const categoryRows=read("SELECT * FROM categories");
   const categoryNames=new Map(categoryRows.map(r=>[String(r.entity_id??r.id),r.name]));
   const counts=new Map(read("SELECT category_id,COUNT(*) AS n FROM transactions WHERE COALESCE(deleted,0)=0 AND category_id IS NOT NULL GROUP BY category_id").map(r=>[String(r.category_id),Number(r.n)]));
   if(tables.has("transaction_splits"))for(const r of read("SELECT category_id,COUNT(*) AS n FROM transaction_splits WHERE category_id IS NOT NULL GROUP BY category_id"))counts.set(String(r.category_id),(counts.get(String(r.category_id))||0)+Number(r.n));
-  const categories=categoryRows.map((r,index)=>{
+  const categories=categoryRows.filter(r=>!Number(r.deleted||0)).map((r,index)=>{
     const id=String(r.entity_id??r.id),parent=r.group_id??r.parent_category_id??r.parent_id??r.master_category_id??r.category_group_id;
     const groupId=parent==null?"":String(parent);
     const group=String(r.group_name??r.master_category_name??r.category_group_name??groupNames.get(groupId)??categoryNames.get(groupId)??"Uncategorized");
-    const hidden=!!Number(r.deleted||r.hidden||0)||/^hidden(?:\\s+categories)?$/i.test(group);
+    const hidden=!!Number(r.hidden||0)||groups.some(g=>g.id===groupId&&g.hidden)||/^hidden(?:\\s+categories)?$/i.test(group);
     return {id,name:String(r.name||""),group,groupId,hidden,transactionCount:counts.get(id)||0,position:index};
   });
   const order=tables.has("mfp_category_order")?new Map(read("SELECT entity_id,position FROM mfp_category_order").map(r=>[String(r.entity_id),Number(r.position)])):new Map();
@@ -678,7 +678,7 @@ async function saveBudgetOrder(groups,categories){
   const idCol=cols.includes("entity_id")?"entity_id":"id";
   categories.forEach((c,i)=>{
    db.run("INSERT OR REPLACE INTO mfp_category_order(entity_id,position) VALUES (?,?)",[String(c.id),i]);
-   if(parent)db.run("UPDATE categories SET "+parent+"=? WHERE "+idCol+"=? AND COALESCE("+parent+",'')<>?",[String(c.groupId),String(c.id),String(c.groupId)]);
+   if(parent)db.run("UPDATE categories SET "+parent+"=?, hidden=CASE WHEN EXISTS(SELECT 1 FROM category_groups g WHERE g.entity_id=? AND (COALESCE(g.hidden,0)=1 OR g.entity_id='MasterCategory/__Hidden__')) THEN 1 ELSE 0 END WHERE "+idCol+"=? AND COALESCE("+parent+",'')<>?",[String(c.groupId),String(c.groupId),String(c.id),String(c.groupId)]);
   });
  },"Reorder budget categories",null,null,true);
 }
@@ -697,27 +697,42 @@ async function saveBudgetCategory(action,values){
     const id=crypto.randomUUID();
     const data={[idCol]:id,name};
     if(columns.some(c=>c.name==="deleted"))data.deleted=0;
+    if(columns.some(c=>c.name==="hidden"))data.hidden=values.hidden?1:0;
     if(action==="addCategory"){
       const col=["group_id","parent_category_id","category_group_id","parent_id"].find(k=>columns.some(c=>c.name===k));
       if(!col)throw Error("Category grouping column unavailable");
+      if(!read("SELECT entity_id FROM category_groups WHERE entity_id=? AND COALESCE(deleted,0)=0",[values.groupId]).length)throw Error("Choose a valid category group");
       data[col]=values.groupId;
+      if(read("SELECT 1 FROM category_groups WHERE entity_id=? AND (COALESCE(hidden,0)=1 OR entity_id='MasterCategory/__Hidden__')",[values.groupId]).length)data.hidden=1;
     }
     const keys=Object.keys(data);
     db.run("INSERT INTO "+table+" ("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>data[k]));
   }else{
     if(!current)throw Error("Category not found");
-    if(action==="renameCategory"||action==="renameGroup"){if(!name)throw Error("Name is required");db.run("UPDATE "+table+" SET name=? WHERE "+idCol+"=?",[name,qid]);}
+    if(action==="editCategory"||action==="editGroup"){
+      if(!name)throw Error("Name is required");
+      if(action==="editGroup"){
+       if(qid==="MasterCategory/__Hidden__")throw Error("The built-in Hidden Categories group cannot be edited");
+       db.run("UPDATE category_groups SET name=?,hidden=? WHERE entity_id=?",[name,values.hidden?1:0,qid]);
+      }else{
+       const dest=read("SELECT entity_id,hidden FROM category_groups WHERE entity_id=? AND COALESCE(deleted,0)=0",[values.groupId])[0];
+       if(!dest)throw Error("Choose a valid destination group");
+       db.run("UPDATE categories SET name=?,group_id=?,hidden=? WHERE entity_id=?",[name,dest.entity_id,(values.hidden||dest.hidden||dest.entity_id==="MasterCategory/__Hidden__")?1:0,qid]);
+      }
+    }else if(action==="renameCategory"||action==="renameGroup"){if(!name)throw Error("Name is required");db.run("UPDATE "+table+" SET name=? WHERE "+idCol+"=?",[name,qid]);}
     else if(action==="moveCategory"){
       const col=["group_id","parent_category_id","category_group_id","parent_id"].find(k=>columns.some(c=>c.name===k));
       if(!col)throw Error("Category grouping column unavailable");
-      db.run("UPDATE categories SET "+col+"=? WHERE "+idCol+"=?",[values.groupId,qid]);
+      const dest=read("SELECT entity_id,hidden FROM category_groups WHERE entity_id=? AND COALESCE(deleted,0)=0",[values.groupId])[0];if(!dest)throw Error("Choose a valid destination group");
+      db.run("UPDATE categories SET "+col+"=?,hidden=? WHERE "+idCol+"=?",[dest.entity_id,(dest.hidden||dest.entity_id==="MasterCategory/__Hidden__")?1:0,qid]);
     }else if(action==="hideCategory"||action==="hideGroup"){
       const col=columns.some(c=>c.name==="hidden")?"hidden":"deleted";
       if(!columns.some(c=>c.name===col))throw Error("Category hide flag unavailable");
       db.run("UPDATE "+table+" SET "+col+"=? WHERE "+idCol+"=?",[values.hidden?1:0,qid]);
     }else if(action==="deleteCategory"||action==="deleteGroup"){
       if(action==="deleteGroup"&&read("SELECT 1 FROM categories WHERE group_id=? LIMIT 1",[qid]).length)throw Error("Move or delete subcategories before deleting their group");
-      if(action==="deleteCategory"&&(read("SELECT 1 FROM transactions WHERE category_id=? LIMIT 1",[qid]).length||read("SELECT 1 FROM transaction_splits WHERE category_id=? LIMIT 1",[qid]).length))throw Error("Category has transactions; hide it instead");
+      if(action==="deleteGroup"&&qid==="MasterCategory/__Hidden__")throw Error("The built-in Hidden Categories group cannot be deleted");
+      if(action==="deleteCategory"&&(read("SELECT 1 FROM transactions WHERE category_id=? LIMIT 1",[qid]).length||read("SELECT 1 FROM transaction_splits WHERE category_id=? LIMIT 1",[qid]).length||read("SELECT 1 FROM monthly_allocations WHERE category_id=? LIMIT 1",[qid]).length))throw Error("Category has transaction or budget history; hide it instead");
       db.run("DELETE FROM "+table+" WHERE "+idCol+"=?",[qid]);
     }else throw Error("Unknown category operation");
   }
