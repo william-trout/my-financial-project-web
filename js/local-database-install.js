@@ -99,15 +99,40 @@ function installPanel(){const page=document.getElementById("pageTitle");if(!page
  // Keep the native file control visible and in the settings panel on Android.
  // A user-initiated native file selection is more reliable than a scripted
  // click on a hidden, detached input across Android document providers.
- input.style.cssText="display:block;position:static;left:auto;top:auto;width:100%;height:auto;box-sizing:border-box;margin:12px 0;min-height:44px";
- input.setAttribute("aria-label","Choose SQLite budget file");
- const fileLabel=document.createElement("label");fileLabel.textContent="Load Budget — select a SQLite file";fileLabel.style.cssText="display:block;font-weight:600;margin-top:12px";const tools=document.createElement("div");tools.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px";
+ input.setAttribute("aria-label","Load Budget");
+ const loadControl=document.createElement("label");
+ loadControl.style.cssText="display:block;position:relative;overflow:hidden;box-sizing:border-box;min-height:44px;margin:12px 0 0;padding:11px 14px;border:1px solid #173852;border-radius:8px;background:#173852;color:white;font-size:14px;font-weight:600;text-align:center;cursor:pointer";
+ loadControl.textContent="Load Budget";
+ input.style.cssText="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:100px";
+ loadControl.append(input);
+ const tools=document.createElement("div");tools.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px";
  const rename=document.createElement("button");rename.type="button";rename.textContent="Rename Budget";
  const exportButton=document.createElement("button");exportButton.type="button";exportButton.textContent="Export Budget";
  tools.append(rename,exportButton);for(const button of [rename,exportButton])button.style.cssText="box-sizing:border-box;min-width:0;min-height:44px;padding:8px 5px;border:1px solid #173852;border-radius:8px;background:#173852;color:white;font-size:14px;font-weight:600;cursor:pointer";
  rename.onclick=async()=>{try{const bytes=await getFile();if(!bytes)throw Error("No database installed");const original=(await getFilename()||"Budget Full").replace(/\.(sqlite3?|db)$/i,"");const proposed=prompt("New budget name:",original);if(proposed===null)return;const base=proposed.trim();if(!base||base.length>173||/[\\/:*?"<>|]/.test(base)||/\.(sqlite3?|db)$/i.test(base))throw Error("Enter a budget name without a file extension or path characters.");const name=base+".sqlite";await renameInstalledDatabase(name);const counts=await inspect(new Uint8Array(bytes));showDatabaseStatus(status,counts,name,name);}catch(e){alert("Rename failed: "+e.message);}};
  exportButton.onclick=async()=>{try{const name=await exportInstalledDatabase();alert("Budget export requested: "+name+"\\nThis file is not encrypted. Keep it private.");}catch(e){alert("Export failed: "+e.message);}};
- panel.append(heading,status,fileLabel,input,tools);status.style.cssText="font-weight:600;overflow-wrap:anywhere";host.append(panel);const backupContainer=document.createElement("section");backupContainer.id="backup-recovery-settings";backupContainer.className="panel";host.append(backupContainer);backupPanel(backupContainer);let selectionStarted=!!selectedFile;getFile().then(async bytes=>{if(bytes){const counts=await inspect(new Uint8Array(bytes));const filename=await getFilename();const version=await getVersion();if(selectionStarted)return;showDatabaseStatus(status,counts,filename,version); }else if(!selectionStarted)status.textContent="No database installed on this browser yet.";}).catch(e=>status.textContent="Could not check database: "+e.message);const selected=async()=>{const file=input.files?.[0];if(!file||installing)return;beginFileSelection("load");installing=true;window.dispatchEvent(new Event("mfp-keep-settings"));selectedFile=file;selectionStarted=true;status.textContent="Validating "+file.name+" locally…";input.disabled=true;try{const bytes=new Uint8Array(await file.arrayBuffer());const counts=await inspect(bytes);status.textContent="Loading "+file.name+" ("+counts.accounts+" accounts, "+counts.transactions+" transactions)…";await loadRecords(bytes);await ensureDailyBackup();await putFile(bytes,file.name);window.dispatchEvent(new Event("mfp-database-installed"));showDatabaseStatus(status,counts,file.name,file.name);}catch(e){reportBudgetError(status,e,"Could not load budget; existing database unchanged");}finally{input.disabled=false;installing=false;finishFileSelection();selectedFile=null;input.value="";}};// Android may emit input and cancel independently of the actual selection.
+ panel.append(heading,status,loadControl,tools);status.style.cssText="font-weight:600;overflow-wrap:anywhere";host.append(panel);const backupContainer=document.createElement("section");backupContainer.id="backup-recovery-settings";backupContainer.className="panel";host.append(backupContainer);backupPanel(backupContainer);let selectionStarted=!!selectedFile;getFile().then(async bytes=>{if(bytes){const counts=await inspect(new Uint8Array(bytes));const filename=await getFilename();const version=await getVersion();if(selectionStarted)return;showDatabaseStatus(status,counts,filename,version); }else if(!selectionStarted)status.textContent="No database installed on this browser yet.";}).catch(e=>status.textContent="Could not check database: "+e.message);const selected=async()=>{
+ const file=input.files?.[0];if(!file||installing)return;
+ beginFileSelection("load");installing=true;selectedFile=file;selectionStarted=true;
+ input.disabled=true;loadControl.style.opacity=".65";
+ const liveStatus=()=>document.getElementById("mfp-budget-status")||status;
+ try{
+  liveStatus().textContent="Validating "+file.name+" locally…";
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  const counts=await inspect(bytes);
+  liveStatus().textContent="Loading "+file.name+" ("+counts.accounts+" accounts, "+counts.transactions+" transactions)…";
+  await ensureDailyBackup();
+  await putFile(bytes,file.name,file.name);
+  const installed=await getFile(),installedName=await getFilename(),installedVersion=await getVersion();
+  if(installedName!==file.name||!installed||installed.byteLength!==bytes.byteLength)throw Error("The selected budget could not be verified in local storage.");
+  const installedCounts=await inspect(new Uint8Array(installed));
+  window.dispatchEvent(new Event("mfp-database-installed"));
+  showDatabaseStatus(liveStatus(),installedCounts,installedName,installedVersion);
+  const success=document.createElement("div");success.style.cssText="font-weight:700;color:#18743a;margin:8px 0";success.textContent="Budget loaded successfully: "+installedName;
+  liveStatus().prepend(success);
+ }catch(e){reportBudgetError(liveStatus(),e,"Could not load budget");}
+ finally{input.disabled=false;loadControl.style.opacity="1";installing=false;finishFileSelection();selectedFile=null;input.value="";}
+ };// Android may emit input and cancel independently of the actual selection.
  // Use change as the sole file-delivery event; cancellation is not an error.
  input.oncancel=()=>{if(!installing){finishFileSelection();status.textContent="File selection canceled; working budget unchanged.";}};input.oninput=null;input.onchange=selected;}
 
