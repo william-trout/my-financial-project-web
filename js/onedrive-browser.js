@@ -1,4 +1,4 @@
-/* v249: Read-only OneDrive browser. OAuth authorization code + PKCE; no server or secret. */
+/* v250: Read-only OneDrive browser. OAuth authorization code + PKCE; no server or secret. */
 (function(){
 "use strict";
 const GRAPH="https://graph.microsoft.com/v1.0",AUTH="https://login.microsoftonline.com/consumers/oauth2/v2.0",SCOPE="https://graph.microsoft.com/Files.Read";
@@ -25,7 +25,7 @@ async function finishSignIn(){
  if(!pending)return;
  sessionStorage.removeItem(PENDING);
  // Remove the code before loading other app components or external requests.
- history.replaceState({screen:"Settings"},"",redirect+"?v=20261202-249#Settings");
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261202-250#Settings");
  returned=true;
  try{
   if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
@@ -37,12 +37,12 @@ async function finishSignIn(){
  }catch(e){authError=e.message;}
 }
 const ready=finishSignIn();
-async function graph(path){
+async function graph(path,signal){
  if(!connected())throw Error("OneDrive sign-in expired. Close this window and sign in again.");
  const url=new URL(path.startsWith("https://")?path:GRAPH+path);
  if(url.origin!=="https://graph.microsoft.com"||!url.pathname.startsWith("/v1.0/"))throw Error("Unexpected Microsoft Graph URL.");
  for(let attempt=0;attempt<3;attempt++){
-  const r=await fetch(url.href,{headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit"});
+  const r=await fetch(url.href,{headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit",signal});
   if(r.status===401){token="";throw Error("OneDrive session expired. Close this window and sign in again.");}
   if((r.status===429||r.status===503)&&attempt<2){await new Promise(resolve=>setTimeout(resolve,Math.min(30,Math.max(1,Number(r.headers.get("Retry-After"))||2))*1000));continue;}
   if(!r.ok){const e=Error("OneDrive request failed ("+r.status+").");e.status=r.status;throw e;}
@@ -50,31 +50,66 @@ async function graph(path){
  }
 }
 const endpoint=id=>id==="root"?"/me/drive/root":"/me/drive/items/"+encodeURIComponent(id);
-async function children(id){
- let next=endpoint(id)+"/children?$select=id,name,folder,file,size,lastModifiedDateTime,eTag,remoteItem&$top=200";
+async function children(id,full=false,signal){
+ let next=endpoint(id)+"/children?$top=200"+(full?"":"&$select=id,name,folder,file,size,lastModifiedDateTime,eTag,remoteItem");
  const all=[],seen=new Set();
- while(next){if(seen.has(next))throw Error("Repeated OneDrive pagination link.");seen.add(next);const data=await graph(next);if(!Array.isArray(data.value))throw Error("Invalid OneDrive listing.");all.push(...data.value);next=data["@odata.nextLink"]||"";}
+ while(next){if(seen.has(next))throw Error("Repeated OneDrive pagination link.");seen.add(next);const data=await graph(next,signal);if(!Array.isArray(data.value))throw Error("Invalid OneDrive listing.");all.push(...data.value);next=data["@odata.nextLink"]||"";}
  return all;
 }
 const relevant=n=>/^(Budget\.ymeta|Budget\.yfull)$|\.ydiff$|\.ydevice$/i.test(n);
+function check(signal){if(signal?.aborted)throw Error("Import cancelled.");}
+async function parallel(items,limit,fn,signal){
+ let next=0,failed=false,firstError;
+ async function worker(){while(!failed&&next<items.length){try{check(signal);const n=next++;await fn(items[n],n);}catch(e){if(!failed){failed=true;firstError=e;}return;}}}
+ await Promise.all(Array.from({length:Math.min(limit,items.length)},worker));if(failed)throw firstError;check(signal);
+}
 async function discover(root,list,progress,signal){
- const stack=[root],seen=new Set(),files=[];let folders=0,shortcuts=0;
- while(stack.length){
-  if(signal?.aborted)throw Error("Scan cancelled.");
-  const current=stack.pop();
-  if(seen.has(current.id))throw Error("Repeated OneDrive folder; scan stopped.");
-  seen.add(current.id);folders++;
-  progress("Scanning "+folders+" folders · "+files.length+" YNAB files found…");
-  const items=await list(current.id);
-  for(const item of items){
-   if(signal?.aborted)throw Error("Scan cancelled.");
-   if(item.remoteItem){shortcuts++;continue;}
-   const path=current.path+"/"+item.name;
-   if(item.folder)stack.push({id:item.id,path});
-   else if(item.file&&relevant(item.name))files.push({...item,path,parentId:current.id});
-  }
+ let queue=[root],folders=0,shortcuts=0;const seen=new Set(),budgets=[];
+ while(queue.length){
+  check(signal);const batch=queue.splice(0,4),next=[];
+  await parallel(batch,4,async current=>{
+   if(seen.has(current.id))throw Error("Repeated OneDrive folder; scan stopped.");seen.add(current.id);
+   const items=await list(current.id);check(signal);folders++;
+   const metas=items.filter(f=>f.file&&!f.remoteItem&&/^Budget\.ymeta$/i.test(f.name));
+   if(metas.length>1)throw Error("Duplicate Budget.ymeta in "+current.path);
+   if(metas.length===1){
+    const meta={...metas[0],path:current.path+"/"+metas[0].name,parentId:current.id};
+    budgets.push({path:current.path,folderId:current.id,meta,latest:current.lastModifiedDateTime||meta.lastModifiedDateTime||"",deferred:true});
+    // A confirmed budget is a terminal node in the fast discovery pass.
+   }else for(const item of items){
+    if(item.remoteItem){shortcuts++;continue;}
+    if(item.folder)next.push({id:item.id,path:current.path+"/"+item.name,lastModifiedDateTime:item.lastModifiedDateTime});
+   }
+   progress("Finding budgets: "+folders+" folders checked · "+budgets.length+" budgets found…");
+  },signal);
+  queue.push(...next);
  }
- return groupBudgets(files,folders,shortcuts);
+ budgets.sort((a,b)=>b.latest.localeCompare(a.latest)||a.path.localeCompare(b.path));
+ return {budgets,folders,shortcuts,orphanFiles:0,fast:true};
+}
+async function activeFiles(budget,metaText,list,progress,signal){
+ const meta=JSON.parse(metaText),rel=meta.relativeDataFolderName;
+ if(typeof rel!=="string"||!rel||/[\/\\]/.test(rel)||rel==="."||rel==="..")throw Error("Invalid active budget folder in Budget.ymeta.");
+ const roots=await list(budget.folderId);
+ const match=roots.filter(x=>x.folder&&!x.remoteItem&&x.name===rel);
+ if(match.length!==1)throw Error("Active YNAB data folder not found: "+rel);
+ let queue=[{id:match[0].id,path:budget.path+"/"+rel}],folders=0;const seen=new Set(),files=[];
+ while(queue.length){
+  check(signal);const batch=queue.splice(0,4),next=[];
+  await parallel(batch,4,async current=>{
+   if(seen.has(current.id))throw Error("Repeated active data folder.");seen.add(current.id);
+   const items=await list(current.id);check(signal);folders++;
+   if(items.some(x=>x.file&&/^Budget\.ymeta$/i.test(x.name)))throw Error("Nested budget inside active data directory; choose it separately.");
+   for(const item of items){
+    if(item.remoteItem)continue;
+    const path=current.path+"/"+item.name;
+    if(item.folder)next.push({id:item.id,path});
+    else if(item.file&&/^(Budget\.yfull)$|\.ydiff$|\.ydevice$/i.test(item.name))files.push({...item,path,parentId:current.id});
+   }
+   progress("Listing active data: "+folders+" folders · "+files.length+" relevant files…");
+  },signal);queue.push(...next);
+ }
+ return files;
 }
 function groupBudgets(files,folders,shortcuts=0){
  const budgets=files.filter(f=>/^Budget\.ymeta$/i.test(f.name)).map(meta=>({path:meta.path.slice(0,-meta.name.length-1),files:[],meta,latest:"",snapshots:0,diffs:0,bytes:0}));
@@ -147,12 +182,13 @@ async function getDownloadUrl(f,request=graph){
  // Diagnostic property names only: never expose signed URLs or tokens.
  throw Error("OneDrive returned no secure download URL for "+f.name+". Metadata fields: "+Object.keys(full).join(", ")+"; annotation request fields: "+Object.keys(selected).join(", ")+".");
 }
-async function readFile(f){
+async function readFile(f,signal){
  let r;
  for(let attempt=0;attempt<2;attempt++){
-  const url=await getDownloadUrl(f);
-  try{r=await fetch(url,{credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer"});}
-  catch{throw Error("Browser could not retrieve "+f.name+" from OneDrive (network or cross-origin restriction).");}
+  check(signal);
+  const url=(attempt===0&&secureDownloadUrl(f))||await getDownloadUrl(f,path=>graph(path,signal));
+  try{r=await fetch(url,{credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer",signal});}
+  catch{check(signal);throw Error("Browser could not retrieve "+f.name+" from OneDrive (network or cross-origin restriction).");}
   if(r.ok)break;
   if(attempt===0&&[401,403,404,410].includes(r.status))continue;
   throw Error("Could not read "+f.name+" ("+r.status+").");
@@ -161,6 +197,53 @@ async function readFile(f){
  if(Number.isFinite(f.size)&&bytes.byteLength!==f.size)throw Error("OneDrive file size changed during import: "+f.name);
  return new TextDecoder().decode(bytes);
 }
+
+// Opt-in, device-local restart cache. No tokens or signed links are stored.
+const CACHE="mfp-ynab4-download-checkpoint-v1",MAX_CACHE=128*1024*1024;
+function openCache(){
+ return new Promise((resolve,reject)=>{const q=indexedDB.open(CACHE,1);q.onupgradeneeded=()=>q.result.createObjectStore("files");q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);q.onblocked=()=>reject(Error("Checkpoint database is busy."));});
+}
+async function cacheOp(mode,operation){
+ const db=await openCache();
+ try{return await new Promise((resolve,reject)=>{const tx=db.transaction("files",mode),q=operation(tx.objectStore("files"));tx.oncomplete=()=>resolve(q.result);tx.onabort=tx.onerror=()=>reject(tx.error||Error("Checkpoint storage failed."));});}finally{db.close();}
+}
+const clearCheckpoint=()=>cacheOp("readwrite",s=>s.clear());
+async function prepareBudget(budget,progress,signal,useCache){
+ check(signal);
+ // Metadata always read fresh to identify the current active directory.
+ progress("Reading selected budget metadata…");
+ const fresh=await graph(endpoint(budget.meta.id),signal);
+ verifyMetadata(budget.meta,fresh);
+ const metaFile={...budget.meta,...fresh};
+ const metaText=await readFile(metaFile,signal);
+ const files=await activeFiles(budget,metaText,id=>children(id,true,signal),progress,signal);
+ let scope="",cacheHits=0,downloaded=0,cacheFailed=false;
+ if(useCache){
+  const total=files.reduce((n,f)=>n+Number(f.size||0),0);
+  if(total>MAX_CACHE||files.some(f=>!Number.isFinite(f.size))){progress("Budget exceeds 128 MB checkpoint limit; continuing without a restart cache.");}
+  else{
+   try{const drive=await graph("/me/drive?$select=id",signal);if(drive.id)scope=drive.id+"/"+budget.folderId;}
+   catch(e){check(signal);progress("Checkpoint unavailable; continuing without it.");}
+  }
+ }
+ const read=async f=>{
+  check(signal);
+  const key=scope&&!cacheFailed&&f.eTag?JSON.stringify([scope,f.id,f.eTag,f.size]):"";
+  if(key){
+   try{
+    const old=await cacheOp("readonly",s=>s.get(key));
+    if(typeof old?.text==="string"){cacheHits++;return old.text;}
+   }catch{cacheFailed=true;}
+  }
+  const value=await readFile(f,signal);downloaded++;
+  if(key&&!cacheFailed){try{await cacheOp("readwrite",s=>s.put({text:value},key));}catch{cacheFailed=true;}}
+  return value;
+ };
+ const out=[{name:budget.meta.name,webkitRelativePath:budget.meta.path.replace(/^\//,""),text:async()=>metaText},...files.map(f=>({name:f.name,webkitRelativePath:f.path.replace(/^\//,""),text:()=>read(f)}))];
+ out.stats=()=>({cacheHits,downloaded,cacheFailed});
+ return out;
+}
+
 function wrappers(budget,read=readFile){
  return budget.files.map(f=>({name:f.name,webkitRelativePath:f.path.replace(/^\//,""),text:()=>read(f)}));
 }
@@ -169,7 +252,7 @@ function node(tag,text){const n=document.createElement(tag);if(text!=null)n.text
 function btn(text,action){const b=node("button",text);b.type="button";b.style.cssText="padding:9px;margin:3px;min-height:40px";b.onclick=action;return b;}
 
 function discoveryStatus(result){
- return result.budgets.length+" budgets in "+result.folders+" folders. "+(result.shortcuts?result.shortcuts+" shared shortcuts skipped. ":"")+(result.orphanFiles?result.orphanFiles+" files without budget metadata ignored. ":"")+"Counts include inactive data folders; dates are file modification dates.";
+ return result.budgets.length+" budgets in "+result.folders+" folders. "+(result.shortcuts?result.shortcuts+" shared shortcuts skipped. ":"")+(result.orphanFiles?result.orphanFiles+" files without budget metadata ignored. ":"")+(result.fast?"Active data will be scanned after selection. Dates are folder or metadata dates.":"Counts include inactive data folders; dates are file modification dates.");
 }
 function renderBudgetTable(body,result,chooseBudget){
   if(!result.budgets.length){body.append(node("p","No complete budget metadata found. Choose a higher-level folder."));return;}
@@ -177,8 +260,8 @@ function renderBudgetTable(body,result,chooseBudget){
   const header=node("tr");for(const v of ["Budget / path","Last modified","Snapshots","Diffs","Listed size",""])header.append(node("th",v));table.append(header);
   for(const b of result.budgets){
    const tr=node("tr");const name=node("td");name.append(node("strong",b.path.split("/").pop().replace(/\.ynab4$/i,"")),node("div",b.path));name.style.cssText="overflow-wrap:anywhere;min-width:130px";tr.append(name);
-   for(const v of [b.latest?new Date(b.latest).toLocaleString():"Unknown",b.snapshots,b.diffs,(b.bytes/1048576).toFixed(1)+" MB"]){const td=node("td",String(v));td.style.padding="5px";tr.append(td);}
-   const choose=node("td");const select=btn("Select",()=>{chooseBudget(b);});select.disabled=!b.snapshots;choose.append(select);tr.append(choose);table.append(tr);
+   for(const v of [b.latest?new Date(b.latest).toLocaleString():"Unknown",b.deferred?"After selection":b.snapshots,b.deferred?"After selection":b.diffs,b.deferred?"After selection":(b.bytes/1048576).toFixed(1)+" MB"]){const td=node("td",String(v));td.style.padding="5px";tr.append(td);}
+   const choose=node("td");const select=btn("Select",()=>{chooseBudget(b);});select.disabled=!b.deferred&&!b.snapshots;choose.append(select);tr.append(choose);table.append(tr);
   }
   wrap.append(table);body.append(wrap);
 }
@@ -252,15 +335,15 @@ async function browse(onSelected){
  }
  async function scan(current){
   body.replaceChildren();
-  const result=await discover(current,children,m=>{status.textContent=m;},abort.signal);
+  const result=await discover(current,id=>children(id,false,abort.signal),m=>{status.textContent=m;},abort.signal);
   if(abort.signal.aborted)return;
   localStorage.setItem(LAST,JSON.stringify(current));
   status.textContent=discoveryStatus(result);
   body.append(btn("Back to folders",guard(showFolder)));
-  renderBudgetTable(body,result,b=>{if(busy||abort.signal.aborted)return;onSelected(wrappers(b),b.path);close();});
+  renderBudgetTable(body,result,b=>{if(busy||abort.signal.aborted)return;onSelected([{prepare:(progress,signal,useCache)=>prepareBudget(b,progress,signal,useCache)}],b.path);close();});
  }
  if(connected())await guard(showFolder)();else config();
 }
-window.MFPOneDrive={browse,connected,browseLocal};
+window.MFPOneDrive={browse,connected,browseLocal,clearCheckpoint};
 if(returned)document.addEventListener("DOMContentLoaded",()=>{ready.then(()=>{const b=document.getElementById("ynab4-browse-onedrive");if(b)b.click();});},{once:true});
 })();
