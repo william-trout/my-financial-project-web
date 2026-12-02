@@ -1,4 +1,4 @@
-/* v245 YNAB4 folder/ZIP reconstruction -> standalone SQLite download. Never touches the installed budget. */
+/* v246 YNAB4 folder/ZIP reconstruction -> standalone SQLite download. Never touches the installed budget. */
 (function(){
 "use strict";
 const BASE=String.raw`
@@ -257,7 +257,7 @@ async function convert(files,progress){
   db.run("INSERT INTO mfp_monthly_balances SELECT * FROM mfp_bucket_month");
   await yieldUI();
   db.run("INSERT INTO mfp_monthly_summary SELECT * FROM mfp_budget_summary");
-  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[4,null,245,245,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 4","Integrity and source record count checks"]);
+  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[4,null,246,246,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 4","Integrity and source record count checks"]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["source_file",source]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["imported_at",new Date().toISOString()]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["ynab4_reconstruction",JSON.stringify(report)]);
@@ -294,27 +294,40 @@ function panel(){
  const host=document.getElementById("accountContent");if(!host||host.querySelector("#ynab4-import-settings"))return;
  const section=document.createElement("section");section.id="ynab4-import-settings";section.className="panel";
  const heading=document.createElement("h3");heading.textContent="Import YNAB4";
- const info=document.createElement("p");info.textContent="Select the complete .ynab4 folder (including subfolders) or its ZIP archive to reconstruct the budget and apply outstanding updates. A single .yfull can still be imported as an unchecked snapshot. Your working database will not be changed.";
+ const info=document.createElement("p");info.textContent="Select a OneDrive budget, complete local .ynab4 folder (including subfolders) or ZIP archive to reconstruct the budget and apply outstanding updates. A single .yfull can still be imported as an unchecked snapshot. Your working database will not be changed.";
  const label=document.createElement("label");label.textContent="New budget name (without .sqlite)";label.style.cssText="display:block;font-weight:600;margin:10px 0 4px";
  const name=document.createElement("input");name.type="text";name.placeholder="Personal Budget";name.maxLength=160;name.style.cssText="display:block;box-sizing:border-box;width:100%;padding:10px;border:1px solid #9aafc0;border-radius:7px";
- const folderLabel=document.createElement("label");folderLabel.textContent="Select complete YNAB4 budget folder";folderLabel.style.display="block";
- const picker=document.createElement("input");picker.type="file";picker.setAttribute("webkitdirectory","");picker.multiple=true;picker.style.cssText="display:block;max-width:100%;margin:8px 0";folderLabel.append(picker);
- const zipLabel=document.createElement("label");zipLabel.textContent="Or select downloaded ZIP / single .yfull";zipLabel.style.display="block";
- const archive=document.createElement("input");archive.type="file";archive.accept=".zip,.yfull";archive.style.cssText=picker.style.cssText;zipLabel.append(archive);picker.onchange=()=>{if(picker.files.length)archive.value="";};archive.onchange=()=>{if(archive.files.length)picker.value="";};
+ const sources=document.createElement("div");sources.style.cssText="display:grid;gap:6px;margin:10px 0";
+ const sourceStatus=document.createElement("p");sourceStatus.setAttribute("role","status");sourceStatus.style.overflowWrap="anywhere";sourceStatus.textContent="No source selected.";
+ let selected=[],sourceKind="";
+ function setSource(files,kind,label){selected=Array.from(files);sourceKind=kind;sourceStatus.textContent=label;}
+ const sourceButton=(text,fn)=>{const b=document.createElement("button");b.type="button";b.textContent=text;b.style.cssText="min-height:44px;padding:8px;border:1px solid #9aafc0;border-radius:7px;background:white;color:#173852;text-align:left";b.onclick=fn;return b;};
+ function localPicker(title,accept,folder=false){
+  const input=document.createElement("input");input.type="file";input.hidden=true;
+  if(folder){input.setAttribute("webkitdirectory","");input.multiple=true;}else input.accept=accept;
+  const b=sourceButton(title,()=>{input.value="";input.click();});
+  input.onchange=()=>{if(input.files.length)setSource(input.files,folder?"folder":accept===".zip"?"zip":"snapshot",title+": "+(folder?input.files[0].webkitRelativePath.split("/")[0]+" ("+input.files.length+" files)":input.files[0].name));};
+  sources.append(b,input);
+ }
+ localPicker("Browse Local Folder","",true);
+ localPicker("Browse Local ZIP File",".zip");
+ localPicker("Browse Local .yfull File",".yfull");
+ const cloud=sourceButton("☁ Browse OneDrive",async()=>{try{if(!window.MFPOneDrive)throw Error("OneDrive browser is unavailable; refresh the application.");await window.MFPOneDrive.browse((files,path)=>{setSource(files,"onedrive","OneDrive: "+path+" ("+files.length+" listed YNAB files)");if(!name.value)name.value=path.split("/").pop().replace(/\.ynab4$/i,"").replace(/[\\/:*?"<>|]/g,"-").slice(0,160);});}catch(e){sourceStatus.textContent=e.message;}});
+ cloud.id="ynab4-browse-onedrive";cloud.style.cssText+=";background:#173852;color:white;font-weight:600";sources.append(cloud,sourceStatus);
  const button=document.createElement("button");button.type="button";button.textContent="Import and download SQLite";button.style.cssText="min-height:44px;padding:10px 14px;border:0;border-radius:8px;background:#173852;color:white;font-weight:600";
  const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="overflow-wrap:anywhere";
  const warning=document.createElement("p");warning.textContent="For privacy, conversion runs on this device. Android Chrome chooses the download destination. The app can detect names it previously exported, but cannot inspect your Downloads folder for existing filenames. Check there before importing; Chrome may rename a duplicate download.";warning.style.cssText="font-size:12px;color:#555";
  button.onclick=async()=>{
   if(button.disabled)return;let filename;
-  try{filename=cleanName(name.value);reserveName(filename);const selected=Array.from(picker.files.length?picker.files:archive.files);if(!selected.length)throw Error("Select a complete YNAB4 budget folder or ZIP.");if(!picker.files.length&&/\.yfull$/i.test(selected[0].name)&&!confirm("Import a snapshot only? Outstanding YNAB4 updates will not be checked."))return;
-   button.disabled=true;const result=await convert(selected,message=>{status.textContent=message;});
+  try{filename=cleanName(name.value);reserveName(filename);if(!selected.length)throw Error("Select a local or OneDrive budget source.");if(sourceKind==="snapshot"&&!confirm("Import a snapshot only? Outstanding YNAB4 updates will not be checked."))return;
+   button.disabled=true;for(const b of sources.querySelectorAll("button"))b.disabled=true;const result=await convert(selected.slice(),message=>{status.textContent=message;});
    // Repeat check immediately before offering the file.
    reserveName(filename);await saveFile(result.bytes,filename);rememberName(filename);
    status.textContent="Download requested: "+filename+" — "+result.counts.accounts+" accounts, "+result.counts.transactions+" transactions. "+result.report.mode+"; "+result.report.applied+" entity changes applied from "+result.report.updates+" update files. "+(result.report.knowledge?"Final knowledge: "+result.report.knowledge+". ":"")+"Verify the file in Downloads before using Load Budget. Current budget unchanged.";
   }catch(e){status.textContent="Import failed: "+(e?.message||String(e));alert(status.textContent);}
-  finally{button.disabled=false;}
+  finally{button.disabled=false;for(const b of sources.querySelectorAll("button"))b.disabled=false;}
  };
- section.append(heading,info,label,name,folderLabel,zipLabel,button,status,warning);
+ section.append(heading,info,sources,label,name,button,status,warning);
  const load=host.querySelector("#local-database-setup");if(load)load.after(section);else host.append(section);
 }
 const observer=new MutationObserver(panel);observer.observe(document.getElementById("accountContent"),{childList:true,subtree:false});
