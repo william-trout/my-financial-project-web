@@ -572,36 +572,17 @@ function readBudgetWindow(db,months){
  for(const row of read("SELECT month,category_id,beginning,budgeted,activity,ending FROM mfp_monthly_balances WHERE month IN ("+marks+")",args))maps.get(row.month.slice(0,7)).set(String(row.category_id),row);
  return {monthMaps:months.map(m=>maps.get(m)),summaries:new Map(read("SELECT * FROM mfp_monthly_summary WHERE month IN ("+marks+")",args).map(row=>[row.month.slice(0,7),row]))};
 }
+let budgetWorker=null,budgetWorkerId=0;const budgetWorkerPending=new Map();
+function budgetWorkerSave(month,categoryId,amount,months){
+ if(!budgetWorker){budgetWorker=new Worker("js/budget-worker.js?v=20261201-204");budgetWorker.onmessage=e=>{const {id,result,error}=e.data,p=budgetWorkerPending.get(id);if(!p)return;budgetWorkerPending.delete(id);error?p.reject(Error(error)):p.resolve(result);};budgetWorker.onerror=e=>{for(const p of budgetWorkerPending.values())p.reject(Error("Budget worker failed: "+e.message));budgetWorkerPending.clear();budgetWorker.terminate();budgetWorker=null;};}
+ return new Promise((resolve,reject)=>{const id=++budgetWorkerId;budgetWorkerPending.set(id,{resolve,reject});budgetWorker.postMessage({id,request:{month,categoryId,amount,months,context:context()}});});
+}
 async function saveBudgetAssignment(month,categoryId,amount,months=[month]){
  if(!/^\d{4}-\d{2}$/.test(month)||!Number.isFinite(amount))throw Error("Invalid budget assignment");
- const cents=Math.round(amount*100);
- return commitWorkingCopy(db=>{
-  const read=(sql,args=[])=>{const st=db.prepare(sql),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
-  const budgets=read("PRAGMA table_info(monthly_budgets)").map(x=>x.name);
-  const alloc=read("PRAGMA table_info(monthly_allocations)").map(x=>x.name);
-  if(!budgets.includes("month")||!alloc.includes("budgeted_milliunits"))throw Error("Monthly budget schema not supported");
-  const m=month+"-01";
-  let budget=read("SELECT entity_id FROM monthly_budgets WHERE substr(month,1,7)=? LIMIT 1",[month])[0]?.entity_id;
-  if(!budget){
-   budget=crypto.randomUUID();
-   const data={entity_id:budget,month:m};
-   for(const col of read("PRAGMA table_info(monthly_budgets)"))if(col.notnull&&!col.dflt_value&&!(col.name in data)){
-    if(col.name==="budget_id")data[col.name]=budget;
-    else throw Error("Monthly budget requires additional field: "+col.name);
-   }
-   const cols=Object.keys(data);db.run("INSERT INTO monthly_budgets("+cols.join(",")+") VALUES ("+cols.map(()=>"?").join(",")+")",cols.map(k=>data[k]));
-  }
-  const prior=read("SELECT entity_id FROM monthly_allocations WHERE monthly_budget_id=? AND category_id=? LIMIT 1",[budget,categoryId])[0];
-  if(prior)db.run("UPDATE monthly_allocations SET budgeted_milliunits=? WHERE entity_id=?",[cents/100,prior.entity_id]);
-  else {
-   const data={entity_id:crypto.randomUUID(),monthly_budget_id:budget,category_id:categoryId,budgeted_milliunits:cents/100};
-   for(const col of read("PRAGMA table_info(monthly_allocations)"))if(col.notnull&&!col.dflt_value&&!(col.name in data)){
-    if(col.name==="overspending_handling")data[col.name]="AffectsBuffer";
-    else throw Error("Monthly allocation requires additional field: "+col.name);
-   }
-   const cols=Object.keys(data);db.run("INSERT INTO monthly_allocations("+cols.join(",")+") VALUES ("+cols.map(()=>"?").join(",")+")",cols.map(k=>data[k]));
-  }
- }, "Budget "+month+" "+categoryId,null,{month,categoryId,months});
+ await ensureDailyBackup();
+ const result=await budgetWorkerSave(month,categoryId,amount,months);
+ window.dispatchEvent(new Event("mfp-undo-changed"));
+ return result;
 }
 async function saveBudgetCategory(action,values){
  return commitWorkingCopy(db=>{
