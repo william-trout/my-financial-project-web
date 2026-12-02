@@ -1,4 +1,4 @@
-/* v246: Read-only OneDrive browser. OAuth authorization code + PKCE; no server or secret. */
+/* v247: Read-only OneDrive browser. OAuth authorization code + PKCE; no server or secret. */
 (function(){
 "use strict";
 const GRAPH="https://graph.microsoft.com/v1.0",AUTH="https://login.microsoftonline.com/consumers/oauth2/v2.0",SCOPE="https://graph.microsoft.com/Files.Read";
@@ -25,7 +25,7 @@ async function finishSignIn(){
  if(!pending)return;
  sessionStorage.removeItem(PENDING);
  // Remove the code before loading other app components or external requests.
- history.replaceState({screen:"Settings"},"",redirect+"?v=20261202-246#Settings");
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261202-247#Settings");
  returned=true;
  try{
   if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
@@ -74,6 +74,9 @@ async function discover(root,list,progress,signal){
    else if(item.file&&relevant(item.name))files.push({...item,path});
   }
  }
+ return groupBudgets(files,folders,shortcuts);
+}
+function groupBudgets(files,folders,shortcuts=0){
  const budgets=files.filter(f=>/^Budget\.ymeta$/i.test(f.name)).map(meta=>({path:meta.path.slice(0,-meta.name.length-1),files:[],meta,latest:"",snapshots:0,diffs:0,bytes:0}));
  const byPath=new Map(budgets.map(b=>[b.path,b]));
  for(const f of files){
@@ -87,6 +90,27 @@ async function discover(root,list,progress,signal){
  budgets.sort((a,b)=>b.latest.localeCompare(a.latest)||a.path.localeCompare(b.path));
  return {budgets,folders,shortcuts,orphanFiles:files.length-budgets.reduce((n,b)=>n+b.files.length,0)};
 }
+
+function discoverLocal(input){
+ const folders=new Set(),paths=new Set(),files=[];
+ for(const file of input){
+  const relative=file.webkitRelativePath;
+  if(!relative||relative.split("/").length<2||relative.split("/").some(p=>!p||p==="."||p===".."))throw Error("The local file picker did not supply folder paths. Select a folder rather than individual files.");
+  const path="/"+relative;
+  if(paths.has(path))throw Error("Duplicate local file path: "+relative);
+  paths.add(path);
+  let dir=path.slice(0,path.lastIndexOf("/"));
+  while(dir){folders.add(dir);dir=dir.slice(0,dir.lastIndexOf("/"));}
+  if(!relevant(file.name))continue;
+  const time=Number(file.lastModified);
+  files.push({name:file.name,path,size:file.size,lastModifiedDateTime:Number.isFinite(time)&&time>0?new Date(time).toISOString():"",localFile:file});
+ }
+ return groupBudgets(files,folders.size);
+}
+function localWrappers(budget){
+ return budget.files.map(f=>f.localFile);
+}
+
 async function readFile(f){
  const meta=await graph(endpoint(f.id)+"?$select=id,eTag,size,@microsoft.graph.downloadUrl");
  if(f.eTag&&meta.eTag!==f.eTag)throw Error("OneDrive file changed during the scan. Rescan the budget: "+f.name);
@@ -105,6 +129,31 @@ function wrappers(budget,read=readFile){
 function lastFolder(){try{return JSON.parse(localStorage.getItem(LAST)||"null");}catch{return null;}}
 function node(tag,text){const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;}
 function btn(text,action){const b=node("button",text);b.type="button";b.style.cssText="padding:9px;margin:3px;min-height:40px";b.onclick=action;return b;}
+
+function discoveryStatus(result){
+ return result.budgets.length+" budgets in "+result.folders+" folders. "+(result.shortcuts?result.shortcuts+" shared shortcuts skipped. ":"")+(result.orphanFiles?result.orphanFiles+" files without budget metadata ignored. ":"")+"Counts include inactive data folders; dates are file modification dates.";
+}
+function renderBudgetTable(body,result,chooseBudget){
+  if(!result.budgets.length){body.append(node("p","No complete budget metadata found. Choose a higher-level folder."));return;}
+  const wrap=node("div");wrap.style.overflowX="auto";const table=node("table");table.style.cssText="width:100%;border-collapse:collapse;font-size:13px";
+  const header=node("tr");for(const v of ["Budget / path","Last modified","Snapshots","Diffs","Listed size",""])header.append(node("th",v));table.append(header);
+  for(const b of result.budgets){
+   const tr=node("tr");const name=node("td");name.append(node("strong",b.path.split("/").pop().replace(/\.ynab4$/i,"")),node("div",b.path));name.style.cssText="overflow-wrap:anywhere;min-width:130px";tr.append(name);
+   for(const v of [b.latest?new Date(b.latest).toLocaleString():"Unknown",b.snapshots,b.diffs,(b.bytes/1048576).toFixed(1)+" MB"]){const td=node("td",String(v));td.style.padding="5px";tr.append(td);}
+   const choose=node("td");const select=btn("Select",()=>{chooseBudget(b);});select.disabled=!b.snapshots;choose.append(select);tr.append(choose);table.append(tr);
+  }
+  wrap.append(table);body.append(wrap);
+}
+function browseLocal(files,onSelected){
+ const result=discoverLocal(files);
+ const dialog=node("dialog");dialog.style.cssText="box-sizing:border-box;width:min(96vw,740px);max-height:88dvh;overflow:auto;border:1px solid #173852;border-radius:10px;padding:12px;color:#173852";
+ const status=node("p",discoveryStatus(result));status.setAttribute("role","status");
+ const body=node("div"),close=()=>dialog.close();
+ renderBudgetTable(body,result,b=>{onSelected(localWrappers(b),b.path);close();});
+ dialog.append(node("h3","Select Local YNAB4 Budget"),status,body,btn("Close",close));
+ dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
+}
+
 async function browse(onSelected){
  await ready;
  const dialog=node("dialog");dialog.style.cssText="box-sizing:border-box;width:min(96vw,740px);max-height:88dvh;overflow:auto;border:1px solid #173852;border-radius:10px;padding:12px;color:#173852";
@@ -145,20 +194,12 @@ async function browse(onSelected){
   const result=await discover(current,children,m=>{status.textContent=m;},abort.signal);
   if(abort.signal.aborted)return;
   localStorage.setItem(LAST,JSON.stringify(current));
-  status.textContent=result.budgets.length+" budgets in "+result.folders+" folders. "+(result.shortcuts?result.shortcuts+" shared shortcuts skipped. ":"")+(result.orphanFiles?result.orphanFiles+" files without budget metadata ignored. ":"")+"Counts include inactive data folders; dates are file modification dates.";
+  status.textContent=discoveryStatus(result);
   body.append(btn("Back to folders",guard(showFolder)));
-  if(!result.budgets.length){body.append(node("p","No complete budget metadata found. Choose a higher-level folder."));return;}
-  const wrap=node("div");wrap.style.overflowX="auto";const table=node("table");table.style.cssText="width:100%;border-collapse:collapse;font-size:13px";
-  const header=node("tr");for(const v of ["Budget / path","Last modified","Snapshots","Diffs","Listed size",""])header.append(node("th",v));table.append(header);
-  for(const b of result.budgets){
-   const tr=node("tr");const name=node("td",b.path);name.style.cssText="overflow-wrap:anywhere;min-width:130px";tr.append(name);
-   for(const v of [b.latest?new Date(b.latest).toLocaleString():"Unknown",b.snapshots,b.diffs,(b.bytes/1048576).toFixed(1)+" MB"]){const td=node("td",String(v));td.style.padding="5px";tr.append(td);}
-   const choose=node("td");const select=btn("Select",()=>{if(busy||abort.signal.aborted)return;onSelected(wrappers(b),b.path);close();});select.disabled=!b.snapshots;choose.append(select);tr.append(choose);table.append(tr);
-  }
-  wrap.append(table);body.append(wrap);
+  renderBudgetTable(body,result,b=>{if(busy||abort.signal.aborted)return;onSelected(wrappers(b),b.path);close();});
  }
  if(connected())await guard(showFolder)();else config();
 }
-window.MFPOneDrive={browse,connected};
+window.MFPOneDrive={browse,connected,browseLocal};
 if(returned)document.addEventListener("DOMContentLoaded",()=>{ready.then(()=>{const b=document.getElementById("ynab4-browse-onedrive");if(b)b.click();});},{once:true});
 })();
