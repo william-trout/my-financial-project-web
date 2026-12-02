@@ -1,4 +1,4 @@
-/* v248: Read-only OneDrive browser. OAuth authorization code + PKCE; no server or secret. */
+/* v249: Read-only OneDrive browser. OAuth authorization code + PKCE; no server or secret. */
 (function(){
 "use strict";
 const GRAPH="https://graph.microsoft.com/v1.0",AUTH="https://login.microsoftonline.com/consumers/oauth2/v2.0",SCOPE="https://graph.microsoft.com/Files.Read";
@@ -25,7 +25,7 @@ async function finishSignIn(){
  if(!pending)return;
  sessionStorage.removeItem(PENDING);
  // Remove the code before loading other app components or external requests.
- history.replaceState({screen:"Settings"},"",redirect+"?v=20261202-248#Settings");
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261202-249#Settings");
  returned=true;
  try{
   if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
@@ -71,7 +71,7 @@ async function discover(root,list,progress,signal){
    if(item.remoteItem){shortcuts++;continue;}
    const path=current.path+"/"+item.name;
    if(item.folder)stack.push({id:item.id,path});
-   else if(item.file&&relevant(item.name))files.push({...item,path});
+   else if(item.file&&relevant(item.name))files.push({...item,path,parentId:current.id});
   }
  }
  return groupBudgets(files,folders,shortcuts);
@@ -111,20 +111,58 @@ function localWrappers(budget){
  return budget.files.map(f=>f.localFile);
 }
 
+function secureDownloadUrl(item){
+ for(const value of [item?.["@microsoft.graph.downloadUrl"],item?.["@content.downloadUrl"]]){
+  if(typeof value!=="string")continue;
+  try{const u=new URL(value);if(u.protocol==="https:"&&!u.username&&!u.password)return value;}catch{}
+ }
+ return "";
+}
+function verifyMetadata(f,meta){
+ if(meta.id&&meta.id!==f.id)throw Error("OneDrive returned the wrong file. Rescan the budget.");
+ if(f.eTag&&meta.eTag&&f.eTag!==meta.eTag)throw Error("OneDrive file changed during the scan. Rescan the budget: "+f.name);
+ if(Number.isFinite(f.size)&&Number.isFinite(meta.size)&&f.size!==meta.size)throw Error("OneDrive file size changed during the scan: "+f.name);
+}
+async function getDownloadUrl(f,request=graph){
+ const path=endpoint(f.id);
+ const full=await request(path);
+ verifyMetadata(f,full);
+ let url=secureDownloadUrl(full);
+ if(url)return url;
+ let selected={};
+ try{selected=await request(path+"?$select=@microsoft.graph.downloadUrl");}catch(e){if(![400,501].includes(e.status))throw e;}
+ verifyMetadata(f,selected);
+ url=secureDownloadUrl(selected);
+ if(url)return url;
+ if(f.parentId){
+  let next=endpoint(f.parentId)+"/children?$top=200",seen=new Set();
+  while(next){
+   if(seen.has(next))throw Error("Repeated OneDrive pagination link.");seen.add(next);
+   const page=await request(next);
+   const item=page.value?.find(x=>x.id===f.id);
+   if(item){verifyMetadata(f,item);url=secureDownloadUrl(item);if(url)return url;break;}
+   next=page["@odata.nextLink"]||"";
+  }
+ }
+ // Diagnostic property names only: never expose signed URLs or tokens.
+ throw Error("OneDrive returned no secure download URL for "+f.name+". Metadata fields: "+Object.keys(full).join(", ")+"; annotation request fields: "+Object.keys(selected).join(", ")+".");
+}
 async function readFile(f){
- const meta=await graph(endpoint(f.id)+"?$select=id,eTag,size,@microsoft.graph.downloadUrl");
- if(f.eTag&&meta.eTag!==f.eTag)throw Error("OneDrive file changed during the scan. Rescan the budget: "+f.name);
- const url=meta["@microsoft.graph.downloadUrl"];
- if(!url||new URL(url).protocol!=="https:")throw Error("OneDrive did not provide a secure download URL for "+f.name);
- // No bearer token on the short-lived preauthenticated download URL.
- const r=await fetch(url,{credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer"});
- if(!r.ok)throw Error("Could not read "+f.name+" ("+r.status+").");
+ let r;
+ for(let attempt=0;attempt<2;attempt++){
+  const url=await getDownloadUrl(f);
+  try{r=await fetch(url,{credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer"});}
+  catch{throw Error("Browser could not retrieve "+f.name+" from OneDrive (network or cross-origin restriction).");}
+  if(r.ok)break;
+  if(attempt===0&&[401,403,404,410].includes(r.status))continue;
+  throw Error("Could not read "+f.name+" ("+r.status+").");
+ }
  const bytes=await r.arrayBuffer();
  if(Number.isFinite(f.size)&&bytes.byteLength!==f.size)throw Error("OneDrive file size changed during import: "+f.name);
  return new TextDecoder().decode(bytes);
 }
 function wrappers(budget,read=readFile){
- return budget.files.map(f=>({name:f.name,webkitRelativePath:"OneDrive"+f.path,text:()=>read(f)}));
+ return budget.files.map(f=>({name:f.name,webkitRelativePath:f.path.replace(/^\//,""),text:()=>read(f)}));
 }
 function lastFolder(){try{return JSON.parse(localStorage.getItem(LAST)||"null");}catch{return null;}}
 function node(tag,text){const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;}
