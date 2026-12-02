@@ -28,7 +28,22 @@ function attachAutocomplete(input,kind,accounts=[],sourceAccount=()=>"",onPick=(
  return {valid:()=>kind!=="category"||!!lookup.findCategory(input.value),selected:()=>picked};
 }
 function makeClearable(input){if(input.dataset.clearable)return;input.dataset.clearable="true";const parent=input.parentNode;const wrap=document.createElement("span");wrap.className="clearable-input";parent.insertBefore(wrap,input);wrap.append(input);const button=document.createElement("button");button.type="button";button.className="clear-input-button";button.tabIndex=-1;button.textContent="×";button.setAttribute("aria-label","Clear "+(input.getAttribute("aria-label")||input.placeholder||"field"));wrap.append(button);const update=()=>{button.hidden=!input.value;};button.addEventListener("pointerdown",e=>e.preventDefault());button.onclick=()=>{input.value="";input.focus();input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));update();};input.addEventListener("input",update);input.addEventListener("change",update);update();}
-function openAmountCalculator(input,{allowNegative=false}={}){
+function amountOperator(event){
+ if(event.ctrlKey||event.altKey||event.metaKey||event.isComposing)return null;
+ if(event.code==="NumpadAdd"||event.key==="+")return "+";
+ if(event.code==="NumpadSubtract"||event.key==="-"||event.key==="−")return "−";
+ return null;
+}
+function bindAmountCalculator(input,{allowNegative=false}={}){
+ if(input.dataset.calculatorKeyboard)return;
+ input.dataset.calculatorKeyboard="true";
+ input.addEventListener("keydown",event=>{
+  const operator=amountOperator(event);if(!operator||input.disabled||input.readOnly)return;
+  event.preventDefault();event.stopImmediatePropagation();
+  if(!event.repeat)openAmountCalculator(input,{allowNegative,initialOperator:operator});
+ },true);
+}
+function openAmountCalculator(input,{allowNegative=false,initialOperator=null}={}){
  const existing=document.querySelector(".amount-calculator-overlay");if(existing)existing.remove();
  const backdrop=document.createElement("div");backdrop.className="amount-calculator-overlay";
  const panel=document.createElement("section");panel.className="amount-calculator";panel.setAttribute("role","dialog");panel.setAttribute("aria-modal","true");panel.setAttribute("aria-label","Amount calculator");
@@ -38,7 +53,8 @@ function openAmountCalculator(input,{allowNegative=false}={}){
  const grid=document.createElement("div");grid.className="calculator-keys";
  const actions=document.createElement("div");actions.className="calculator-actions";
  panel.append(heading,expression,display,grid,actions);backdrop.append(panel);
- let current=input.value&&Number.isFinite(Number(input.value))?String(Number(input.value)):"0";
+ const starting=String(input.value||"").replace(/[$,]/g,"").trim();
+ let current=starting&&Number.isFinite(Number(starting))?String(Number(starting)):"0";
  let accumulator=null,operator=null,fresh=true,invalid=false;
  const format=n=>Number.isFinite(n)?String(Math.round((n+Number.EPSILON)*1e10)/1e10):"Error";
  function show(){display.textContent=current;expression.textContent=operator!==null?format(accumulator)+" "+operator:"";display.classList.toggle("calculator-error",invalid);}
@@ -60,12 +76,12 @@ function openAmountCalculator(input,{allowNegative=false}={}){
  actions.append(cancel,ok);
  backdrop.addEventListener("keydown",event=>{event.stopPropagation();if(event.key==="Escape"){event.preventDefault();close();}else if(event.key==="Enter"&&!event.target.matches("button")){event.preventDefault();ok.click();}else if(event.key==="Tab"){const buttons=[...panel.querySelectorAll("button")];if(event.shiftKey&&document.activeElement===buttons[0]){event.preventDefault();buttons.at(-1).focus();}else if(!event.shiftKey&&document.activeElement===buttons.at(-1)){event.preventDefault();buttons[0].focus();}}else if(event.key==="Backspace"){event.preventDefault();press("⌫");}else{const mapped=event.key==="*"?"×":event.key==="/"?"÷":event.key==="-"?"−":event.key; if((/^[0-9.+]$/.test(mapped))||["−","×","÷","="].includes(mapped)){event.preventDefault();press(mapped);}}});
  backdrop.addEventListener("pointerdown",event=>{if(event.target===backdrop)close();});
- document.body.append(backdrop);show();cancel.focus();
+ document.body.append(backdrop);if(initialOperator==="+"||initialOperator==="−")press(initialOperator);else show();cancel.focus();
 }
 function addAmountCalculator(input){
  const wrap=input.closest(".clearable-input");if(!wrap||wrap.parentElement?.classList.contains("amount-input-tools"))return;
  const tools=document.createElement("div");tools.className="amount-input-tools";wrap.before(tools);tools.append(wrap);
- const button=document.createElement("button");button.type="button";button.className="amount-calculator-button";button.setAttribute("aria-label","Open calculator for "+(input.getAttribute("aria-label")||"amount"));button.title="Calculator";button.textContent="▦";button.onclick=()=>openAmountCalculator(input);tools.append(button);
+ const button=document.createElement("button");button.type="button";button.className="amount-calculator-button";button.setAttribute("aria-label","Open calculator for "+(input.getAttribute("aria-label")||"amount"));button.title="Calculator";button.textContent="▦";button.onclick=()=>openAmountCalculator(input);tools.append(button);bindAmountCalculator(input);
 }
 function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCancel,onDelete}){
  const previousFocus=document.activeElement;
@@ -208,5 +224,5 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay,()=>{overlay.removeEventListener("keydown",onKey);restoreFocus();onCancel?.();});overlay.addEventListener("keydown",onKey);
  payee.focus();
 }
-return {open,openAmountCalculator,attachAmountCalculator(input){makeClearable(input);addAmountCalculator(input);}};
+return {open,openAmountCalculator,bindAmountCalculator,amountOperator,attachAmountCalculator(input){makeClearable(input);addAmountCalculator(input);}};
 })();
