@@ -520,6 +520,10 @@ async function loadCategoryCatalog(){
     const hidden=!!Number(r.deleted||r.hidden||0)||/^hidden(?:\\s+categories)?$/i.test(group);
     return {id,name:String(r.name||""),group,groupId,hidden,transactionCount:counts.get(id)||0,position:index};
   });
+  const order=tables.has("mfp_category_order")?new Map(read("SELECT entity_id,position FROM mfp_category_order").map(r=>[String(r.entity_id),Number(r.position)])):new Map();
+  const income=x=>/^(income|inflow)/i.test(x.name||"");
+  groups.sort((a,b)=>Number(!income(a))-Number(!income(b))||(order.get(a.id)??a.position)-(order.get(b.id)??b.position));
+  categories.sort((a,b)=>(order.get(a.id)??a.position)-(order.get(b.id)??b.position));
   return {groups,categories};
  }finally{db.close();}
 }
@@ -584,6 +588,22 @@ async function saveBudgetAssignment(month,categoryId,amount,months=[month]){
  window.dispatchEvent(new Event("mfp-undo-changed"));
  return result;
 }
+async function moveBudgetItem(kind,id,direction){
+ return commitWorkingCopy(db=>{
+  const table=kind==="group"?"category_groups":"categories";
+  const q=(sql,args=[])=>{const st=db.prepare(sql),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
+  db.run("CREATE TABLE IF NOT EXISTS mfp_category_order (entity_id TEXT PRIMARY KEY, position INTEGER NOT NULL)");
+  const items=q("SELECT * FROM "+table),key=r=>String(r.entity_id??r.id);
+  const overrides=new Map(q("SELECT entity_id,position FROM mfp_category_order").map(r=>[String(r.entity_id),Number(r.position)]));
+  items.sort((a,b)=>(overrides.get(key(a))??items.indexOf(a))-(overrides.get(key(b))??items.indexOf(b)));
+  const idx=items.findIndex(r=>key(r)===String(id));if(idx<0)throw Error("Category not found");
+  const parent=r=>String(r.group_id??r.parent_category_id??r.parent_id??r.master_category_id??r.category_group_id??"");
+  const neighbors=items.map((r,i)=>i).filter(i=>kind==="group"||parent(items[i])===parent(items[idx]));
+  const slot=neighbors.indexOf(idx),target=neighbors[slot+direction];if(target===undefined)return;
+  const moved=items.splice(idx,1)[0];items.splice(target,0,moved);
+  items.forEach((r,i)=>db.run("INSERT OR REPLACE INTO mfp_category_order(entity_id,position) VALUES (?,?)",[key(r),i]));
+ },"Reorder budget "+kind);
+}
 async function saveBudgetCategory(action,values){
  return commitWorkingCopy(db=>{
   const read=(q,a=[])=>{const st=db.prepare(q),out=[];try{st.bind(a);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
@@ -625,7 +645,7 @@ async function saveBudgetCategory(action,values){
   }
  },action+" "+(values.name||values.id||""));
 }
-window.MFPInstalledDatabase={loadBudgetWindow,loadBudgetSummary,saveBudgetAssignment,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
+window.MFPInstalledDatabase={moveBudgetItem,loadBudgetWindow,loadBudgetSummary,saveBudgetAssignment,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
 window.addEventListener("mfp-database-installed",dailyOnOpen);document.addEventListener("DOMContentLoaded",dailyOnOpen);document.addEventListener("visibilitychange",()=>{if(!document.hidden)dailyOnOpen();});
 document.addEventListener("DOMContentLoaded",()=>{const pending=sessionStorage.getItem("mfp-pending-file");if(pending)setTimeout(()=>missingFile(pending),500);});
 window.MFPEnsureSettingsPanel=installPanel;
