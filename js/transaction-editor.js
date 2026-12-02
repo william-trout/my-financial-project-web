@@ -43,11 +43,41 @@ function bindAmountCalculator(input,{allowNegative=false}={}){
   if(!event.repeat)openAmountCalculator(input,{allowNegative,initialOperator:operator});
  },true);
 }
+function clampCalculatorPosition(x,y,width,height,viewportWidth,viewportHeight){
+ const inset=4,maxX=Math.max(inset,viewportWidth-width-inset),maxY=Math.max(inset,viewportHeight-height-inset);
+ return {left:Math.min(maxX,Math.max(inset,x)),top:Math.min(maxY,Math.max(inset,y))};
+}
+function makeCalculatorMovable(backdrop,panel,heading){
+ let drag=null,moved=false;
+ const life=new AbortController();
+ const place=(x,y)=>{
+  const pos=clampCalculatorPosition(x,y,panel.offsetWidth,panel.offsetHeight,backdrop.clientWidth,backdrop.clientHeight);
+  panel.style.position="absolute";panel.style.margin="0";panel.style.left=pos.left+"px";panel.style.top=pos.top+"px";moved=true;
+ };
+ heading.addEventListener("pointerdown",event=>{
+  if(!event.isPrimary||event.button!==0)return;
+  const rect=panel.getBoundingClientRect(),base=backdrop.getBoundingClientRect();
+  drag={id:event.pointerId,x:event.clientX-rect.left,y:event.clientY-rect.top};
+  place(rect.left-base.left,rect.top-base.top);
+  heading.setPointerCapture(event.pointerId);event.preventDefault();
+ });
+ heading.addEventListener("pointermove",event=>{
+  if(!drag||event.pointerId!==drag.id)return;
+  const base=backdrop.getBoundingClientRect();
+  place(event.clientX-base.left-drag.x,event.clientY-base.top-drag.y);
+ });
+ const end=event=>{if(drag?.id===event.pointerId)drag=null;};
+ for(const name of ["pointerup","pointercancel","lostpointercapture"])heading.addEventListener(name,end);
+ const resize=()=>{if(moved)place(panel.offsetLeft,panel.offsetTop);};
+ window.addEventListener("resize",resize,{signal:life.signal});
+ window.visualViewport?.addEventListener("resize",resize,{signal:life.signal});
+ return ()=>life.abort();
+}
 function openAmountCalculator(input,{allowNegative=false,initialOperator=null}={}){
- const existing=document.querySelector(".amount-calculator-overlay");if(existing)existing.remove();
+ const existing=document.querySelector(".amount-calculator-overlay");if(existing){existing._disposeCalculator?.();existing.remove();}
  const backdrop=document.createElement("div");backdrop.className="amount-calculator-overlay";
  const panel=document.createElement("section");panel.className="amount-calculator";panel.setAttribute("role","dialog");panel.setAttribute("aria-modal","true");panel.setAttribute("aria-label","Amount calculator");
- const heading=document.createElement("strong");heading.textContent="Calculator";
+ const heading=document.createElement("strong");heading.className="calculator-drag-handle";heading.textContent="Calculator";heading.title="Drag to move the calculator";
  const expression=document.createElement("div");expression.className="calculator-expression";expression.setAttribute("aria-live","polite");
  const display=document.createElement("output");display.className="calculator-display";display.setAttribute("aria-label","Calculator result");
  const grid=document.createElement("div");grid.className="calculator-keys";
@@ -70,13 +100,13 @@ function openAmountCalculator(input,{allowNegative=false,initialOperator=null}={
   show();
  }
  for(const key of ["C","⌫","÷","×","7","8","9","−","4","5","6","+","1","2","3","=","±","0","."]){const button=document.createElement("button");button.type="button";button.textContent=key;button.className="calculator-key"+(["+","−","×","÷","="].includes(key)?" calculator-operator":"");button.onclick=()=>press(key);grid.append(button);}
- function close(){backdrop.remove();input.focus();}
+ function close(){backdrop._disposeCalculator?.();backdrop.remove();if(input.isConnected)input.focus({preventScroll:true});}
  const cancel=document.createElement("button");cancel.type="button";cancel.className="editor-secondary";cancel.textContent="Cancel";cancel.onclick=close;
  const ok=document.createElement("button");ok.type="button";ok.className="editor-primary";ok.textContent="OK";ok.onclick=()=>{if(operator!==null)press("=");const value=Number(current);if(invalid||!Number.isFinite(value)){display.textContent="Invalid calculation";return;}if(value<0&&!allowNegative){display.textContent="Use a positive amount";return;}const rounded=Math.round((value+Number.EPSILON)*100)/100;input.value=rounded.toFixed(2);input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));close();};
  actions.append(cancel,ok);
  backdrop.addEventListener("keydown",event=>{event.stopPropagation();if(event.key==="Escape"){event.preventDefault();close();}else if(event.key==="Enter"&&!event.target.matches("button")){event.preventDefault();ok.click();}else if(event.key==="Tab"){const buttons=[...panel.querySelectorAll("button")];if(event.shiftKey&&document.activeElement===buttons[0]){event.preventDefault();buttons.at(-1).focus();}else if(!event.shiftKey&&document.activeElement===buttons.at(-1)){event.preventDefault();buttons[0].focus();}}else if(event.key==="Backspace"){event.preventDefault();press("⌫");}else{const mapped=event.key==="*"?"×":event.key==="/"?"÷":event.key==="-"?"−":event.key; if((/^[0-9.+]$/.test(mapped))||["−","×","÷","="].includes(mapped)){event.preventDefault();press(mapped);}}});
  backdrop.addEventListener("pointerdown",event=>{if(event.target===backdrop)close();});
- document.body.append(backdrop);if(initialOperator==="+"||initialOperator==="−")press(initialOperator);else show();cancel.focus();
+ document.body.append(backdrop);backdrop._disposeCalculator=makeCalculatorMovable(backdrop,panel,heading);if(initialOperator==="+"||initialOperator==="−")press(initialOperator);else show();cancel.focus();
 }
 function addAmountCalculator(input){
  const wrap=input.closest(".clearable-input");if(!wrap||wrap.parentElement?.classList.contains("amount-input-tools"))return;
