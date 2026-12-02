@@ -1,7 +1,7 @@
 /* YNAB4 .yfull -> standalone SQLite download. Never touches the installed budget. */
 (function(){
 "use strict";
-const BASE=String.raw\`
+const BASE=String.raw`
 CREATE TABLE accounts(entity_id TEXT PRIMARY KEY,name TEXT,account_type TEXT,on_budget INTEGER,hidden INTEGER,deleted INTEGER DEFAULT 0,sortable_index INTEGER,note TEXT,last_reconciled_date TEXT,last_reconciled_balance REAL);
 CREATE TABLE payees(entity_id TEXT PRIMARY KEY,name TEXT,deleted INTEGER DEFAULT 0,hidden INTEGER DEFAULT 0,target_account_id TEXT);
 CREATE TABLE category_groups(entity_id TEXT PRIMARY KEY,name TEXT,hidden INTEGER DEFAULT 0,deleted INTEGER DEFAULT 0,sortable_index INTEGER);
@@ -13,7 +13,7 @@ CREATE TABLE monthly_allocations(entity_id TEXT PRIMARY KEY,monthly_budget_id TE
 CREATE TABLE mfp_transaction_notes(transaction_id TEXT PRIMARY KEY,notes TEXT NOT NULL DEFAULT '');
 CREATE TABLE schema_upgrade_history(schema_version INTEGER PRIMARY KEY,previous_schema INTEGER,app_version INTEGER NOT NULL,js_version INTEGER NOT NULL,upgraded_at TEXT NOT NULL,database_id TEXT NOT NULL,previous_database_id TEXT,description TEXT NOT NULL,verification TEXT NOT NULL);
 CREATE TABLE mfp_migration_metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-\`;
+`;
 const bool=v=>v?1:0;
 const yieldUI=()=>new Promise(r=>setTimeout(r,0));
 function queryOne(db,q){const result=db.exec(q);return result[0]?.values?.[0]?.[0]??0;}
