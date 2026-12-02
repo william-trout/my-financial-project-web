@@ -588,7 +588,7 @@ async function loadBudgetWindow(months){
  const read=(q,args)=>{const st=db.prepare(q),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
  const args=months.map(m=>m+"-01"),marks=args.map(()=>"?").join(",");
  const maps=new Map(months.map(m=>[m,new Map()]));
- for(const row of read("SELECT month,category_id,beginning,budgeted,activity,ending FROM mfp_monthly_balances WHERE month IN ("+marks+")",args))maps.get(row.month.slice(0,7)).set(String(row.category_id),row);
+ for(const row of read("SELECT month,category_id,beginning,budgeted,activity,ending,handling FROM mfp_monthly_balances WHERE month IN ("+marks+")",args))maps.get(row.month.slice(0,7)).set(String(row.category_id),row);
  const summaries=new Map(read("SELECT * FROM mfp_monthly_summary WHERE month IN ("+marks+")",args).map(row=>[row.month.slice(0,7),row]));
  return {monthMaps:months.map(m=>maps.get(m)),summaries};
  }finally{db.close();}
@@ -640,6 +640,18 @@ async function saveBudgetAssignment(month,categoryId,amount,months=[month]){
  const result=await budgetWorkerSave(month,categoryId,amount,months);
  window.dispatchEvent(new Event("mfp-undo-changed"));
  return result;
+}
+async function saveOverspendingHandling(month,categoryId,handling){
+ if(!/^\d{4}-\d{2}$/.test(month)||!["AffectsBuffer","Carryover"].includes(handling))throw Error("Invalid overspending choice");
+ return commitWorkingCopy(db=>{
+  const q=(sql,args=[])=>{const st=db.prepare(sql),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
+  if(!q("SELECT entity_id FROM categories WHERE entity_id=? AND COALESCE(deleted,0)=0",[categoryId]).length)throw Error("Category not found");
+  let budget=q("SELECT entity_id FROM monthly_budgets WHERE substr(month,1,7)=? LIMIT 1",[month])[0]?.entity_id;
+  if(!budget){budget=crypto.randomUUID();db.run("INSERT INTO monthly_budgets(entity_id,month) VALUES (?,?)",[budget,month+"-01"]);}
+  const existing=q("SELECT entity_id FROM monthly_allocations WHERE monthly_budget_id=? AND category_id=?",[budget,categoryId])[0];
+  if(existing)db.run("UPDATE monthly_allocations SET overspending_handling=? WHERE entity_id=?",[handling,existing.entity_id]);
+  else db.run("INSERT INTO monthly_allocations(entity_id,monthly_budget_id,category_id,budgeted_milliunits,overspending_handling) VALUES (?,?,?,?,?)",[crypto.randomUUID(),budget,categoryId,0,handling]);
+ },"Overspending "+month+" "+categoryId+" "+handling);
 }
 async function saveBudgetOrder(groups,categories){
  return commitWorkingCopy(db=>{
@@ -695,7 +707,7 @@ async function saveBudgetCategory(action,values){
   }
  },action+" "+(values.name||values.id||""));
 }
-window.MFPInstalledDatabase={saveBudgetOrder,loadBudgetWindow,loadBudgetSummary,saveBudgetAssignment,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
+window.MFPInstalledDatabase={saveBudgetOrder,loadBudgetWindow,loadBudgetSummary,saveBudgetAssignment,saveOverspendingHandling,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
 window.addEventListener("mfp-database-installed",dailyOnOpen);document.addEventListener("DOMContentLoaded",dailyOnOpen);document.addEventListener("visibilitychange",()=>{if(!document.hidden)dailyOnOpen();});
 document.addEventListener("DOMContentLoaded",()=>{sessionStorage.removeItem("mfp-pending-file");window.MFPBudgetPickerActive=false;});
 window.MFPEnsureSettingsPanel=installPanel;
