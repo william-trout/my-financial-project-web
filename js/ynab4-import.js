@@ -1,4 +1,4 @@
-/* v250 YNAB4 folder/ZIP reconstruction -> standalone SQLite download. Never touches the installed budget. */
+/* v251 YNAB4 folder/ZIP reconstruction -> standalone SQLite download. Never touches the installed budget. */
 (function(){
 "use strict";
 const BASE=String.raw`
@@ -66,6 +66,15 @@ function knowledge(s){
  for(const part of s.split(",")){const [d,n]=revision(part.trim());k.set(d,Math.max(k.get(d)??-1,n));}
  return k;
 }
+// YNAB4 diff boundaries are version vectors, even though individual entity
+// versions remain a single device-counter pair. Older files may have one component.
+function diffRange(f,path){
+ const start=knowledge(f.startVersion),end=knowledge(f.endVersion);
+ if(!start.size||!end.size||!f.shortDeviceId||!f.deviceGUID||!end.has(f.shortDeviceId)||!Array.isArray(f.items))throw Error("Invalid update range: "+path);
+ for(const [d,n] of start)if(!end.has(d)||(end.get(d)<n))throw Error("Update knowledge moves backwards: "+path+" ("+d+")");
+ return {start,end};
+}
+function coversVector(base,end){return [...end].every(([d,n])=>(base.get(d)??-1)>=n);}
 function covers(k,v){const [d,n]=revision(v);return (k.get(d)??-1)>=n;}
 function canonical(o){
  if(o===null||typeof o!=="object")return JSON.stringify(o);
@@ -81,15 +90,15 @@ function reconstruct(snapshot,diffs,devices,snapshotKnowledge=[]){
  for(const d of devices){bind(d.shortDeviceId,d.deviceGUID);extend(knowledge(d.knowledge));extend(knowledge(d.knowledgeInFullBudgetFile));}
  for(const s of snapshotKnowledge)extend(s);
  for(const {data:f,path} of diffs){
-  const [d,start]=revision(f.startVersion),[e,end]=revision(f.endVersion);
-  if(d!==e||d!==f.shortDeviceId||end<start||!Array.isArray(f.items))throw Error("Invalid update range: "+path);
-  bind(d,f.deviceGUID);extend(new Map([[d,end]]));
-  if(end<=(base.get(d)??-1))continue;
-  const revisions=byDevice.get(d)||new Map();byDevice.set(d,revisions);
+  const {start,end}=diffRange(f,path);
+  bind(f.shortDeviceId,f.deviceGUID);extend(end);
+  if(coversVector(base,end))continue;
   for(const item of f.items){
-   const [i,n]=revision(item?.entityVersion);
-   if(i!==d||n<=start||n>end||!item.entityId||!item.entityType)throw Error("Invalid update item in "+path);
+   const [d,n]=revision(item?.entityVersion);
+   if(!end.has(d)||n>(end.get(d))||!item.entityId||!item.entityType)throw Error("Invalid update item in "+path);
    if(n<=(base.get(d)??-1))continue;
+   if(n<=(start.get(d)??0))throw Error("Update item precedes its advertised starting knowledge: "+path);
+   const revisions=byDevice.get(d)||new Map();byDevice.set(d,revisions);
    const old=revisions.get(n);
    if(old&&canonical(old.item)!==canonical(item))throw Error("Different updates have revision "+item.entityVersion);
    if(!old)revisions.set(n,{item,path});
@@ -244,9 +253,8 @@ async function loadBudgetSource(files,progress,signal){
    try{
     check();const n=next++,f=diffFiles[n],data=await parse(f);
     if(data.budgetDataGUID&&data.budgetDataGUID!==rel)throw Error("Update belongs to a different budget: "+f.path);
-    const [d,start]=revision(data.startVersion),[e,end]=revision(data.endVersion);
-    if(d!==e||d!==data.shortDeviceId||end<start||!Array.isArray(data.items))throw Error("Invalid update range: "+f.path);
-    if(revisions.every(k=>(k.get(d)??-1)>=end)){
+    const {end}=diffRange(data,f.path);
+    if(revisions.every(k=>coversVector(k,end))){
      data.items=[];covered++;
     }
     diffs[n]={data,path:f.path};completed++;
@@ -288,7 +296,7 @@ async function convert(files,progress,signal,useCache){
   db.run("INSERT INTO mfp_monthly_balances SELECT * FROM mfp_bucket_month");
   await yieldUI();check();
   db.run("INSERT INTO mfp_monthly_summary SELECT * FROM mfp_budget_summary");
-  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[4,null,250,250,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 4","Integrity and source record count checks"]);
+  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[4,null,251,251,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 4","Integrity and source record count checks"]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["source_file",source]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["imported_at",new Date().toISOString()]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["ynab4_reconstruction",JSON.stringify(report)]);
