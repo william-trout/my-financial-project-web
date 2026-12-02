@@ -1,5 +1,5 @@
 /* Shared transaction editor: used by account registers and the all-accounts Transactions page.
-   Prototype only: edits live in memory until reload. No user records are uploaded. */
+   Transaction editing uses the installed local SQLite database when available. */
 window.TransactionEditor=(()=>{
 function attachAutocomplete(input,kind,accounts=[],sourceAccount=()=>"",onPick=()=>{}){
  const lookup=window.TransactionLookups;
@@ -85,6 +85,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  for(const a of accounts){const opt=document.createElement("option");opt.value=a.name;opt.textContent=a.name;account.append(opt);}
  account.value=transaction?.account||defaultAccount||accounts[0]?.name||"";accountWrap.append(account);form.append(accountWrap);
  const date=field("Date","date",transaction?.date||new Date().toLocaleDateString("en-CA"),true);
+ const firstLine=document.createElement("div");firstLine.className="editor-account-date-line";firstLine.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 36px;align-items:end;gap:6px;grid-column:1/-1";const dateWrap=date.closest("label");form.insertBefore(firstLine,accountWrap);firstLine.append(accountWrap,dateWrap);const notesButton=document.createElement("button");notesButton.type="button";notesButton.textContent="✎";notesButton.title="Transaction notes";notesButton.setAttribute("aria-label","Show or hide transaction notes");notesButton.style.cssText="height:34px;min-width:34px;font-size:22px;border:1px solid #aab3bf;border-radius:5px;background:transparent;color:inherit;cursor:pointer";firstLine.append(notesButton);const notesWrap=document.createElement("label");notesWrap.textContent="Notes";notesWrap.style.cssText="grid-column:1/-1;display:block";const notesInput=document.createElement("textarea");notesInput.rows=4;notesInput.value=transaction?.notes||transaction?.memo||transaction?.note||"";notesInput.style.cssText="display:block;width:100%;min-height:80px;box-sizing:border-box;resize:vertical;white-space:pre-wrap";notesWrap.append(notesInput);notesWrap.hidden=true;firstLine.after(notesWrap);notesButton.onclick=()=>{notesWrap.hidden=!notesWrap.hidden;notesButton.setAttribute("aria-expanded",String(!notesWrap.hidden));if(!notesWrap.hidden)notesInput.focus();};notesButton.setAttribute("aria-expanded","false");
  const payee=field("Payee","text",transaction?.payee||"",false);
  attachAutocomplete(payee,"payee");
  const category=field("Category","text",transaction?.splits?"":transaction?.transferTo?"Transfer : "+transaction.transferTo:(window.TransactionLookups.incomeCategory(transaction?.category)||transaction?.category||(transaction?.amount>0&&accounts.find(a=>a.name===transaction.account)?.onBudget?"Income Available This Month":"")),false);
@@ -160,7 +161,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
    e.preventDefault();if(save.disabled)return;error.textContent="";
    const magnitude=Math.round(Number(amount.value)*100);const cents=(direction.value==="out"?-1:1)*magnitude;
    if(!Number.isFinite(cents)||!amount.value||Number(amount.value)<0){error.textContent="Enter a valid amount.";return;}
-   const next={id:transaction?.id||"demo-new-"+Date.now()+"-"+Math.random().toString(36).slice(2),account:account.value,date:date.value,payee:payee.value.trim(),category:category.value.trim(),amount:cents/100,approved:approved.checked,cleared:cleared.checked};
+   const next={id:transaction?.id||"demo-new-"+Date.now()+"-"+Math.random().toString(36).slice(2),account:account.value,date:date.value,notes:notesInput.value,payee:payee.value.trim(),category:category.value.trim(),amount:cents/100,approved:approved.checked,cleared:cleared.checked};
    if(!next.date||!next.account){error.textContent="Account and date are required.";return;}
    if(splitCheck.checked){
      const lines=[...splitArea.querySelectorAll(".editor-split-line")];
