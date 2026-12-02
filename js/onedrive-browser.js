@@ -1,4 +1,4 @@
-/* v252: Read-only OneDrive browser. OAuth authorization code + PKCE; no server or secret. */
+/* v253: Read-only OneDrive browser. OAuth authorization code + PKCE; no server or secret. */
 (function(){
 "use strict";
 const GRAPH="https://graph.microsoft.com/v1.0",AUTH="https://login.microsoftonline.com/consumers/oauth2/v2.0",SCOPE="https://graph.microsoft.com/Files.Read";
@@ -25,7 +25,7 @@ async function finishSignIn(){
  if(!pending)return;
  sessionStorage.removeItem(PENDING);
  // Remove the code before loading other app components or external requests.
- history.replaceState({screen:"Settings"},"",redirect+"?v=20261202-252#Settings");
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261202-253#Settings");
  returned=true;
  try{
   if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
@@ -257,10 +257,10 @@ function discoveryStatus(result){
 function renderBudgetTable(body,result,chooseBudget){
   if(!result.budgets.length){body.append(node("p","No complete budget metadata found. Choose a higher-level folder."));return;}
   const wrap=node("div");wrap.style.overflowX="auto";const table=node("table");table.style.cssText="width:100%;border-collapse:collapse;font-size:13px";
-  const header=node("tr");for(const v of ["Budget / path","Last modified","Snapshots","Diffs","Listed size",""])header.append(node("th",v));table.append(header);
+  const header=node("tr");for(const v of (result.fast?["Budget","Last modified",""]:["Budget / path","Last modified","Snapshots","Diffs","Listed size",""]))header.append(node("th",v));table.append(header);
   for(const b of result.budgets){
-   const tr=node("tr");const name=node("td");name.append(node("strong",b.path.split("/").pop().replace(/\.ynab4$/i,"")),node("div",b.path));name.style.cssText="overflow-wrap:anywhere;min-width:130px";tr.append(name);
-   for(const v of [b.latest?new Date(b.latest).toLocaleString():"Unknown",b.deferred?"After selection":b.snapshots,b.deferred?"After selection":b.diffs,b.deferred?"After selection":(b.bytes/1048576).toFixed(1)+" MB"]){const td=node("td",String(v));td.style.padding="5px";tr.append(td);}
+   const tr=node("tr");const name=node("td");name.append(node("strong",b.path.split("/").pop().replace(/\.ynab4$/i,"")));if(result.fast){name.title=b.path;}else name.append(node("div",b.path));name.style.cssText="overflow-wrap:anywhere;min-width:130px";tr.append(name);
+   for(const v of [b.latest?new Date(b.latest).toLocaleString():"Unknown",...(result.fast?[]:[b.snapshots,b.diffs,(b.bytes/1048576).toFixed(1)+" MB"])]){const td=node("td",String(v));td.style.padding="5px";tr.append(td);}
    const choose=node("td");const select=btn("Select",()=>{chooseBudget(b);});select.disabled=!b.deferred&&!b.snapshots;choose.append(select);tr.append(choose);table.append(tr);
   }
   wrap.append(table);body.append(wrap);
