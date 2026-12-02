@@ -127,17 +127,17 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 .amount-input-tools>.clearable-input{flex:1 1 auto;min-width:0}
 .amount-input-tools>.clearable-input input{min-width:0}
 .amount-calculator-button{flex:0 0 34px;width:34px;min-height:39px;border:1px solid #aab7c5;border-radius:7px;background:#eef4fa;color:#173a59;font-size:23px;line-height:1;cursor:pointer}
-.amount-calculator-overlay{position:fixed;inset:0;z-index:1200;background:#102b4280;display:flex;align-items:center;justify-content:center;padding:16px}
-.amount-calculator{width:min(100%,340px);max-height:calc(100dvh - 32px);overflow:auto;background:white;border-radius:14px;padding:17px;box-shadow:0 12px 40px #102b4260}
-.amount-calculator>strong{display:block;font-size:1.1rem;margin-bottom:10px}
-.calculator-expression{height:20px;text-align:right;color:#617487;font-size:.85rem}
-.calculator-display{display:block;min-height:52px;margin:3px 0 12px;padding:7px 10px;text-align:right;border:1px solid #b9cbd8;border-radius:8px;background:#f7f9fc;color:#173a59;font-size:1.65rem;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.amount-calculator-overlay{position:fixed;inset:0;z-index:1200;background:#102b421c;display:flex;align-items:center;justify-content:center;padding:4px;box-sizing:border-box}
+.amount-calculator{box-sizing:border-box;width:min(100%,252px);max-height:calc(100dvh - 8px);overflow:auto;background:white;border-radius:9px;padding:9px;box-shadow:0 6px 22px #102b4260;border:1px solid #9aafc0}
+.amount-calculator>strong.calculator-drag-handle{display:flex;align-items:center;justify-content:space-between;font-size:14px;line-height:22px;margin:-9px -9px 4px;padding:4px 9px;background:#e5edf5;color:#173a59;cursor:move;touch-action:none;user-select:none;border-bottom:1px solid #c7d7e3;position:sticky;top:-9px;z-index:1}.calculator-drag-handle::after{content:"⠿";font-size:18px;color:#536779}
+.calculator-expression{height:17px;text-align:right;color:#617487;font-size:12px}
+.calculator-display{display:block;min-height:32px;margin:2px 0 6px;padding:4px 6px;text-align:right;border:1px solid #b9cbd8;border-radius:5px;background:#f7f9fc;color:#173a59;font-size:1.3rem;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .calculator-display.calculator-error{color:#b42318}
-.calculator-keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
-.calculator-key{min-height:46px;padding:5px;border:1px solid #c7d7e3;border-radius:8px;background:white;color:#173a59;font-size:1.25rem;cursor:pointer}
+.calculator-keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.calculator-key{min-height:34px;padding:3px;border:1px solid #c7d7e3;border-radius:5px;background:white;color:#173a59;font-size:1.05rem;cursor:pointer}
 .calculator-operator{background:#e8f0f7;font-weight:700}
-.calculator-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:14px}
-.calculator-actions button{min-width:85px}
+.calculator-actions{display:flex;justify-content:flex-end;gap:5px;margin-top:7px}
+.calculator-actions button{min-width:65px;min-height:32px;padding:4px 8px;font-size:13px}
 
 /* Version 41: keep selection count and select-all visible; hide bulk actions until needed. */
 .selection-panel .selection-header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px}
