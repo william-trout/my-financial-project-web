@@ -21,3 +21,7 @@ Adds ordinary, transfer and split creation/editing/deletion, bank status and app
 ## v285 mixed split test controls
 
 Dedicated + Split with transfer opens one category line and one transfer line. Explicit add buttons, signed split total and recalculation control, compatible destination account filtering, and transaction-type diagnostic logging. No database schema changes. Existing same-budget split transfer limitation remains.
+
+## v286 budget and catalog maintenance
+
+The test application includes one-month budget display, signed budget assignments, per-category/month overspending handling, creation/renaming/moving/hiding/deletion of eligible groups/categories, and ordering within groups. Schema 6 remains unchanged; the audit triggers now capture monthly_budgets, monthly_allocations, category_groups, categories and mfp_category_order in addition to transaction tables. Allocation changes use incremental carry propagation and batched updates; category membership changes rebuild cached views within the same transaction. All operations share the existing 50-entry persistent history. Existing history remains readable. Category names and order alone do not rebuild financial calculations. Deleting a category with financial history or a nonempty group is rejected. New months can extend the budget range, triggering a full rebuild. Test UI is intentionally simple, not the production budget UI. Copy-forward, account maintenance, checkout/check-in and production integration remain future stages.

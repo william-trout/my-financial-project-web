@@ -42,7 +42,7 @@ async function init(){
  progress("Initialize private migration OPFS pool");pool=await sqlite.installOpfsSAHPoolVfs({name:"mfp-opfs-migration-v1",directory:".mfp-opfs-migration-v1",initialCapacity:6,clearOnInit:false,preserveOnInitFailure:true});
 }
 
-const TRACKED=["transactions","transaction_splits","mfp_split_transfers","payees","mfp_transaction_notes","mfp_invalid_categories"];
+const TRACKED=["transactions","transaction_splits","mfp_split_transfers","payees","mfp_transaction_notes","mfp_invalid_categories","monthly_budgets","monthly_allocations","categories","category_groups","mfp_category_order"];
 const qi=n=>'"'+String(n).replaceAll('"','""')+'"';
 const qs=n=>"'"+String(n).replaceAll("'","''")+"'";
 function nx(sql,bind=[]){return native.exec(execOptions(sql,bind));}
@@ -87,6 +87,7 @@ function encoded(side,col){
 }
 function snapshotExpr(side,cols){return "json_array("+[encoded(side,"rowid"),...cols.map(c=>encoded(side,c))].join(",")+")";}
 function installAudit(){
+ nx("CREATE TABLE IF NOT EXISTS mfp_category_order (entity_id TEXT PRIMARY KEY,position INTEGER NOT NULL)");
  auditTables=new Map();
  nx("CREATE TEMP TABLE IF NOT EXISTS mfp_s6_capture(seq INTEGER PRIMARY KEY,table_name TEXT NOT NULL,old_json TEXT,new_json TEXT); CREATE TEMP TABLE IF NOT EXISTS mfp_s6_recording(onoff INTEGER NOT NULL); DELETE FROM mfp_s6_recording; INSERT INTO mfp_s6_recording VALUES(0);");
  for(const table of TRACKED){
@@ -144,7 +145,7 @@ function moveHistory(forward){
   for(const change of forward?changes:[...changes].reverse())replayChange(change,forward);
   const after=scope?testEditorRow(scope.id):null;
   const delta=eligibleTestRow(old)&&eligibleTestRow(after)&&old.month===after.month&&old.category_id===after.category_id&&old.account_id===after.account_id?{month:old.month,category:old.on_budget===1?old.category_id:null,cents:Number(after.cents)-Number(old.cents)}:null;
-  const calcStart=performance.now();calculation=refreshDirtyMonths(delta);calcMs=performance.now()-calcStart;
+  const calcStart=performance.now();const maintenance=historyMaintenanceScope(entry.scope);calculation=maintenance?refreshMaintenance(maintenance,changes):refreshDirtyMonths(delta);calcMs=performance.now()-calcStart;
   if(nr("PRAGMA foreign_key_check").length)throw Error("History would violate foreign keys");
   nx("UPDATE mfp_s6_history SET applied=? WHERE id=?",[forward?1:0,entry.id]);
   nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[next]);
@@ -365,14 +366,14 @@ async function exportCopy(){if(!native)throw Error("No open database");progress(
 async function discardCopy(){await init();closeDb();if(pool.getFileNames().includes(PATH))pool.unlink(PATH);return {connected:false};}
 function commitWorkingCopy(mutator,description,afterContext,budgetEdit,skipBudgetRefresh,scope){
  if(!native)throw Error("No open test database");
- if(scope?.kind!=="transaction")throw Error("This schema-6 test stage supports transaction edits only.");
+ if(!["transaction","budget","category","catalog"].includes(scope?.kind))throw Error("Unsupported maintenance scope.");
  if(!scope.baseline||scope.baseline.revision!==revision)throw conflict();
  const start=performance.now(),next=crypto.randomUUID();let changeCount=0,calcMs=0,calculation;
  tx(()=>{
   startCapture();const value=mutator(adapter);if(value?.then)throw Error("Mutator must be synchronous");
   const changes=endCapture();changeCount=changes.length;
-  const t=performance.now();calculation=refreshDirtyMonths();calcMs=performance.now()-t;if(nr("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");
-  saveHistory(description,changes);
+  const t=performance.now();calculation=refreshMaintenance(scope,changes);calcMs=performance.now()-t;if(nr("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");
+  saveHistory(description,changes,scope.kind==="transaction"?"transaction":JSON.stringify({kind:scope.kind,month:scope.month,categoryId:scope.categoryId}));
   nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[next]);
  });
  revision=next;readerImages.set(adapter,occToken(revision));
@@ -975,7 +976,7 @@ async function loadCategoryCatalog(){
   });
   const order=tables.has("mfp_category_order")?new Map(read("SELECT entity_id,position FROM mfp_category_order").map(r=>[String(r.entity_id),Number(r.position)])):new Map();
   const income=x=>/^(income|inflow)/i.test(x.name||"");
-  groups.sort((a,b)=>Number(!income(a))-Number(!income(b))||(order.get(a.id)??a.position)-(order.get(b.id)??b.position));
+  groups.sort((a,b)=>(order.get(a.id)??a.position)-(order.get(b.id)??b.position));
   categories.sort((a,b)=>(order.get(a.id)??a.position)-(order.get(b.id)??b.position));
   return {groups,categories,_occ:occToken(bytes)};
  }finally{db.close();}
@@ -1024,18 +1025,7 @@ async function loadBudgetActivityTransactions(month,categoryIds=null,income=fals
  const sql="SELECT l.transaction_id AS id,t.txn_date AS date,a.name AS account,COALESCE(p.name,'') AS payee,COALESCE(c.name,l.category_id,'') AS category,l.cents AS cents,l.month AS activity_month FROM mfp_budget_lines l JOIN transactions t ON t.entity_id=l.transaction_id JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=l.category_id WHERE "+conditions.join(" AND ")+" ORDER BY t.txn_date ASC,t.entity_id ASC";
  return query(sql,args);
 }
-async function saveOverspendingHandling(month,categoryId,handling,baseline,expected,originalHandling){
- if(!/^\d{4}-\d{2}$/.test(month)||!["AffectsBuffer","Carryover"].includes(handling))throw Error("Invalid overspending choice");
- return commitWorkingCopy(db=>{
-  const q=(sql,args=[])=>{const st=db.prepare(sql),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
-  if(!q("SELECT entity_id FROM categories WHERE entity_id=? AND COALESCE(deleted,0)=0",[categoryId]).length)throw Error("Category not found");
-  let budget=q("SELECT entity_id FROM monthly_budgets WHERE substr(month,1,7)=? LIMIT 1",[month])[0]?.entity_id;
-  if(!budget){budget=crypto.randomUUID();db.run("INSERT INTO monthly_budgets(entity_id,month) VALUES (?,?)",[budget,month+"-01"]);}
-  const existing=q("SELECT entity_id FROM monthly_allocations WHERE monthly_budget_id=? AND category_id=?",[budget,categoryId])[0];
-  if(existing)db.run("UPDATE monthly_allocations SET overspending_handling=? WHERE entity_id=?",[handling,existing.entity_id]);
-  else db.run("INSERT INTO monthly_allocations(entity_id,monthly_budget_id,category_id,budgeted_milliunits,overspending_handling) VALUES (?,?,?,?,?)",[crypto.randomUUID(),budget,categoryId,0,handling]);
- },"Overspending "+month+" "+categoryId+" "+handling,null,null,false,{kind:"budget",baseline,month,categoryId,expected,handling:originalHandling});
-}
+async function saveOverspendingHandling(month,categoryId,handling,baseline){return saveBudgetAllocation(month,categoryId,null,handling,baseline);}
 async function saveBudgetOrder(groups,categories,baseline){
  return commitWorkingCopy(db=>{
   db.run("CREATE TABLE IF NOT EXISTS mfp_category_order (entity_id TEXT PRIMARY KEY, position INTEGER NOT NULL)");
@@ -1061,7 +1051,7 @@ async function saveBudgetCategory(action,values,baseline){
   const qid=values.id;
   if(action==="addCategory"||action==="addGroup"){
     if(!name)throw Error("Name is required");
-    const id=crypto.randomUUID();
+    const id=freshEntity(table);
     const data={[idCol]:id,name};
     if(columns.some(c=>c.name==="deleted"))data.deleted=0;
     if(columns.some(c=>c.name==="hidden"))data.hidden=values.hidden?1:0;
@@ -1106,5 +1096,114 @@ async function saveBudgetCategory(action,values,baseline){
  },action+" "+(values.name||values.id||""),null,null,false,{kind:"category",baseline,action,values});
 }
 
-const operations={verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:()=>moveHistory(false),redo:()=>moveHistory(true),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveAccount,saveBudgetOrder,saveBudgetCategory,saveOverspendingHandling};
+
+function historyMaintenanceScope(scope){try{const x=JSON.parse(scope);if(["budget","category","catalog"].includes(x.kind))return x;}catch{}return null;}
+function budgetMonth(value){if(typeof value!=="string"||!/^\d{4}-(0[1-9]|1[0-2])$/.test(value)||!realDate(value+"-01"))throw Error("Choose a valid budget month.");return value+"-01";}
+function budgetCategory(id){const c=no("SELECT entity_id,name FROM categories WHERE entity_id=? AND COALESCE(deleted,0)=0",[id]);if(!c||["Category/__ImmediateIncome__","Category/__DeferredIncome__","Category/__Split__"].includes(String(id)))throw Error("Choose an existing budget category.");return c;}
+function freshEntity(table){const col=nr("PRAGMA table_info("+qi(table)+")").find(c=>c.name==="entity_id");return /INT/i.test(col?.type||"")?no("SELECT COALESCE(MAX(entity_id),0)+1 AS id FROM "+qi(table)).id:crypto.randomUUID();}
+function saveBudgetAllocation(month,categoryId,amount,handling,baseline){
+ if(baseline?.revision!==revision)throw conflict();
+ const m=budgetMonth(month),category=budgetCategory(categoryId);
+ if(amount!==null)amount=moneyValue(amount);
+ if(handling!==null&&!["AffectsBuffer","Carryover"].includes(handling))throw Error("Invalid overspending handling.");
+ if(amount===null&&handling===null)throw Error("No budget values supplied.");
+ return commitWorkingCopy(db=>{
+  const existing=nr("SELECT a.* FROM monthly_allocations a JOIN monthly_budgets b ON b.entity_id=a.monthly_budget_id WHERE date(b.month,'start of month')=? AND a.category_id=?",[m,categoryId]);
+  if(existing.length>1)throw Error("Multiple source allocations for this category/month; no changes saved.");
+  if(existing.length){
+   const row=existing[0],v=amount===null?row.budgeted_milliunits:amount,h=handling===null?row.overspending_handling:handling;
+   if(Number(v)!==Number(row.budgeted_milliunits)||h!==row.overspending_handling)nx("UPDATE monthly_allocations SET budgeted_milliunits=?,overspending_handling=? WHERE entity_id=?",[v,h,row.entity_id]);
+  }else{
+   if((amount===null||amount===0)&&(handling===null||handling==="AffectsBuffer"))return;
+   let budget=no("SELECT entity_id FROM monthly_budgets WHERE date(month,'start of month')=? ORDER BY entity_id LIMIT 1",[m])?.entity_id;
+   if(budget==null){budget=freshEntity("monthly_budgets");nx("INSERT INTO monthly_budgets(entity_id,month) VALUES(?,?)",[budget,m]);}
+   nx("INSERT INTO monthly_allocations(entity_id,monthly_budget_id,category_id,budgeted_milliunits,overspending_handling) VALUES(?,?,?,?,?)",[freshEntity("monthly_allocations"),budget,categoryId,amount??0,handling??"AffectsBuffer"]);
+  }
+ },"Budget "+month+" · "+category.name,null,null,false,{kind:"budget",month,categoryId,baseline});
+}
+function refreshMaintenance(scope,changes){
+ if(!changes.length)return calcReport("no-changes");
+ if(scope.kind==="transaction")return refreshDirtyMonths();
+ const rebuild=reason=>{refreshBudgetCache(adapter);nx("DELETE FROM mfp_s6_dirty_month");return calcReport("full-rebuild",reason);};
+ if(scope.kind==="budget"){
+  const result=refreshAllocationDelta(scope.month,scope.categoryId);
+  return result.fallback?rebuild(result.fallback):result;
+ }
+ // Names, visibility flags and explicit ordering are presentation-only.
+ // Categories' IDs and group IDs appear in the cached bucket view.
+ const structural=changes.some(c=>{
+  if(c.table_name!=="categories")return false;
+  if(c.old_json===null||c.new_json===null)return true;
+  const cols=auditTables.get("categories"),index=cols.indexOf("group_id")+1;
+  return index<=0||JSON.stringify(JSON.parse(c.old_json)[index])!==JSON.stringify(JSON.parse(c.new_json)[index]);
+ });
+ return structural?rebuild("category membership changed"):calcReport("catalog-only");
+}
+function refreshAllocationDelta(month,cat){
+ const m=budgetMonth(month),stats=calcReport("budget-allocation");stats.dirtyMonths=1;
+ const cached=no("SELECT MIN(month) lo,MAX(month) hi FROM mfp_monthly_summary"),bounds=no("SELECT MIN(month) lo,MAX(month) hi FROM mfp_budget_months");
+ if(!cached?.lo||bounds.lo!==cached.lo||bounds.hi!==cached.hi||m<cached.lo||m>cached.hi)return {fallback:"budget month range changed"};
+ const first=no("SELECT * FROM mfp_monthly_summary WHERE month=?",[m]);
+ const list=nr("SELECT * FROM mfp_monthly_balances WHERE category_id=? AND month>=? ORDER BY month",[cat,m]);
+ if(!first||!list.length||list[0].month!==m||list.at(-1).month!==cached.hi)return {fallback:"allocation cache range missing"};
+ const allocation=no("SELECT budgeted_cents,handling FROM mfp_category_allocations WHERE month=? AND category_id=?",[m,cat]);
+ const newBudget=Number(allocation?.budgeted_cents??0),newHandling=allocation?.handling??"AffectsBuffer",budgetDelta=newBudget-Number(list[0].budgeted);
+ let beginning=Number(list[0].beginning);const effects=new Map(),updates=[];
+ for(let i=0;i<list.length;i++){
+  const r=list[i];stats.balanceVisited++;
+  const budgeted=i===0?newBudget:Number(r.budgeted),handling=i===0?newHandling:r.handling,ending=beginning+budgeted+Number(r.activity),reduction=ending<0&&handling==="AffectsBuffer"?-ending:0;
+  if(beginning!==Number(r.beginning)||budgeted!==Number(r.budgeted)||handling!==r.handling||ending!==Number(r.ending)||reduction!==Number(r.next_buffer_reduction)){
+   updates.push([r.month,cat,beginning,budgeted,handling,ending,reduction]);
+   const e=ending-Number(r.ending),d=reduction-Number(r.next_buffer_reduction);if(e||d)effects.set(r.month,{ending:e,reduction:d});
+  }
+  beginning=reduction?0:ending;if(i+1<list.length&&beginning===Number(list[i+1].beginning))break;
+ }
+ writeCalcBatch("mfp_monthly_balances",["month","category_id"],["beginning","budgeted","handling","ending","next_buffer_reduction"],updates,stats);stats.balanceWrites=updates.length;
+ if(!effects.size&&!budgetDelta)return stats;
+ const summaries=nr("SELECT * FROM mfp_monthly_summary WHERE month>=? ORDER BY month",[m]),patches=[];
+ let available=Number(first.available)-Number(first.immediate)-Number(first.deferred_released)+Number(first.budgeted)+Number(first.previous_overspending),priorReduction=0;
+ const lastEffect=[...effects.keys()].at(-1)||m;
+ for(let i=0;i<summaries.length;i++){
+  const r=summaries[i],effect=effects.get(r.month)||{ending:0,reduction:0};stats.summaryVisited++;
+  const budgeted=Number(r.budgeted)+(i===0?budgetDelta:0),bucket=Number(r.bucket_total)+effect.ending,previous=Number(r.previous_overspending)+priorReduction;
+  available+=Number(r.immediate)+Number(r.deferred_released)-budgeted-previous;
+  const carry=available-Number(r.immediate)-Number(r.deferred_released)+budgeted;
+  const values=[budgeted,bucket,previous,available,carry],keys=["budgeted","bucket_total","previous_overspending","available","carryover"];
+  if(keys.some((k,j)=>Number(r[k])!==values[j]))patches.push([r.month,...values]);
+  priorReduction=effect.reduction;if(r.month>=lastEffect&&!priorReduction&&available===Number(r.available))break;
+ }
+ writeCalcBatch("mfp_monthly_summary",["month"],["budgeted","bucket_total","previous_overspending","available","carryover"],patches,stats);stats.summaryWrites=patches.length;
+ return stats;
+}
+async function budgetTestWindow(month){
+ const m=budgetMonth(month),catalog=await loadCategoryCatalog(),result=await loadBudgetWindow([month]);
+ return {catalog,summary:result.summaries.get(month)||null,rows:[...result.monthMaps[0]].map(([id,row])=>({id,...row})),invalidActivity:result.invalidActivity.get(month),_occ:occToken(revision)};
+}
+async function maintainCatalog(action,values,baseline){
+ if(baseline?.revision!==revision)throw conflict();
+ if(!["addCategory","addGroup","editCategory","editGroup","deleteCategory","deleteGroup"].includes(action))throw Error("Unsupported category operation.");
+ const group=action.endsWith("Group"),table=group?"category_groups":"categories",id=values.id;
+ if(id==="MasterCategory/__Hidden__"||["Category/__ImmediateIncome__","Category/__DeferredIncome__","Category/__Split__"].includes(String(id)))throw Error("Built-in entry is protected.");
+ const current=id==null?null:no("SELECT * FROM "+table+" WHERE entity_id=? AND COALESCE(deleted,0)=0",[id]);
+ if(!action.startsWith("add")&&!current)throw Error("Entry not found.");
+ if(!action.startsWith("delete")){
+  values={...values,name:String(values.name??"").trim(),hidden:!!values.hidden};
+  if(!values.name)throw Error("Enter a name.");
+  if(!group&&!no("SELECT 1 AS ok FROM category_groups WHERE entity_id=? AND COALESCE(deleted,0)=0",[values.groupId]))throw Error("Choose a valid group.");
+  const duplicates=nr("SELECT entity_id FROM "+table+" WHERE lower(name)=lower(?) AND COALESCE(deleted,0)=0"+(group?"":" AND group_id=?"),group?[values.name]:[values.name,values.groupId]);
+  if(duplicates.some(r=>String(r.entity_id)!==String(id)))throw Error("An entry with that name already exists in this group.");
+ }
+ return saveBudgetCategory(action,values,baseline);
+}
+async function reorderCatalog(kind,id,direction,baseline){
+ if(baseline?.revision!==revision)throw conflict();if(!["group","category"].includes(kind)||![-1,1].includes(direction))throw Error("Invalid ordering request.");
+ const catalog=await loadCategoryCatalog(),all=kind==="group"?catalog.groups:catalog.categories;
+ const current=all.find(x=>x.id===id);if(!current)throw Error("Entry not found.");
+ const peers=kind==="group"?all.filter(x=>x.id!=="MasterCategory/__Hidden__"):all.filter(x=>x.groupId===current.groupId&&!["Category/__ImmediateIncome__","Category/__DeferredIncome__","Category/__Split__"].includes(x.id));
+ const i=peers.findIndex(x=>x.id===id),j=i+direction;if(i<0||j<0||j>=peers.length)throw Error("Already at the edge of this group.");
+ const reordered=[...all],a=all.indexOf(peers[i]),b=all.indexOf(peers[j]);[reordered[a],reordered[b]]=[reordered[b],reordered[a]];
+ return commitWorkingCopy(db=>{reordered.forEach((entry,index)=>nx("INSERT INTO mfp_category_order(entity_id,position) VALUES(?,?) ON CONFLICT(entity_id) DO UPDATE SET position=excluded.position WHERE position<>excluded.position",[entry.id,index]));},"Reorder "+current.name,null,null,true,{kind:"catalog",baseline});
+}
+
+const operations={saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:()=>moveHistory(false),redo:()=>moveHistory(true),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveAccount,saveOverspendingHandling};
 self.onmessage=e=>{const {id,method,args=[]}=e.data;queue=queue.catch(()=>{}).then(async()=>{const start=performance.now();try{if(!Object.prototype.hasOwnProperty.call(operations,method))throw Error("Unsupported database operation: "+method);const value=await operations[method](...args);postMessage({id,ok:true,value,ms:performance.now()-start});}catch(e){postMessage({id,ok:false,error:e.message||String(e),code:e.code,ms:performance.now()-start});}});};
