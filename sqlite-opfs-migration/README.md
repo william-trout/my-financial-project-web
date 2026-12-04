@@ -1,9 +1,7 @@
-# OPFS migration stage 1 (v280)
+# OPFS migration v281 — schema 6
 
-Isolated development harness with one dedicated worker and persistent SQLite WASM OPFS connection. Ports v278 domain queries and mutation functions using a statement/result-shape adapter. Requires a schema-5 SQLite export. The OPFS pool and exclusive Web Lock are independent of the financial application and earlier synthetic benchmark.
+The isolated OPFS test copy upgrades from schema 5 to 6 on open, in a single SQLite transaction. Original external files and the production v278 database are untouched. All operations use one dedicated worker and persistent OPFS connection.
 
-Verify counts, search/paging, budget query, an ordinary amount/note edit, integrity/view equivalence, and refresh persistence. Export is explicit; ordinary reads and writes do not export database images. No production database or storage settings are accessed.
+Schema 6 adds transaction and split triggers marking affected months, an expression index on transaction month, indexed category/month balances, cached account balances, a settings table, and a persistent history of up to 50 transaction edits. Row history is captured by TEMP triggers within the same SQL transaction; undo/redo replays validated row images and recomputes derived data. Non-transaction mutation scopes are intentionally rejected until history support for them is implemented. A fallback rebuild occurs when budget month bounds change or the cache layout is inconsistent. Full verification independently compares caches against existing views and account balances against source transactions.
 
-Not yet migrated: production UI binding, schema 6 row-level undo/redo, import preview callbacks, backup settings, checkout/check-in, preferences and history migration. Revision checks are conservative. Existing budget cache update logic is preserved as a transitional implementation, not yet trigger-based or verified on real data. Production v278 is unchanged.
-
-Compatibility fix: empty parameter arrays are omitted for SQLite WASM statements and exec calls. Existing OPFS copy remains intact.
+Test: reopen the existing test copy, verify all budget calculations, edit amount, undo, redo, verify again, refresh and confirm history survives. Test note-only edits separately. No legacy data is removed. Settings/preferences migration, production UI, budget editing, checkout/check-in, all-operation undo/redo and complete foreign-key review are not finished. Schema 6 here is experimental, not compatible with production v278. Do not import its exports into the production app.
