@@ -237,14 +237,14 @@ function syncStorage(quiet=false){
  return queued(async()=>{const pulled=await syncStorageCore();if(pulled)changedExternal();return pulled;}).catch(e=>{storageBlocked=e.message||String(e);storageStatus().catch(console.error);throw e;}).finally(release);
 }
 let storageInitial;
-function startupStorageError(reason){
- alert("Cannot open the selected database for reading and writing.\n\n"+reason+"\n\nYour browser copy is available for viewing. Reconnect in Settings → Database Storage before editing.");
-}
 function initializeStorage(){
- return storageInitial||(storageInitial=syncStorage().then(result=>{
-  if(storageMode!=="browser"&&storageBlocked)startupStorageError(storageBlocked);
+ return storageInitial||(storageInitial=(async()=>{
+  let result=false;
+  try{result=await syncStorage();}catch(e){storageBlocked=e.message||String(e);}
+  const config=await storageConfig();
+  if(config.mode!=="browser"&&storageBlocked)await reconnectDialog(config,true);
   return result;
- }).catch(e=>{startupStorageError(e.message||String(e));return false;}));
+ })());
 }
 async function selectStorage(config){
  return queued(async()=>{
@@ -286,22 +286,96 @@ async function chooseCloudStorage(){
   await selectStorage(config);
  });
 }
-async function reconnectStorage(config){
- if(!config)throw Error("Database storage is still loading. Try again.");
+// A reselected local file must be the same file or a verifiable copy of this
+// budget. Never replace a pending working copy with another database.
+async function reconnectIdentity(bytes){
+ const SQL=await sql(),db=new SQL.Database(new Uint8Array(bytes));
+ try{return db.exec("SELECT database_id FROM schema_upgrade_history ORDER BY schema_version DESC LIMIT 1")[0]?.values?.[0]?.[0]||null;}catch{return null;}finally{db.close();}
+}
+async function reconnectCandidate(handle,original){
+ await requestLocalWrite(handle);
+ return queued(async()=>{
+  const config=await storageConfig(),snap=await journalSnapshot();
+  if(config.mode!=="local"||config.name!==original.name||config.baseHash!==original.baseHash)throw Error("The active budget changed. Reopen Reconnect.");
+  const candidate=await readExternal({...config,handle,name:handle.name});
+  if(!snap.bytes)throw Error("No working budget to verify against.");
+  const hash=await digest(candidate.bytes),pending=snap.journal.revision!==config.syncedRevision;
+  const identical=sameBytes(candidate.bytes,snap.bytes),base=hash===config.baseHash;
+  let sameEntry=false;try{sameEntry=await handle.isSameEntry(config.handle);}catch{}
+  if(!identical&&!base){
+   if(pending)throw Error("The selected file differs from the last synchronized copy and this browser has pending changes. Both copies are preserved.");
+   await inspect(candidate.bytes);
+   const oldId=await reconnectIdentity(snap.bytes),newId=await reconnectIdentity(candidate.bytes);
+   if(!sameEntry&&(!oldId||oldId!==newId))throw Error("This is not the same budget. Use Load Budget to open a different database.");
+   if(await schemaVersion(candidate.bytes)!==SCHEMA)throw Error("The selected database has a different schema. Use Load Budget.");
+   if(!sameEntry&&!confirm("This appears to be a changed copy of your budget. Reconnect to "+candidate.name+" and load its current values?"))return false;
+  }
+  await saveRenamedBudget(candidate.name,{...config,handle});
+  liveLocalHandle=handle;
+  const pulled=await syncStorageCore();if(pulled)changedExternal();
+  if(storageBlocked)throw Error(storageBlocked);
+  return true;
+ });
+}
+async function reconnectExisting(config){
  if(config.mode==="local"){
-  if(!config.handle?.requestPermission)throw Error("Local file handle unavailable. Use Reconnect renamed file to select the same file.");
-  localPromptActive=true;
+  if(!config.handle?.requestPermission)throw Object.assign(Error("The saved file reference is unavailable."),{locate:true});
   try{
    await requestLocalWrite(config.handle);
-   liveLocalHandle=config.handle;
-   await syncStorage();
-   if(storageBlocked)throw Error(storageBlocked);
-  }finally{localPromptActive=false;}
+   await config.handle.getFile();
+  }catch(e){if(e.name==="NotFoundError"||e.name==="InvalidStateError"||e.name==="NotAllowedError"||e.name==="SecurityError"||!config.handle?.getFile)e.locate=true;else if(!/cannot save directly/i.test(e.message))e.locate=true;throw e;}
+  liveLocalHandle=config.handle;
  }else if(config.mode==="onedrive"){
-  if(!await window.MFPOneDrive.connectDatabase())return;
-  await syncStorage();
-  if(storageBlocked)throw Error(storageBlocked);
+  if(!await window.MFPOneDrive.connectDatabase())return false;
  }
+ await syncStorage();
+ if(storageBlocked)throw Error(storageBlocked);
+ return true;
+}
+function reconnectDialog(config,startup=false){
+ if(!config||config.mode==="browser")return Promise.resolve(true);
+ return new Promise(resolve=>{
+  localPromptActive=true;
+  const dialog=document.createElement("dialog");dialog.className="mfp-storage-reconnect";
+  dialog.style.cssText="width:min(90vw,430px);box-sizing:border-box;border:1px solid #173852;border-radius:12px;padding:18px;color:#173852;background:#fff";
+  const heading=document.createElement("h3");heading.textContent="Database Access";
+  const intro=document.createElement("p");intro.textContent="Reconnect to your selected budget file.";
+  const name=document.createElement("strong");name.textContent=config.name||storageLabel(config.mode);
+  const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="white-space:pre-line;overflow-wrap:anywhere";
+  const reconnect=document.createElement("button");reconnect.type="button";reconnect.className="mfp-settings-action";reconnect.textContent="Reconnect";
+  const cancel=document.createElement("button");cancel.type="button";cancel.className="editor-secondary";cancel.style.cssText="display:block;width:100%;margin-top:8px;min-height:44px";cancel.textContent=startup?"Continue read-only":"Cancel";
+  let locate=false,busy=false,finished=false;
+  function finish(ok){if(finished)return;finished=true;localPromptActive=false;if(dialog.open)dialog.close();dialog.remove();resolve(ok);}
+  cancel.onclick=()=>finish(false);
+  dialog.addEventListener("cancel",e=>{e.preventDefault();if(!busy)finish(false);});
+  async function locateFile(){
+   if(!window.showOpenFilePicker)throw Error("This browser does not support writable local file selection.");
+   const [handle]=await window.showOpenFilePicker({multiple:false,id:"mfp-live-budget"});
+   return handle?reconnectCandidate(handle,config):false;
+  }
+  reconnect.onclick=async()=>{
+   if(busy)return;busy=true;reconnect.disabled=cancel.disabled=true;status.textContent="Connecting…";
+   try{
+    let ok=false;
+    if(locate)ok=await locateFile();
+    else{
+     try{ok=await reconnectExisting(config);}
+     catch(e){
+      if(config.mode!=="local"||!e.locate)throw e;
+      locate=true;reconnect.textContent="Select file";
+      // A picker needs a fresh gesture if the permission prompt consumed it.
+      if(navigator.userActivation?.isActive&&window.showOpenFilePicker)ok=await locateFile();
+      else {status.textContent="The saved file could not be reopened. Tap Select file to locate the same budget, even if it was renamed.";reconnect.textContent="Select file";return;}
+     }
+    }
+    if(ok){finish(true);return;}
+    status.textContent=locate?"Select the same budget file to reconnect.":"Connection not completed.";
+   }catch(e){status.textContent=e.name==="AbortError"?"File selection cancelled.":e.message||String(e);if(locate)reconnect.textContent="Select file";const current=await storageConfig();if(current.mode===config.mode&&current.baseHash===config.baseHash&&current.name!==config.name){config=current;name.textContent=current.name;locate=false;reconnect.textContent="Reconnect";}}
+   finally{busy=false;reconnect.disabled=cancel.disabled=false;}
+  };
+  if(startup)status.textContent="Allow read/write access to continue editing, or continue read-only.";
+  dialog.append(heading,intro,name,status,reconnect,cancel);document.body.append(dialog);dialog.showModal();reconnect.focus();
+ });
 }
 function installStoragePanel(host,loadControl,rename){
  const section=document.createElement("section");section.id="mfp-database-storage";section.className="panel";
@@ -310,7 +384,7 @@ function installStoragePanel(host,loadControl,rename){
  const select=window.MFPDropdown.create(["browser","local","onedrive"].map(m=>[m,storageLabel(m)]),"browser",{label:"Database storage"});
  const help=document.createElement("p");
  const button=label=>{const b=document.createElement("button");b.type="button";b.className="mfp-settings-action";b.textContent=label;return b;};
- const internal=button("Use current copy in browser storage"),sync=button("Synchronize now"),reconnect=button("Reconnect"),renamed=button("Reconnect renamed file");
+ const internal=button("Use current copy in browser storage"),sync=button("Synchronize now"),reconnect=button("Reconnect");
  const error=document.createElement("p");error.setAttribute("role","alert");error.style.color="#9a3412";error.hidden=true;
  const liveLoad=button("Load Budget");liveLoad.hidden=true;loadControl.after(liveLoad);
  let active=null;
@@ -325,16 +399,15 @@ function installStoragePanel(host,loadControl,rename){
  }
  async function refresh(){
   active=await storageConfig();select.value=sessionStorage.getItem("mfp-storage-selection")||active.mode;
-  rename.disabled=false;renamed.hidden=active.mode!=="local";sync.hidden=reconnect.hidden=active.mode==="browser";update();await storageStatus();
+  rename.disabled=false;sync.hidden=reconnect.hidden=active.mode==="browser";update();await storageStatus();
  }
  select.onchange=()=>{sessionStorage.setItem("mfp-storage-selection",select.value);update();};
  internal.onclick=run(async()=>{if(confirm("Use the current working copy only in this browser? All internal changes are preserved. The external file will not be changed."))await selectStorage({mode:"browser"});});
  sync.onclick=run(async()=>{await syncStorage();if(storageBlocked)throw Error(storageBlocked);});
- reconnect.onclick=run(()=>reconnectStorage(active));
- renamed.onclick=run(reconnectRenamedLocalFile);
+ reconnect.onclick=run(()=>reconnectDialog(active));
  // The only Load Budget action appears in the Load Budget accordion.
  liveLoad.onclick=run(()=>select.value==="local"?chooseLocalStorage():chooseCloudStorage());
- section.append(h,select,help,internal,sync,reconnect,renamed,status,error);host.append(section);
+ section.append(h,select,help,internal,sync,reconnect,status,error);host.append(section);
  refresh().catch(e=>console.error("Database Storage settings",e));
  window.addEventListener("mfp-database-installed",()=>{if(section.isConnected)refresh().catch(console.error);},{once:true});
 }
@@ -362,12 +435,12 @@ async function renameInstalledDatabase(filename,originalName,directory=null){
    const prior=await readExternal(active);
    if(prior.name!==originalName||!sameBytes(prior.bytes,verifiedTargetBytes))throw conflict("The target file changed. Synchronize and retry.");
    if(active.mode==="local"){
-    if(typeof active.handle?.move!=="function"||!directory)throw Error("This browser cannot safely rename a user-visible local file. Rename it in your device's file manager, then use Reconnect renamed file in Database Storage.");
+    if(typeof active.handle?.move!=="function"||!directory)throw Error("This browser cannot safely rename a user-visible local file. Rename it in your device's file manager, then use Reconnect in Database Storage.");
     const old=await directory.getFileHandle(originalName);
     if(!await old.isSameEntry(active.handle))throw Error("The chosen folder does not contain the active file.");
     // Native move can overwrite on some platforms: refuse existing destination.
     try{const destination=await directory.getFileHandle(filename);if(!await destination.isSameEntry(old))throw Error("A file with that name already exists. Choose a different name.");}catch(e){if(e.name!=="NotFoundError")throw e;}
-    try{await active.handle.move(filename);}catch(e){throw Error("Local file rename failed: "+e.message+". If this browser does not support renaming, use your file manager and Reconnect renamed file.");}
+    try{await active.handle.move(filename);}catch(e){throw Error("Local file rename failed: "+e.message+". If this browser does not support renaming, use your file manager and Reconnect.");}
     active={...active,handle:await directory.getFileHandle(filename)};
    }else if(active.mode==="onedrive"){
     await window.MFPOneDrive.renameDatabase(active,filename,prior.etag);
@@ -378,23 +451,6 @@ async function renameInstalledDatabase(filename,originalName,directory=null){
    await saveRenamedBudget(filename,active);
    if(active.mode==="local")liveLocalHandle=active.handle;verifiedTargetBytes=verified.bytes;
    storageBlocked="";await storageStatus("");
-  }finally{release();}
- });
-}
-async function reconnectRenamedLocalFile(){
- if(!window.showOpenFilePicker)throw Error("This browser does not support writable local file selection.");
- const [handle]=await window.showOpenFilePicker({multiple:false});
- if(!handle)return;
- if(await handle.requestPermission({mode:"readwrite"})!=="granted")throw Error("Read/write permission is required.");
- return queued(async()=>{
-  const release=holdStorageGuard();
-  try{
-   const config=await storageConfig(),snap=await journalSnapshot();
-   if(config.mode!=="local")throw Error("Local file storage is not active.");
-   const candidate=await readExternal({...config,handle});
-   if(!snap.bytes||await digest(candidate.bytes)!==config.baseHash||!sameBytes(candidate.bytes,snap.bytes)||snap.journal.revision!==config.syncedRevision)throw Error("This file is not the unchanged, synchronized budget. Nothing was replaced. Resolve pending changes or use Load Budget explicitly.");
-   await saveRenamedBudget(candidate.name,{...config,handle});
-   liveLocalHandle=handle;verifiedTargetBytes=candidate.bytes;storageBlocked="";await storageStatus("");
   }finally{release();}
  });
 }
@@ -1218,7 +1274,7 @@ async function saveBudgetCategory(action,values,baseline){
 }
 async function readImportData(reader){const saved=await upgradeSchema();if(!saved)throw Error("No active database");const SQL=await sql(),db=new SQL.Database(new Uint8Array(saved));try{const result=reader(db);if(result&&typeof result==="object")Object.defineProperty(result,"_occ",{value:occToken(saved)});return result;}finally{db.close();}}
 window.MFPInstalledDatabase={captureConcurrency,initializeStorage,syncStorage,holdStorageGuard,readImportData,copyBudgetForward,saveBudgetOrder,loadBudgetWindow,loadBudgetSummary,saveBudgetAssignment,saveOverspendingHandling,loadBudgetActivityTransactions,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:(count,revision)=>moveHistory(false,count,revision),redo:(count,revision)=>moveHistory(true,count,revision)};
-window.addEventListener("mfp-database-installed",dailyOnOpen);document.addEventListener("DOMContentLoaded",dailyOnOpen);document.addEventListener("visibilitychange",()=>{if(!document.hidden){if(storageInitial&&storageMode!=="browser"&&!localPromptActive)syncStorage().catch(console.error);dailyOnOpen();}});window.addEventListener("pageshow",e=>{if(e.persisted)syncStorage().catch(console.error);});window.addEventListener("focus",()=>{if(!document.hidden&&storageInitial&&storageMode!=="browser"&&!storageChecks&&!localPromptActive)syncStorage().catch(console.error);});window.addEventListener("online",()=>syncStorage().catch(console.error));
+window.addEventListener("mfp-database-installed",dailyOnOpen);document.addEventListener("DOMContentLoaded",dailyOnOpen);document.addEventListener("visibilitychange",()=>{if(!document.hidden){if(storageInitial&&storageMode!=="browser"&&!localPromptActive)syncStorage().catch(console.error);dailyOnOpen();}});window.addEventListener("pageshow",e=>{if(e.persisted&&!localPromptActive)syncStorage().catch(console.error);});window.addEventListener("focus",()=>{if(!document.hidden&&storageInitial&&storageMode!=="browser"&&!storageChecks&&!localPromptActive)syncStorage().catch(console.error);});window.addEventListener("online",()=>{if(!localPromptActive)syncStorage().catch(console.error);});
 document.addEventListener("DOMContentLoaded",()=>{sessionStorage.removeItem("mfp-pending-file");window.MFPBudgetPickerActive=false;});
 window.MFPEnsureSettingsPanel=installPanel;
 const observer=new MutationObserver(()=>installPanel());document.addEventListener("DOMContentLoaded",()=>{observer.observe(document.getElementById("detail"),{subtree:true,childList:true,characterData:true});installPanel();});
