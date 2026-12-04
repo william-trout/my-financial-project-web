@@ -279,7 +279,7 @@ async function loadBudgetSource(files,progress,signal){
 async function convert(files,progress,signal,useCache){
  const check=()=>{if(signal?.aborted)throw Error("Import cancelled.");};
  if(files.length===1&&files[0].prepare)files=await files[0].prepare(progress,signal,useCache);check();
- const schema=window.MFPImportSchema?.();if(!schema||schema.version!==4)throw Error("Import schema is unavailable or unsupported. Please update the application.");
+ const schema=window.MFPImportSchema?.();if(!schema||schema.version!==5)throw Error("Import schema is unavailable or unsupported. Please update the application.");
  progress("Reading YNAB4 file…");await yieldUI();
  const {x,report,source}=await loadBudgetSource(files,progress,signal);check();
  validateSource(x);progress("Creating new budget…");await yieldUI();
@@ -288,7 +288,7 @@ async function convert(files,progress,signal,useCache){
  try{
   db.run(BASE);
   // Use the same schema-3 and schema-4 SQL definitions as the application's loader.
-  db.run(schema.sql3);db.run(schema.sql4);
+  db.run(schema.sql3);db.run(schema.sql4);db.run(schema.sql5);
   importInto(db,x,progress);
   progress("Building budget calculations (this may take a minute)…");await yieldUI();check();
   db.run("INSERT INTO mfp_monthly_activity SELECT * FROM mfp_category_activity");
@@ -296,11 +296,11 @@ async function convert(files,progress,signal,useCache){
   db.run("INSERT INTO mfp_monthly_balances SELECT * FROM mfp_bucket_month");
   await yieldUI();check();
   db.run("INSERT INTO mfp_monthly_summary SELECT * FROM mfp_budget_summary");
-  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[4,null,252,252,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 4","Integrity and source record count checks"]);
+  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[5,null,259,259,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 5","Integrity and source record count checks"]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["source_file",source]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["imported_at",new Date().toISOString()]);
   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["ynab4_reconstruction",JSON.stringify(report)]);
-  db.run("PRAGMA user_version=4");
+  db.run("PRAGMA user_version=5");
   progress("Validating imported records…");await yieldUI();
   if(queryOne(db,"PRAGMA integrity_check")!=="ok")throw Error("Budget integrity check failed.");
   const expected={accounts:x.accounts.length,transactions:x.transactions.length,transaction_splits:countSplits(x),monthly_budgets:x.monthlyBudgets.length};
