@@ -27,10 +27,10 @@ function one(db,sql,bind=[]){return rows(db,sql,bind)[0];}
 async function getBlockReader(){if(!adapter)return null;readerImages.set(adapter,occToken(revision));return adapter;}
 async function captureConcurrency(){return occToken(revision);}
 function closeDb(){if(native){native.close();native=null;adapter=null;revision=null;}}
-function verify(db){
+function verify(db,full=true){
  if(![5,SCHEMA].includes(one(db,"PRAGMA user_version").user_version))throw Error("Schema 5 or 6 SQLite file required.");
  for(const t of ["accounts","transactions","categories","payees","category_groups","transaction_splits","monthly_budgets","monthly_allocations","mfp_monthly_activity","mfp_monthly_balances","mfp_monthly_summary"])if(!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Missing required table "+t);
- if(Object.values(one(db,"PRAGMA integrity_check"))[0]!=="ok")throw Error("Database integrity check failed.");
+ if(full&&Object.values(one(db,"PRAGMA integrity_check"))[0]!=="ok")throw Error("Database integrity check failed.");
  return Object.fromEntries(["accounts","transactions","categories","monthly_allocations"].map(t=>[t,one(db,"SELECT COUNT(*) AS n FROM "+t).n]));
 }
 async function init(){
@@ -126,10 +126,10 @@ function replayChange(change,forward){
  }else if(b)nx("INSERT INTO "+tn+"("+names.join(",")+") VALUES("+b.join(",")+")");
  else throw Error("Empty history change.");
 }
-function saveHistory(description,changes){
+function saveHistory(description,changes,scope="transaction"){
  if(!changes.length)return;
  nx("DELETE FROM mfp_s6_history WHERE applied=0");
- nx("INSERT INTO mfp_s6_history(description,created,scope,changes_json,applied) VALUES(?,?,?,?,1)",[description||"Edit transaction",new Date().toISOString(),"transaction",JSON.stringify(changes)]);
+ nx("INSERT INTO mfp_s6_history(description,created,scope,changes_json,applied) VALUES(?,?,?,?,1)",[description||"Edit transaction",new Date().toISOString(),scope,JSON.stringify(changes)]);
  nx("DELETE FROM mfp_s6_history WHERE id NOT IN (SELECT id FROM mfp_s6_history ORDER BY id DESC LIMIT 50)");
 }
 function historyInfo(){if(!native)throw Error("No test database");return {undo:no("SELECT COUNT(*) AS n FROM mfp_s6_history WHERE applied=1").n,redo:no("SELECT COUNT(*) AS n FROM mfp_s6_history WHERE applied=0").n,revision};}
@@ -137,20 +137,22 @@ function moveHistory(forward){
  if(!native)throw Error("No test database");const start=performance.now();
  const entry=no("SELECT * FROM mfp_s6_history WHERE applied=? ORDER BY id "+(forward?"ASC":"DESC")+" LIMIT 1",[forward?0:1]);
  if(!entry)return {changed:false,...historyInfo()};
- const next=crypto.randomUUID();
+ const next=crypto.randomUUID(),scope=historyTestScope(entry.scope),old=scope?testEditorRow(scope.id):null;
  tx(()=>{
   nx("UPDATE temp.mfp_s6_recording SET onoff=0; DELETE FROM mfp_s6_dirty_month;");
   const changes=JSON.parse(entry.changes_json);if(!Array.isArray(changes))throw Error("Invalid history entry");
   for(const change of forward?changes:[...changes].reverse())replayChange(change,forward);
-  refreshDirtyMonths();
+  const after=scope?testEditorRow(scope.id):null;
+  const delta=eligibleTestRow(old)&&eligibleTestRow(after)&&old.month===after.month&&old.category_id===after.category_id&&old.account_id===after.account_id?{month:old.month,category:old.on_budget===1?old.category_id:null,cents:Number(after.cents)-Number(old.cents)}:null;
+  refreshDirtyMonths(delta);
   if(nr("PRAGMA foreign_key_check").length)throw Error("History would violate foreign keys");
   nx("UPDATE mfp_s6_history SET applied=? WHERE id=?",[forward?1:0,entry.id]);
   nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[next]);
  });
  revision=next;readerImages.set(adapter,occToken(revision));
- return {changed:true,description:entry.description,commitMs:performance.now()-start,...historyInfo()};
+ const commitMs=performance.now()-start;return {changed:true,description:entry.description,commitMs,patch:scope?editPatch(scope.id):null,...historyInfo()};
 }
-function refreshDirtyMonths(){
+function refreshDirtyMonths(delta=null){
  const months=nr("SELECT month FROM mfp_s6_dirty_month ORDER BY month").map(r=>r.month);
  if(!months.length)return;
  const fallback=()=>{refreshBudgetCache(adapter);nx("DELETE FROM mfp_s6_dirty_month");};
@@ -165,9 +167,19 @@ function refreshDirtyMonths(){
  const touched=new Map(),income=new Map(summaries.map(r=>[r.month,{immediate:Number(r.immediate)||0,deferred_received:Number(r.deferred_received)||0}]));
  for(const month of months){
   if(!income.has(month))return fallback();
-  const fresh=nr("SELECT category_id,SUM(cents) AS activity_cents FROM mfp_budget_lines WHERE month=? AND category_id IS NOT NULL GROUP BY category_id",[month]);
   const old=new Map(nr("SELECT category_id,activity_cents FROM mfp_monthly_activity WHERE month=?",[month]).map(x=>[x.category_id,x.activity_cents]));
-  const values=new Map(fresh.map(x=>[x.category_id,x.activity_cents]));
+  let values;
+  if(delta&&months.length===1&&delta.month===month&&Number.isSafeInteger(delta.cents)){
+   values=new Map(old);
+   const inc=income.get(month);
+   values.set(immediate,inc.immediate);values.set(deferred,inc.deferred_received);
+   if(delta.category!=null&&delta.category!==split){
+    // If the expected source bucket is absent, use the independent SQL view.
+    if(!values.has(delta.category))values=null;
+    else values.set(delta.category,Number(values.get(delta.category))+delta.cents);
+   }
+  }
+  if(!values)values=new Map(nr("SELECT category_id,SUM(cents) AS activity_cents FROM mfp_budget_lines WHERE month=? AND category_id IS NOT NULL GROUP BY category_id",[month]).map(x=>[x.category_id,x.activity_cents]));
   income.set(month,{immediate:Number(values.get(immediate))||0,deferred_received:Number(values.get(deferred))||0});
   values.delete(immediate);values.delete(deferred);values.delete(split);
   for(const cat of new Set([...old.keys(),...values.keys()])){
@@ -177,8 +189,10 @@ function refreshDirtyMonths(){
    if(!touched.has(cat)||month<touched.get(cat))touched.set(cat,month);
   }
  }
+ if(!touched.size&&summaries.every(r=>{const inc=income.get(r.month);return inc.immediate===Number(r.immediate)&&inc.deferred_received===Number(r.deferred_received); })){nx("DELETE FROM mfp_s6_dirty_month");return;}
  const deltas=new Map(),cats=new Set(nr("SELECT entity_id FROM categories").map(r=>r.entity_id));
- for(const [cat,month] of touched){
+ const updateBalance=adapter.prepare("UPDATE mfp_monthly_balances SET beginning=?,activity=?,ending=?,next_buffer_reduction=? WHERE month=? AND category_id=?");
+ try{for(const [cat,month] of touched){
   if(!cats.has(cat))continue;
   const list=nr("SELECT b.*,COALESCE(a.activity_cents,0) AS new_activity FROM mfp_monthly_balances b LEFT JOIN mfp_monthly_activity a ON a.month=b.month AND a.category_id=b.category_id WHERE b.category_id=? AND b.month>=? ORDER BY b.month",[cat,month]);
   if(!list.length||list[0].month!==month||list.at(-1).month!==hi)return fallback();
@@ -186,14 +200,15 @@ function refreshDirtyMonths(){
   for(const r of list){
    const activity=Number(r.new_activity),ending=beginning+Number(r.budgeted)+activity,reduction=ending<0&&r.handling==="AffectsBuffer"?-ending:0;
    if(beginning!==Number(r.beginning)||activity!==Number(r.activity)||ending!==Number(r.ending)||reduction!==Number(r.next_buffer_reduction)){
-    nx("UPDATE mfp_monthly_balances SET beginning=?,activity=?,ending=?,next_buffer_reduction=? WHERE month=? AND category_id=?",[beginning,activity,ending,reduction,r.month,cat]);
+    updateBalance.run([beginning,activity,ending,reduction,r.month,cat]);
     const d=deltas.get(r.month)||{ending:0,reduction:0};d.ending+=ending-Number(r.ending);d.reduction+=reduction-Number(r.next_buffer_reduction);deltas.set(r.month,d);
    }
    beginning=reduction?0:ending;
   }
- }
+ }}finally{updateBalance.free();}
  let available=0,previous=0;
- for(let i=0;i<summaries.length;i++){
+ const updateSummary=adapter.prepare("UPDATE mfp_monthly_summary SET immediate=?,deferred_received=?,deferred_released=?,bucket_total=?,previous_overspending=?,available=?,carryover=? WHERE month=?");
+ try{for(let i=0;i<summaries.length;i++){
   const r=summaries[i],m=r.month,inc=income.get(m),d=deltas.get(m)||{ending:0,reduction:0};
   // At the first cached month the view can still release deferred income
   // from the preceding month only if that month exists in the source.
@@ -203,20 +218,65 @@ function refreshDirtyMonths(){
   const carry=available-inc.immediate-released+budgeted;
   const vals=[inc.immediate,inc.deferred_received,released,bucket,previous,available,carry];
   const keys=["immediate","deferred_received","deferred_released","bucket_total","previous_overspending","available","carryover"];
-  if(keys.some((k,j)=>Number(r[k])!==vals[j]))nx("UPDATE mfp_monthly_summary SET immediate=?,deferred_received=?,deferred_released=?,bucket_total=?,previous_overspending=?,available=?,carryover=? WHERE month=?",[...vals,m]);
+  if(keys.some((k,j)=>Number(r[k])!==vals[j]))updateSummary.run([...vals,m]);
   previous=(Number(summaries[i+1]?.previous_overspending)||0)+d.reduction;
- }
+ }}finally{updateSummary.free();}
  nx("DELETE FROM mfp_s6_dirty_month");
 }
 
-function openDb(){
+
+function installPerformanceIndexes(){
+ if(no("SELECT value FROM mfp_s6_settings WHERE key='performance-v282'")?.value==="1")return;
+ tx(()=>{
+  nx("CREATE INDEX IF NOT EXISTS mfp_s6_grid_date ON transactions(txn_date DESC,entity_id) WHERE COALESCE(deleted,0)=0; CREATE INDEX IF NOT EXISTS mfp_s6_grid_account_date ON transactions(account_id,txn_date DESC,entity_id) WHERE COALESCE(deleted,0)=0; CREATE INDEX IF NOT EXISTS mfp_s6_counterpart ON mfp_split_transfers(counterpart_id);");
+  nx("INSERT OR REPLACE INTO mfp_s6_settings VALUES('performance-v282','1')");
+ });
+}
+function testEditorRow(id){
+ return no("SELECT t.entity_id AS id,t.account_id,t.category_id,t.amount_milliunits AS amount,CAST(ROUND(t.amount_milliunits*100) AS INTEGER) AS cents,date(t.txn_date,'start of month') AS month,t.cleared,t.target_account_id,t.transfer_transaction_id,CASE WHEN a.on_budget=1 THEN 1 ELSE 0 END AS on_budget,a.deleted AS account_deleted,COALESCE(a.hidden,0) AS account_hidden,COALESCE(n.notes,'') AS notes,EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AS is_split,EXISTS(SELECT 1 FROM mfp_split_transfers x WHERE x.counterpart_id=t.entity_id) AS is_counterpart FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN mfp_transaction_notes n ON n.transaction_id=t.entity_id WHERE t.entity_id=? AND COALESCE(t.deleted,0)=0",[id]);
+}
+function eligibleTestRow(r){return !!r&&!Number(r.account_deleted)&&!Number(r.account_hidden)&&!r.target_account_id&&!r.transfer_transaction_id&&!r.is_split&&!r.is_counterpart&&!/reconciled/i.test(String(r.cleared||""));}
+function accountPatch(id){const r=no("SELECT account_id,balance FROM mfp_s6_account_balance WHERE account_id=?",[id]);return r?{id:r.account_id,balance:r.balance}:null;}
+function editPatch(id){const r=testEditorRow(id);if(!r)return null;return {id:r.id,amount:Number(r.amount),notes:r.notes,account:accountPatch(r.account_id)};}
+function editTestTransaction(id,amount,notes,baseline){
+ if(!native)throw Error("No open test database");
+ if(!baseline||baseline.revision!==revision)throw conflict();
+ if(typeof amount!=="number"||!Number.isFinite(amount)||!Number.isSafeInteger(Math.round(amount*100)))throw Error("Invalid amount");
+ amount=Math.round(amount*100)/100;notes=String(notes??"");
+ const start=performance.now(),old=testEditorRow(id);if(!eligibleTestRow(old))throw Error("This test editor only changes ordinary unreconciled transactions.");
+ if(no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_closed_accounts'")&&no("SELECT 1 AS ok FROM mfp_closed_accounts WHERE account_id=?",[old.account_id]))throw Error("Reopen this account before editing transactions.");
+ if(Number(old.amount)===amount&&old.notes===notes)return {revision,commitMs:0,calcMs:0,changeCount:0,unchanged:true,patch:editPatch(id),history:historyInfo()};
+ const next=crypto.randomUUID();let calcMs=0,changeCount=0,mutationMs=0,historyMs=0,flushMs=0;
+ nx("BEGIN IMMEDIATE");
+ try{
+  const m=performance.now();startCapture();
+  if(Number(old.amount)!==amount)nx("UPDATE transactions SET amount_milliunits=? WHERE entity_id=?",[amount,id]);
+  if(old.notes!==notes)nx("INSERT INTO mfp_transaction_notes(transaction_id,notes) VALUES(?,?) ON CONFLICT(transaction_id) DO UPDATE SET notes=excluded.notes",[String(id),notes]);
+  const changes=endCapture();changeCount=changes.length;mutationMs=performance.now()-m;
+  const t=performance.now();
+  if(Number(old.amount)!==amount){
+   const newCents=no("SELECT CAST(ROUND(amount_milliunits*100) AS INTEGER) AS cents FROM transactions WHERE entity_id=?",[id]).cents;
+   // The editor cannot modify date, category, account, splits or transfers.
+   // Exactly one existing source line changes its amount; no row-count changes.
+   refreshDirtyMonths({month:old.month,category:old.on_budget===1?old.category_id:null,cents:Number(newCents)-Number(old.cents)});
+  }
+  calcMs=performance.now()-t;
+  const h=performance.now();saveHistory("Edit transaction amount/notes",changes,JSON.stringify({kind:"testAmountNotes",id}));nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[next]);historyMs=performance.now()-h;
+  const f=performance.now();nx("COMMIT");flushMs=performance.now()-f;
+ }catch(e){try{nx("ROLLBACK");}catch{}throw e;}
+ revision=next;readerImages.set(adapter,occToken(revision));const commitMs=performance.now()-start;
+ return {revision,commitMs,calcMs,changeCount,mutationMs,historyMs,flushMs,patch:editPatch(id),history:historyInfo()};
+}
+function historyTestScope(scope){try{const x=JSON.parse(scope);if(x.kind==="testAmountNotes"&&(typeof x.id==="string"||typeof x.id==="number"))return x;}catch{}return null;}
+
+function openDb(full=false){
  native=new pool.OpfsSAHPoolDb(PATH,"w");native.exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-4096;");
  // Maintain original schema-5 foreign key enforcement behavior; domain routines
  // already check foreign_key_check. Schema 6 will explicitly review constraints.
- const counts=verify(native);native.exec("CREATE TABLE IF NOT EXISTS mfp_opfs_stage1_meta(id INTEGER PRIMARY KEY CHECK(id=1), revision TEXT NOT NULL); INSERT OR IGNORE INTO mfp_opfs_stage1_meta VALUES(1,lower(hex(randomblob(16))));");
- installSchema6();revision=one(native,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1").revision;adapter=compat(native);installAudit();if(no("SELECT COUNT(*) AS n FROM mfp_s6_dirty_month").n)tx(refreshDirtyMonths);return counts;
+ const counts=verify(native,full||one(native,"PRAGMA user_version").user_version===5);native.exec("CREATE TABLE IF NOT EXISTS mfp_opfs_stage1_meta(id INTEGER PRIMARY KEY CHECK(id=1), revision TEXT NOT NULL); INSERT OR IGNORE INTO mfp_opfs_stage1_meta VALUES(1,lower(hex(randomblob(16))));");
+ installSchema6();revision=one(native,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1").revision;adapter=compat(native);installAudit();if(no("SELECT COUNT(*) AS n FROM mfp_s6_dirty_month").n)tx(refreshDirtyMonths);installPerformanceIndexes();invalidActivityCache=null;return counts;
 }
-async function initializeStorage(){await init();if(native)return {connected:true,revision};if(!pool.getFileNames().includes(PATH))return {connected:false};progress("Open and validate existing test copy");try{return {connected:true,counts:openDb(),revision,schema:SCHEMA};}catch(e){closeDb();throw e;}}
+async function initializeStorage(){await init();if(native)return {connected:true,revision};if(!pool.getFileNames().includes(PATH))return {connected:false};progress("Open existing test copy (structural validation)");try{return {connected:true,counts:openDb(),revision,schema:SCHEMA};}catch(e){closeDb();throw e;}}
 async function importCopy(bytes){await init();if(native||pool.getFileNames().includes(PATH))throw Error("An OPFS test copy already exists. Export it first; this stage refuses overwrites.");
  // Stage under a unique name and validate before installing. The input file is
  // only read by the UI, never given a writable handle.
@@ -243,7 +303,7 @@ function commitWorkingCopy(mutator,description,afterContext,budgetEdit,skipBudge
  revision=next;readerImages.set(adapter,occToken(revision));
  return {revision,description,commitMs:performance.now()-start,calcMs,changeCount};
 }
-function verifyBudget(){if(!native)throw Error("No database");const counts=verify(native);const checks={};for(const [table,view] of [["mfp_monthly_activity","mfp_category_activity"],["mfp_monthly_balances","mfp_bucket_month"],["mfp_monthly_summary","mfp_budget_summary"]]){progress("Compare "+table+" with source view");const sql="SELECT (SELECT COUNT(*) FROM (SELECT * FROM "+table+" EXCEPT SELECT * FROM "+view+"))+(SELECT COUNT(*) FROM (SELECT * FROM "+view+" EXCEPT SELECT * FROM "+table+")) AS n";checks[table]=one(native,sql).n;}checks.account_balances=no("SELECT COUNT(*) AS n FROM accounts a LEFT JOIN mfp_s6_account_balance b ON b.account_id=a.entity_id LEFT JOIN (SELECT account_id,SUM(amount_milliunits) AS balance FROM transactions WHERE COALESCE(deleted,0)=0 GROUP BY account_id) t ON t.account_id=a.entity_id WHERE b.account_id IS NULL OR abs(b.balance-COALESCE(t.balance,0))>0.00001").n;return {counts,checks,revision,schema:SCHEMA};}
+function verifyBudget(){if(!native)throw Error("No database");const counts=verify(native);const checks={};for(const [table,view] of [["mfp_monthly_activity","mfp_category_activity"],["mfp_monthly_balances","mfp_bucket_month"],["mfp_monthly_summary","mfp_budget_summary"]]){progress("Compare "+table+" with source view");const sql="WITH expected AS MATERIALIZED (SELECT * FROM "+view+") SELECT (SELECT COUNT(*) FROM (SELECT * FROM "+table+" EXCEPT SELECT * FROM expected))+(SELECT COUNT(*) FROM (SELECT * FROM expected EXCEPT SELECT * FROM "+table+")) AS n";checks[table]=one(native,sql).n;}checks.account_balances=no("SELECT COUNT(*) AS n FROM accounts a LEFT JOIN mfp_s6_account_balance b ON b.account_id=a.entity_id LEFT JOIN (SELECT account_id,SUM(amount_milliunits) AS balance FROM transactions WHERE COALESCE(deleted,0)=0 GROUP BY account_id) t ON t.account_id=a.entity_id WHERE b.account_id IS NULL OR abs(b.balance-COALESCE(t.balance,0))>0.00001").n;return {counts,checks,revision,schema:SCHEMA};}
 /* Port of v278 domain SQL routines to persistent OPFS. All database operations run in the worker. */
 const window={MFPMemoryDiagnostics:null};
 /* Shared demo lookup tables. Replace with imported payee/category records when local database is ready. */
@@ -436,11 +496,15 @@ async function queryTransactionBlock(options={}){
 function invalidBudgetLineCondition(alias="l"){
  return `(${alias}.category_id IS NULL OR ${alias}.category_id='Category/__Split__' OR (${alias}.category_id NOT IN ('Category/__ImmediateIncome__','Category/__DeferredIncome__') AND NOT EXISTS(SELECT 1 FROM categories ic WHERE ic.entity_id=${alias}.category_id AND COALESCE(ic.deleted,0)=0)))`;
 }
+let invalidActivityCache=null;
 function readInvalidBudgetActivity(db,months){
  if(!months.length)return new Map();
- const end=months.slice().sort().at(-1)+"-01";
- const st=db.prepare("SELECT l.month,SUM(l.cents) activity,COUNT(DISTINCT l.transaction_id) count FROM mfp_budget_lines l WHERE l.month IS NOT NULL AND l.month<=? AND "+invalidBudgetLineCondition()+" GROUP BY l.month ORDER BY l.month");
- const data=[];try{st.bind([end]);while(st.step())data.push(st.getAsObject());}finally{st.free();}
+ if(!invalidActivityCache||invalidActivityCache.revision!==revision){
+  const st=db.prepare("SELECT l.month,SUM(l.cents) activity,COUNT(DISTINCT l.transaction_id) count FROM mfp_budget_lines l WHERE l.month IS NOT NULL AND "+invalidBudgetLineCondition()+" GROUP BY l.month ORDER BY l.month");
+  const data=[];try{while(st.step())data.push(st.getAsObject());}finally{st.free();}
+  invalidActivityCache={revision,data};
+ }
+ const data=invalidActivityCache.data;
  return new Map(months.map(m=>{const key=m+"-01",r=data.find(x=>x.month===key),beginning=data.reduce((sum,x)=>sum+(x.month<key?Number(x.activity)||0:0),0),activity=Number(r?.activity)||0;return [m,{beginning,budgeted:0,activity,ending:beginning+activity,count:Number(r?.count)||0}];}));
 }
 
@@ -450,6 +514,10 @@ async function queryGridBlock(options={}){
  const tables=new Set(q("SELECT name FROM sqlite_master WHERE type='table'").map(x=>x.name));
  const where=["COALESCE(t.deleted,0)=0","COALESCE(a.deleted,0)=0"],args=[];
  if(options.accountId!=null){where.push("t.account_id=?");args.push(options.accountId);}
+ if(options.editableOnly){
+  where.push("LOWER(COALESCE(t.cleared,'')) NOT LIKE '%reconciled%'","(t.target_account_id IS NULL OR t.target_account_id='')","(t.transfer_transaction_id IS NULL OR t.transfer_transaction_id='')","COALESCE(a.hidden,0)=0","NOT EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id)","NOT EXISTS(SELECT 1 FROM mfp_split_transfers x WHERE x.counterpart_id=t.entity_id)");
+  if(tables.has("mfp_closed_accounts"))where.push("NOT EXISTS(SELECT 1 FROM mfp_closed_accounts cl WHERE cl.account_id=a.entity_id)");
+ }
  if(options.accountIds?.length){where.push("t.account_id IN ("+options.accountIds.map(()=>"?").join(",")+")");args.push(...options.accountIds);}
  if(options.month&&options.month!=="all"){where.push("substr(t.txn_date,1,7)=?");args.push(options.month);}
  if(options.id!=null){where.push("t.entity_id=?");args.push(options.id);}
@@ -476,8 +544,8 @@ async function queryGridBlock(options={}){
  const ids=raw.map(x=>x.id),splitMap=new Map();
  if(ids.length&&tables.has("transaction_splits")){
  const splits=q("SELECT entity_id,parent_transaction_id,category_id,amount_milliunits FROM transaction_splits WHERE parent_transaction_id IN ("+ids.map(()=>"?").join(",")+")",ids);
- const categoryNames=new Map(q("SELECT c.entity_id,CASE WHEN g.name IS NOT NULL AND g.name<>c.name THEN g.name || ' → ' || c.name ELSE c.name END AS name FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id").map(x=>[x.entity_id,x.name]));
- const links=tables.has("mfp_split_transfers")?new Map(q("SELECT split_id,counterpart_id,target_account_id FROM mfp_split_transfers").map(x=>[x.split_id,x])):new Map();
+ const categoryNames=splits.length?new Map(q("SELECT c.entity_id,CASE WHEN g.name IS NOT NULL AND g.name<>c.name THEN g.name || ' → ' || c.name ELSE c.name END AS name FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id").map(x=>[x.entity_id,x.name])):new Map();
+ const links=splits.length&&tables.has("mfp_split_transfers")?new Map(q("SELECT split_id,counterpart_id,target_account_id FROM mfp_split_transfers WHERE split_id IN ("+splits.map(()=>"?").join(",")+")",splits.map(x=>x.entity_id)).map(x=>[x.split_id,x])):new Map();
  for(const x of splits){if(!splitMap.has(x.parent_transaction_id))splitMap.set(x.parent_transaction_id,[]);const link=links.get(x.entity_id);splitMap.get(x.parent_transaction_id).push({category:window.TransactionLookups.incomeCategory(x.category_id)||categoryNames.get(x.category_id)||"",amount:Number(x.amount_milliunits)||0,...(link?{type:"transfer",transferTo:accountNames.get(link.target_account_id),counterpartId:link.counterpart_id}:{})});}
  }
  const invalid=tables.has("mfp_invalid_categories")&&ids.length?new Map(q("SELECT transaction_id,label FROM mfp_invalid_categories WHERE transaction_id IN ("+ids.map(()=>"?").join(",")+")",ids).map(x=>[x.transaction_id,x.label])):new Map();
@@ -868,5 +936,5 @@ async function saveBudgetCategory(action,values,baseline){
  },action+" "+(values.name||values.id||""),null,null,false,{kind:"category",baseline,action,values});
 }
 
-const operations={historyInfo,undo:()=>moveHistory(false),redo:()=>moveHistory(true),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveAccount,saveBudgetOrder,saveBudgetCategory,saveOverspendingHandling};
+const operations={editTestTransaction,historyInfo,undo:()=>moveHistory(false),redo:()=>moveHistory(true),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveAccount,saveBudgetOrder,saveBudgetCategory,saveOverspendingHandling};
 self.onmessage=e=>{const {id,method,args=[]}=e.data;queue=queue.catch(()=>{}).then(async()=>{const start=performance.now();try{if(!Object.prototype.hasOwnProperty.call(operations,method))throw Error("Unsupported database operation: "+method);const value=await operations[method](...args);postMessage({id,ok:true,value,ms:performance.now()-start});}catch(e){postMessage({id,ok:false,error:e.message||String(e),code:e.code,ms:performance.now()-start});}});};
