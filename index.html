@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#173a59">
 <title>My Financial Project</title>
-<link rel="stylesheet" href="css/styles.css?v=20261203-259">
+<link rel="stylesheet" href="css/styles.css?v=20261203-260">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/styles/ag-grid.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/styles/ag-theme-quartz.css">
 <style>
@@ -89,7 +89,7 @@ body:has(#accountContent .budget-screen-grid)>header{display:none!important}
 <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/dist/ag-grid-community.min.js" defer></script>
 </head>
 <body>
-<header style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><h1 style="font-size:clamp(12px,4.1vw,19px);white-space:nowrap;flex:1;min-width:0;margin:0">My Financial Project <small style="font-size:10px;font-weight:normal;white-space:nowrap">v259 · <span id="appBuild">JS pending</span> · <span id="dbBuild">DB —</span></small></h1><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header><div id="transactionContext"><button id="back" type="button" aria-label="Back to Home" title="Back to Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button><span id="contextAccount"></span><span id="contextBalance"></span></div>
+<header style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><h1 style="font-size:clamp(12px,4.1vw,19px);white-space:nowrap;flex:1;min-width:0;margin:0">My Financial Project <small style="font-size:10px;font-weight:normal;white-space:nowrap">v260 · <span id="appBuild">JS pending</span> · <span id="dbBuild">DB —</span></small></h1><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header><div id="transactionContext"><button id="back" type="button" aria-label="Back to Home" title="Back to Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button><span id="contextAccount"></span><span id="contextBalance"></span></div>
 <main>
 <section id="home">
 
@@ -97,7 +97,7 @@ body:has(#accountContent .budget-screen-grid)>header{display:none!important}
 <button class="tile" data-page="Accounts"><span class="symbol">💼</span><strong>Accounts</strong><small>Balances &amp; registers</small></button>
 <button class="tile" data-page="Transactions"><span class="symbol">↔️</span><strong>Transactions</strong><small>Search &amp; manage</small></button>
 <button class="tile" data-page="Budget"><span class="symbol">📊</span><strong>Budget</strong><small>Categories &amp; balances</small></button>
-<button class="tile" data-page="Import"><span class="symbol">📥</span><strong>Import</strong><small>Empower &amp; YNAB</small></button>
+<button class="tile" data-page="Import"><span class="symbol">📥</span><strong>Transaction Import</strong><small>Empower CSV</small></button>
 <button class="tile" data-page="Reports"><span class="symbol">📅</span><strong>Reports</strong><small>Monthly summaries</small></button>
 <button class="tile" data-page="Settings"><span class="symbol">⚙️</span><strong>Settings</strong><small>Backups &amp; preferences</small></button>
 </div>
@@ -156,13 +156,13 @@ document.addEventListener("keydown",function(e){
 </main>
 
 <script src="js/transaction-lookups.js?v=20261129-67" defer></script>
-<script src="js/transaction-editor.js?v=20261203-259" defer></script>
-<script src="js/local-database-install.js?v=20261203-259" defer></script>
-<script src="js/onedrive-browser.js?v=20261203-259" defer></script>
-<script src="js/ynab4-import.js?v=20261203-259" defer></script>
-<script src="js/memory-diagnostics.js?v=20261203-259" defer></script>
-<script src="js/empower-import.js?v=20261203-259" defer></script>
-<script src="js/app.js?v=20261203-259" defer></script>
-<script src="js/budget-grid.js?v=20261203-259" defer></script>
+<script src="js/transaction-editor.js?v=20261203-260" defer></script>
+<script src="js/local-database-install.js?v=20261203-260" defer></script>
+<script src="js/onedrive-browser.js?v=20261203-260" defer></script>
+<script src="js/ynab4-import.js?v=20261203-260" defer></script>
+<script src="js/memory-diagnostics.js?v=20261203-260" defer></script>
+<script src="js/empower-import.js?v=20261203-260" defer></script>
+<script src="js/app.js?v=20261203-260" defer></script>
+<script src="js/budget-grid.js?v=20261203-260" defer></script>
 </body>
 </html>

@@ -146,15 +146,15 @@ async function configuredKeyForRecovery(){const key=await readLocal("backup-key"
 async function schemaVersion(bytes){const SQL=await sql(),db=new SQL.Database(new Uint8Array(bytes));try{return Number(db.exec("PRAGMA user_version")[0].values[0][0]);}finally{db.close();}}
 function schemaLabel(v){const el=document.getElementById("dbBuild");if(el)el.textContent="DB "+v;}
 function upgradeDialog(old){
-const d=document.createElement("dialog");d.style.cssText="width:min(92vw,460px);min-height:min(540px,85vh);max-height:85vh;overflow:auto;box-sizing:border-box;border:1px solid #173852;border-radius:12px;padding:18px;color:#173852;background:white";
+const d=document.createElement("dialog");d.className="mfp-upgrade-dialog";
 const h=document.createElement("h3");h.textContent="Database Upgrade Required";
 const p=document.createElement("p");p.textContent="Current database schema: "+(old||1)+" → New database schema: "+SCHEMA;
 const reason=document.createElement("p");reason.textContent="Reason: store immutable transaction import IDs and Empower import configuration.";
 const labels=["Prepare existing database for recovery","Upgrade database schema","Verify database integrity","Verify existing financial data","Preserve recovery copy and activate upgraded database"];
-const list=document.createElement("div"),rows=labels.map(label=>{const row=document.createElement("p");row.style.cssText="margin:8px 0;min-height:2.8em;line-height:1.4;font-weight:400";row.textContent="○ "+label;list.append(row);return row;});
+const list=document.createElement("div"),rows=labels.map(label=>{const row=document.createElement("p");row.className="mfp-upgrade-step";row.textContent="○ "+label;list.append(row);return row;});
 const note=document.createElement("p");note.textContent="Your original database will be preserved. Active undo/redo history will be cleared; the recovery copy retains it.";
-const status=document.createElement("p");status.style.minHeight="4.2em";status.setAttribute("role","status");status.setAttribute("aria-live","polite");
-const actions=document.createElement("div");actions.style.cssText="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap";
+const status=document.createElement("p");status.className="mfp-upgrade-status";status.setAttribute("role","status");status.setAttribute("aria-live","polite");
+const actions=document.createElement("div");actions.className="mfp-upgrade-actions";
 const cancel=document.createElement("button"),go=document.createElement("button");cancel.textContent="Cancel";go.textContent="Upgrade Database";go.className="editor-primary";cancel.className="editor-secondary";actions.append(cancel,go);d.append(h,p,reason,list,note,status,actions);document.body.append(d);
 let resolve;const consent=new Promise(r=>resolve=r);let started=false;function decline(){if(started)return;d.close();d.remove();resolve(false);}cancel.onclick=decline;d.addEventListener("cancel",e=>{e.preventDefault();decline();});go.onclick=()=>{started=true;cancel.disabled=go.disabled=true;status.textContent="Upgrading…";resolve(true);};d.showModal();go.focus();
 return {consent,step:async i=>{rows[i].textContent="✓ "+labels[i];rows[i].style.color="#18743a";await new Promise(r=>setTimeout(r,40));},finish:async error=>{h.textContent=error?"Database upgrade unsuccessful":"Database upgrade completed";status.textContent=error?"Upgrade stopped: "+error.message+". The upgrade did not replace your working database.":"Database schema "+SCHEMA+" is active. Your recovery copy has been preserved.";cancel.hidden=true;go.disabled=false;go.textContent="OK";await new Promise(r=>{go.onclick=()=>{d.close();d.remove();r();};go.focus();});}};

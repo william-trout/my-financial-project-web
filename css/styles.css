@@ -232,3 +232,16 @@ button.editor-primary:focus,button.action-primary:focus,button.add-transaction:f
 /* Match the gap above the selection panel to the gap below it. */
 #detail:has(.register-tools) #accountContent>.selection-panel{margin-top:8px}
 #detail:has(.register-tools) #pageText[hidden]{display:none!important;margin:0!important;padding:0!important;border:0!important}
+
+/* v260: compact, viewport-aware database upgrade; shared settings/import actions. */
+.mfp-upgrade-dialog{width:min(94vw,460px);max-height:calc(100dvh - 16px);overflow:auto;box-sizing:border-box;border:1px solid #173852;border-radius:10px;padding:10px 12px;color:#173852;background:white;font-size:14px;line-height:1.25}
+.mfp-upgrade-dialog h3{font-size:1.1rem;margin:0 0 5px;line-height:1.2}
+.mfp-upgrade-dialog p{margin:4px 0;line-height:1.25}
+.mfp-upgrade-dialog p.mfp-upgrade-step{margin:2px 0;min-height:0;font-weight:400;line-height:1.2}
+.mfp-upgrade-dialog .mfp-upgrade-status:empty{display:none}
+.mfp-upgrade-dialog .mfp-upgrade-actions,.mfp-import-dialog-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;margin-top:7px}
+.mfp-upgrade-dialog .mfp-upgrade-actions button,.mfp-import-dialog-actions button{min-height:40px;padding:7px 12px;border-radius:8px;font:inherit;font-weight:600;box-sizing:border-box}
+.mfp-settings-action{display:block;width:100%;min-height:44px;margin-top:8px;padding:10px 12px;border:1px solid #173852;border-radius:8px;background:#173852;color:white;font:inherit;font-size:16px;cursor:pointer}
+.mfp-import-dialog select,.mfp-import-dialog input:not([type=checkbox]){box-sizing:border-box;max-width:100%;min-width:0;padding:7px;border:1px solid #b9cbd8;border-radius:7px;font:inherit;color:#173852;background:white}
+.mfp-import-dialog-actions{position:sticky;bottom:0;background:white;padding:6px 0}
+@media(max-height:420px){.mfp-upgrade-dialog{padding:7px 10px;font-size:12px;max-height:calc(100dvh - 10px)}.mfp-upgrade-dialog h3{font-size:15px;margin-bottom:3px}.mfp-upgrade-dialog p{margin:3px 0}.mfp-upgrade-dialog p.mfp-upgrade-step{margin:1px 0}.mfp-upgrade-dialog .mfp-upgrade-actions{margin-top:4px}.mfp-upgrade-dialog .mfp-upgrade-actions button{min-height:34px;padding:5px 10px}}
