@@ -113,7 +113,7 @@ function addAmountCalculator(input){
  const tools=document.createElement("div");tools.className="amount-input-tools";wrap.before(tools);tools.append(wrap);
  const button=document.createElement("button");button.type="button";button.className="amount-calculator-button";button.setAttribute("aria-label","Open calculator for "+(input.getAttribute("aria-label")||"amount"));button.title="Calculator";button.textContent="▦";button.onclick=()=>openAmountCalculator(input);tools.append(button);bindAmountCalculator(input);
 }
-function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCancel,onDelete}){
+function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCancel,onDelete,onConflict}){
  const previousFocus=document.activeElement;
  const existing=document.getElementById("transaction-editor-overlay");if(existing)existing.remove();
  const overlay=document.createElement("div");overlay.className="editor-overlay";overlay.id="transaction-editor-overlay";
@@ -216,7 +216,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  const actions=document.createElement("div");actions.className="editor-actions";
  const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Cancel";cancel.className="editor-secondary";
  const save=document.createElement("button");save.type="submit";save.textContent="Save Transaction";save.className="editor-primary";
- if(onDelete&&transaction){const del=document.createElement('button');del.type='button';del.textContent='Delete';del.className='editor-secondary';del.onclick=async()=>{if(!confirm('Delete this transaction?'))return;del.disabled=save.disabled=cancel.disabled=true;try{await onDelete(transaction);close();}catch(e){error.textContent=e.message;}finally{del.disabled=save.disabled=cancel.disabled=false;}};actions.append(del);}actions.append(cancel,save);form.append(actions);
+ if(onDelete&&transaction){const del=document.createElement('button');del.type='button';del.textContent='Delete';del.className='editor-secondary';del.onclick=async()=>{if(!confirm('Delete this transaction?'))return;del.disabled=save.disabled=cancel.disabled=true;try{await onDelete(transaction);close();}catch(e){if(e.code==="MFP_OCC"&&onConflict){alert(e.message);close();await onConflict();}else error.textContent=e.message;}finally{del.disabled=save.disabled=cancel.disabled=false;}};actions.append(del);}actions.append(cancel,save);form.append(actions);
  function restoreFocus(){if(previousFocus?.isConnected)previousFocus.focus();}
  function close(){overlay.removeEventListener("keydown",onKey);window.closePrototypeModal(overlay);restoreFocus();}
  function onKey(e){if(e.defaultPrevented||e.isComposing)return;if(e.key==="Escape"){e.preventDefault();e.stopPropagation();if(!save.disabled){close();onCancel?.();}}else if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();e.stopPropagation();if(!save.disabled&&!e.repeat)form.requestSubmit(save);}else if(e.key==="Tab"){const items=[...dialog.querySelectorAll("input,select,textarea,button,[tabindex]")].filter(el=>!el.disabled&&el.tabIndex>=0&&el.getClientRects().length&&!el.closest("[hidden]"));const first=items[0],last=items.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}else if(e.key==="Enter"&&e.target.matches("input:not([type=checkbox])")&&!e.ctrlKey&&!e.metaKey){e.preventDefault();}}
@@ -248,7 +248,7 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
      if(dest){next.type="transfer";next.transferTo=dest.name;next.transferCategory=transferBudgetWrap.hidden?"":transferBudgetInput.value.trim();next.category="";if(!transferBudgetWrap.hidden&&!next.transferCategory){error.textContent="Choose a budget category for this cross-budget transfer.";return;}}
      
    }
-   save.disabled=cancel.disabled=true;try{await onSave(next,transaction);window.TransactionLookups.addPayee(next.payee);close();}catch(e){error.textContent=e.message;}finally{save.disabled=cancel.disabled=false;}
+   save.disabled=cancel.disabled=true;try{await onSave(next,transaction);window.TransactionLookups.addPayee(next.payee);close();}catch(e){if(e.code==="MFP_OCC"&&onConflict){alert(e.message);close();await onConflict();}else error.textContent=e.message;}finally{save.disabled=cancel.disabled=false;}
  };
  overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay,()=>{overlay.removeEventListener("keydown",onKey);restoreFocus();onCancel?.();});overlay.addEventListener("keydown",onKey);
  payee.focus();

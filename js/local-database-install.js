@@ -31,18 +31,119 @@ async function checkedStorage(){
  const release=holdStorageGuard();
  try{return await syncStorageCore();}finally{release();}
 }
-async function ensureStorageWritable(generation=externalGeneration){
- const config=await storageConfig();storageMode=config.mode;
- if(config.mode==="browser")return;
- if(generation!==externalGeneration)throw Error("The shared database was refreshed. Review the updated data and retry.");
- const pulled=await checkedStorage();
- if(pulled){changedExternal();throw Error("The shared database changed. The newer copy was loaded; review it and retry your edit.");}
- if(storageBlocked)throw Error("Editing blocked until the shared database is synchronized: "+storageBlocked);
- if(generation!==externalGeneration)throw Error("The shared database was refreshed. Review the updated data and retry.");
+
+// Each editor retains the database image from which its displayed values were read.
+// The target image for comparison is the fresh external read, not an IndexedDB assumption.
+let verifiedTargetBytes=null;
+const readerImages=new WeakMap();
+const occToken=bytes=>bytes?{bytes}:null;
+const conflict=message=>Object.assign(Error(message||"Another session changed these records. Current values have been refreshed. Review them and enter your changes again."),{code:"MFP_OCC"});
+function occRows(db,table,where="",args=[]){
+ if(!db.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='"+table+"'").length)return [];
+ const st=db.prepare("SELECT * FROM "+table+(where?" WHERE "+where:""));
+ try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}
 }
-function guardedWrite(fn){
+function stableRows(rows){return rows.map(row=>JSON.stringify(Object.keys(row).sort().map(k=>[k,row[k]]))).sort();}
+function occSelect(db,table,col,ids){
+ const keys=[...new Set(ids.filter(x=>x!==null&&x!==undefined).map(String))];
+ const out=[];for(let i=0;i<keys.length;i+=500){const part=keys.slice(i,i+500);out.push(...occRows(db,table,col+" IN ("+part.map(()=>"?").join(",")+")",part));}return out;
+}
+function occSignature(db,scope){
+ const groups=[],add=(label,rows)=>{groups.push([label,stableRows(rows)]);return rows;};
+ const lookup=(table,ids)=>add(table,occSelect(db,table,"entity_id",ids));
+ const catalog=()=>{add("categories",occRows(db,"categories"));add("category_groups",occRows(db,"category_groups"));};
+ if(scope.kind==="transaction"){
+  const ids=new Set((scope.ids||[]).map(String));let tx=[],splits=[],links=[];
+  // Traverse both sides of transfers and the complete parent split, not just the displayed row.
+  for(let pass=0;pass<12;pass++){
+   const size=ids.size;tx=occSelect(db,"transactions","entity_id",[...ids]);
+   for(const t of tx)if(t.transfer_transaction_id!=null)ids.add(String(t.transfer_transaction_id));
+   const incoming=occSelect(db,"mfp_split_transfers","counterpart_id",[...ids]);
+   for(const line of occSelect(db,"transaction_splits","entity_id",incoming.map(x=>x.split_id)))ids.add(String(line.parent_transaction_id));
+   splits=occSelect(db,"transaction_splits","parent_transaction_id",[...ids]);
+   links=occSelect(db,"mfp_split_transfers","split_id",splits.map(x=>x.entity_id));
+   for(const link of links)ids.add(String(link.counterpart_id));
+   if(ids.size===size)break;
+   if(pass===11)throw Error("Transfer relationship too complex to validate safely.");
+  }
+  add("transactions",tx);add("splits",splits);add("split_links",links);
+  add("notes",occSelect(db,"mfp_transaction_notes","transaction_id",[...ids]));
+  add("invalid_categories",occSelect(db,"mfp_invalid_categories","transaction_id",[...ids]));
+  const accountIds=tx.flatMap(t=>[t.account_id,t.target_account_id]).concat(links.map(l=>l.target_account_id));
+  const named=occSelect(db,"accounts","name",scope.accountNames||[]);
+  accountIds.push(...named.map(a=>a.entity_id));
+  lookup("accounts",accountIds);add("closed",occSelect(db,"mfp_closed_accounts","account_id",accountIds));
+  const payeeIds=tx.map(t=>t.payee_id);lookup("payees",payeeIds);
+  const cats=lookup("categories",tx.map(t=>t.category_id).concat(splits.map(s=>s.category_id)));
+  lookup("category_groups",cats.map(c=>c.group_id));
+  if(scope.categoryNames?.length){const names=new Set(scope.categoryNames.filter(Boolean));const gs=occRows(db,"category_groups"),gm=new Map(gs.map(g=>[String(g.entity_id),g.name]));const matches=occRows(db,"categories").filter(c=>names.has(c.name)||names.has((gm.get(String(c.group_id))||"")+" → "+c.name));add("selected_categories",matches);add("selected_category_groups",occSelect(db,"category_groups","entity_id",matches.map(c=>c.group_id)));}
+ }else if(scope.kind==="account"){
+  const ids=scope.ids||[];lookup("accounts",ids);add("closed",occSelect(db,"mfp_closed_accounts","account_id",ids));
+  if(scope.name)add("name",occRows(db,"accounts","lower(name)=lower(?)",[scope.name]));
+ }else if(scope.kind==="category"){
+  const vals=scope.values,group=scope.action.endsWith("Group"),ids=[vals.id].filter(x=>x!=null);
+  const rows=lookup(group?"category_groups":"categories",ids);
+  const parents=[vals.groupId,...(group?[]:rows.map(r=>r.group_id))];add("parent_groups",occSelect(db,"category_groups","entity_id",parents));
+  if(group&&scope.action==="deleteGroup")add("children",occSelect(db,"categories","group_id",ids));
+ }else if(scope.kind==="catalog"){
+  catalog();add("order",occRows(db,"mfp_category_order"));
+ }else if(scope.kind==="budget"){
+  const cat=lookup("categories",[scope.categoryId]);lookup("category_groups",cat.map(x=>x.group_id));
+  const st=db.prepare("SELECT COALESCE(SUM(a.budgeted_cents),0) AS budgeted,COALESCE(MAX(a.handling),'AffectsBuffer') AS handling FROM mfp_category_allocations a WHERE a.month=? AND a.category_id=?");
+  try{st.bind([scope.month+"-01",scope.categoryId]);st.step();const value=st.getAsObject();groups.push(["allocation",Number(value.budgeted)||0,String(value.handling||"AffectsBuffer")]);}finally{st.free();}
+ }else if(scope.kind==="copy"){
+  catalog();const months=scope.months||[];
+  const budgets=add("monthly_budgets",occRows(db,"monthly_budgets","substr(month,1,7) IN ("+months.map(()=>"?").join(",")+")",months));
+  add("allocations",occSelect(db,"monthly_allocations","monthly_budget_id",budgets.map(x=>x.entity_id)));
+ }else if(scope.kind==="import"){
+  add("config",occRows(db,"mfp_import_configuration"));add("accounts",occRows(db,"accounts"));add("closed",occRows(db,"mfp_closed_accounts"));
+ }else if(scope.kind==="all"){
+  throw Error("Whole-file scope must use a byte comparison.");
+ }else throw Error("Unrecognized concurrency scope.");
+ return JSON.stringify(groups);
+}
+const sameBytes=(a,b)=>{if(!a||!b)return false;const x=a instanceof Uint8Array?a:new Uint8Array(a),y=b instanceof Uint8Array?b:new Uint8Array(b);return x.length===y.length&&!x.some((v,i)=>v!==y[i]);};
+async function validateOptimistic(scope,target){
+ if(!scope)return;
+ if(!target)throw conflict("The target database is unavailable. Reopen the form and retry.");
+ if(scope.kind==="validated"){
+  if(typeof scope.validate!=="function")throw Error("Missing preview validation.");
+  const SQL=await sql(),db=new SQL.Database(new Uint8Array(target));try{scope.validate(db);}finally{db.close();}return;
+ }
+ if(scope.kind==="history"){const journal=await readLocal(JOURNAL);if(journal?.revision!==scope.revision)throw conflict("Undo/redo history changed. Reopen the history menu.");return;}
+ if(!scope.baseline?.bytes)throw conflict("Original record values are unavailable. Reopen the form and retry.");
+ if(scope.kind!=="budget"&&sameBytes(scope.baseline.bytes,target))return;
+ if(scope.kind==="all")throw conflict("The database changed. Refresh this operation and retry.");
+ const SQL=await sql(),a=new SQL.Database(new Uint8Array(scope.baseline.bytes)),b=new SQL.Database(new Uint8Array(target));
+ try{
+  if(scope.kind==="budget"&&scope.expected!==undefined){
+   const parsed=JSON.parse(occSignature(b,scope)),prior=JSON.parse(occSignature(a,scope));
+   const actual=parsed.find(x=>x[0]==="allocation"),expected=prior.find(x=>x[0]==="allocation");
+   if(actual[1]!==scope.expected||scope.handling!==undefined&&actual[2]!==scope.handling||JSON.stringify(parsed.slice(0,-1))!==JSON.stringify(prior.slice(0,-1)))throw conflict();
+  }else if(occSignature(a,scope)!==occSignature(b,scope))throw conflict();
+ }finally{a.close();b.close();}
+}
+async function captureConcurrency(){const db=await getBlockReader();return db?readerImages.get(db):null;}
+async function assertTargetUnchanged(){
+ const config=await storageConfig();if(config.mode==="browser")return;
+ if(!verifiedTargetBytes)throw Error("Target database was not validated before saving.");
+ let latest;try{latest=await readExternal(config);}catch(e){storageBlocked=e.message;await storageStatus();throw e;}
+ if(!sameBytes(latest.bytes,verifiedTargetBytes)){const pulled=await checkedStorage();if(pulled)changedExternal();throw conflict("The target database changed while preparing this save. Nothing was committed; review the current values and retry.");}
+}
+
+async function ensureStorageWritable(generation=externalGeneration,scope=null){
+ const config=await storageConfig();storageMode=config.mode;
+ if(config.mode==="browser"){if(scope)await validateOptimistic(scope,(await journalSnapshot()).bytes);return;}
+ if(!scope&&generation!==externalGeneration)throw conflict();
+ const pulled=await checkedStorage();
+ if(pulled)changedExternal();
+ if(storageBlocked)throw Error("Editing blocked until the shared database is synchronized: "+storageBlocked);
+ if(!scope&&(pulled||generation!==externalGeneration))throw conflict();
+ if(scope){if(!verifiedTargetBytes)throw Error("The current target database could not be verified.");await validateOptimistic(scope,verifiedTargetBytes);}
+}
+function guardedWrite(fn,scope=null){
  const generation=externalGeneration;
- return queued(async()=>{await ensureStorageWritable(generation);return fn();});
+ return queued(async()=>{const release=storageMode==="browser"?()=>{}:holdStorageGuard();try{await ensureStorageWritable(generation,scope);return await fn();}finally{release();}});
 }
 
 async function digest(bytes){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new Uint8Array(bytes))),b=>b.toString(16).padStart(2,"0")).join("");}
@@ -93,6 +194,7 @@ async function installStorageCopy(bytes,name,version,config){
  tx.oncomplete=()=>{idb.close();ok();};tx.onabort=()=>{idb.close();bad(tx.error||Error("Could not install working copy"));};});
 }
 async function syncStorageCore(){
+ verifiedTargetBytes=null;
  const config=await storageConfig();storageMode=config.mode;if(config.mode==="browser"){storageBlocked="";await storageStatus("");return false;}
  const snap=await journalSnapshot();if(!snap.bytes){storageBlocked="No internal working copy.";await storageStatus();return false;}
  storageBusy=true;storageBlocked="";
@@ -100,6 +202,7 @@ async function syncStorageCore(){
   const external=await readExternal(config),externalHash=await digest(external.bytes),localHash=await digest(snap.bytes);
   const pending=snap.journal.revision!==config.syncedRevision;
   if(externalHash===localHash){
+   verifiedTargetBytes=external.bytes;
    if(pending||config.baseHash!==localHash)await writeLocal(STORAGE_CONFIG,{...config,baseHash:localHash,syncedRevision:snap.journal.revision,savedAt:new Date().toISOString()});
    return false;
   }
@@ -108,7 +211,7 @@ async function syncStorageCore(){
    await inspect(external.bytes);const schema=await schemaVersion(external.bytes);if(schema!==SCHEMA)throw Error("External database schema differs. Open it explicitly in Load Budget.");
    await ensureDailyBackup();
    await installStorageCopy(external.bytes,external.name||config.name,external.name||config.name,{...config,name:external.name||config.name,baseHash:externalHash});
-   closeBlockReader();
+   closeBlockReader();verifiedTargetBytes=external.bytes;
    externalGeneration++;storageMessage="Newer external copy loaded; local undo history reset.";
    return true;
   }
@@ -116,6 +219,7 @@ async function syncStorageCore(){
   await writeExternal(config,new Uint8Array(snap.bytes),external);
   const verified=await readExternal(config);
   if(await digest(verified.bytes)!==localHash)throw Error("External save could not be verified. Internal changes retained.");
+  verifiedTargetBytes=verified.bytes;
   await writeLocal(STORAGE_CONFIG,{...config,baseHash:localHash,syncedRevision:snap.journal.revision,savedAt:new Date().toISOString()});
   return false;
  }catch(e){storageBlocked=storageMessage=e.message||String(e);return false;}
@@ -205,7 +309,7 @@ async function exportInstalledDatabase(){
  const name=filename+"-"+stamp+"-v"+currentAppVersion()+".sqlite";
  const blob=new Blob([bytes],{type:"application/x-sqlite3"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);return name;
 }
-async function putFile(bytes,filename,version=filename,browserLoad=false){return queued(async()=>{const config=await storageConfig();if(browserLoad){const snap=await journalSnapshot();if(config.mode!=="browser"&&snap.journal.revision!==config.syncedRevision)throw Error("Synchronize pending external changes before loading another budget.");await installStorageCopy(bytes,filename,version,{mode:"browser"});sessionStorage.removeItem("mfp-storage-selection");storageBlocked="";externalGeneration++;await storageStatus("");return;}if(config.mode!=="browser"){const pulled=await checkedStorage();if(pulled){changedExternal();throw Error("External budget changed. Review the new copy before restoring.");}if(storageBlocked)throw Error("Resolve external synchronization before restoring: "+storageBlocked);filename=config.name;}const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite");tx.objectStore(STORE).put(bytes,KEY);tx.objectStore(STORE).put(filename,"source-filename");tx.objectStore(STORE).put(version,"source-version");tx.objectStore(STORE).put({revision:crypto.randomUUID(),undo:[],redo:[]},"undo-journal");tx.objectStore(STORE).put(new Date().toISOString(),LAST_SAVED);tx.oncomplete=()=>{db.close();scheduleStorageSync();resolve();};tx.onerror=()=>{db.close();reject(tx.error);};});});}
+async function putFile(bytes,filename,version=filename,browserLoad=false,baseline=null){return queued(async()=>{const config=await storageConfig();if(browserLoad){const snap=await journalSnapshot();if(config.mode!=="browser"&&snap.journal.revision!==config.syncedRevision)throw Error("Synchronize pending external changes before loading another budget.");await installStorageCopy(bytes,filename,version,{mode:"browser"});sessionStorage.removeItem("mfp-storage-selection");storageBlocked="";externalGeneration++;await storageStatus("");return;}if(config.mode!=="browser"){await ensureStorageWritable(externalGeneration,{kind:"all",baseline});await assertTargetUnchanged();filename=config.name;}else if(baseline?.bytes)await validateOptimistic({kind:"all",baseline},(await journalSnapshot()).bytes);const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite");tx.objectStore(STORE).put(bytes,KEY);tx.objectStore(STORE).put(filename,"source-filename");tx.objectStore(STORE).put(version,"source-version");tx.objectStore(STORE).put({revision:crypto.randomUUID(),undo:[],redo:[]},"undo-journal");tx.objectStore(STORE).put(new Date().toISOString(),LAST_SAVED);tx.oncomplete=()=>{db.close();scheduleStorageSync();resolve();};tx.onerror=()=>{db.close();reject(tx.error);};});});}
 async function getVersion(){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE),r=tx.objectStore(STORE).get("source-version");r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error);tx.oncomplete=()=>db.close();});}
 let engine;
 function sql(){if(!engine)engine=new Promise((resolve,reject)=>{if(window.initSqlJs)return window.initSqlJs({locateFile:f=>"https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.13.0/"+f}).then(resolve,reject);const s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.13.0/sql-wasm.js";s.onload=()=>window.initSqlJs({locateFile:f=>"https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.13.0/"+f}).then(resolve,reject);s.onerror=()=>reject(Error("Could not load SQLite engine"));document.head.append(s);});return engine;}
@@ -217,14 +321,14 @@ function queued(fn){const task=writeQueue.then(()=>navigator.locks?navigator.loc
 async function journalSnapshot(){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE),os=tx.objectStore(STORE),b=os.get(KEY),j=os.get(JOURNAL),n=os.get("source-filename");tx.oncomplete=()=>{db.close();resolve({bytes:b.result,filename:n.result,journal:j.result||{revision:null,undo:[],redo:[]}});};tx.onabort=()=>{db.close();reject(tx.error);};});}
 function delta(a,b){const pages=[];for(let i=0;i<Math.max(a.length,b.length);i+=PAGE){const x=a.slice(i,i+PAGE),y=b.slice(i,i+PAGE);if(x.length!==y.length||x.some((v,k)=>v!==y[k]))pages.push({offset:i,before:x,after:y});}return {beforeLength:a.length,afterLength:b.length,pages};}
 function applyDelta(bytes,entry,forward){const out=new Uint8Array(forward?entry.afterLength:entry.beforeLength);out.set(bytes.subarray(0,out.length));for(const p of entry.pages){const part=forward?p.after:p.before;if(part.length)out.set(part,p.offset);}return out;}
-async function persistJournal(snapshot,next,journal,upgrade=false){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite"),os=tx.objectStore(STORE),b=os.get(KEY),j=os.get(JOURNAL),n=os.get("source-filename");let conflict=false;function check(){if([b,j,n].some(r=>r.readyState!=="done"))return;const current=new Uint8Array(b.result||[]),prior=new Uint8Array(snapshot.bytes||[]);if(n.result!==snapshot.filename||(j.result?.revision||null)!==snapshot.journal.revision||current.length!==prior.length||current.some((v,i)=>v!==prior[i])){conflict=true;tx.abort();return;}if(upgrade){os.put({bytes:snapshot.bytes,filename:snapshot.filename,journal:snapshot.journal,created:new Date().toISOString()},'schema-recovery:'+snapshot.filename+':S'+String(upgrade).padStart(3,'0'));os.put(snapshot.filename+'-S'+String(SCHEMA).padStart(3,'0'),'source-version');}os.put(next,KEY);os.put(journal,JOURNAL);os.put(new Date().toISOString(),LAST_SAVED);}b.onsuccess=j.onsuccess=n.onsuccess=check;tx.oncomplete=()=>{db.close();scheduleStorageSync();resolve();};tx.onabort=()=>{db.close();reject(Error(conflict?"Budget changed in another tab; retry.":tx.error?.message||"Save aborted"));};});}
+async function persistJournal(snapshot,next,journal,upgrade=false){if(storageMode!=="browser"&&!sameBytes(snapshot.bytes,verifiedTargetBytes))throw conflict("The internal copy no longer matches the verified target. Refresh and retry.");await assertTargetUnchanged();const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite"),os=tx.objectStore(STORE),b=os.get(KEY),j=os.get(JOURNAL),n=os.get("source-filename");let conflict=false;function check(){if([b,j,n].some(r=>r.readyState!=="done"))return;const current=new Uint8Array(b.result||[]),prior=new Uint8Array(snapshot.bytes||[]);if(n.result!==snapshot.filename||(j.result?.revision||null)!==snapshot.journal.revision||current.length!==prior.length||current.some((v,i)=>v!==prior[i])){conflict=true;tx.abort();return;}if(upgrade){os.put({bytes:snapshot.bytes,filename:snapshot.filename,journal:snapshot.journal,created:new Date().toISOString()},'schema-recovery:'+snapshot.filename+':S'+String(upgrade).padStart(3,'0'));os.put(snapshot.filename+'-S'+String(SCHEMA).padStart(3,'0'),'source-version');}os.put(next,KEY);os.put(journal,JOURNAL);os.put(new Date().toISOString(),LAST_SAVED);}b.onsuccess=j.onsuccess=n.onsuccess=check;tx.oncomplete=()=>{db.close();closeBlockReader();scheduleStorageSync();resolve();};tx.onabort=()=>{db.close();reject(Error(conflict?"Budget changed in another tab; retry.":tx.error?.message||"Save aborted"));};});}
 function context(){return window.MFPCaptureUndoContext?.()||null;}
 function changedExternal(){window.dispatchEvent(new CustomEvent("mfp-database-installed",{detail:{externalStorage:true}}));window.dispatchEvent(new Event("mfp-undo-changed"));}
 function changed(ctx){window.dispatchEvent(new CustomEvent("mfp-database-installed",{detail:{undoContext:ctx}}));window.dispatchEvent(new Event("mfp-undo-changed"));}
-function commitWorkingCopy(mutator,description="Modify budget",afterContext=null,budgetEdit=null,skipBudgetRefresh=false){return guardedWrite(async()=>{await ensureDailyBackup();const snapshot=await journalSnapshot();if(!snapshot.bytes)throw Error("No installed database");if(await schemaVersion(snapshot.bytes)!==SCHEMA)throw Error("Database schema upgrade required");const original=new Uint8Array(snapshot.bytes),beforeContext=context(),SQL=await sql(),db=new SQL.Database(original);let next,budgetResult;try{db.run("BEGIN");const result=mutator(db);if(result?.then)throw Error("Database mutator must be synchronous");if(budgetEdit)refreshBudgetAssignment(db,budgetEdit);else if(!skipBudgetRefresh)refreshBudgetCache(db);budgetResult=budgetEdit?readBudgetWindow(db,budgetEdit.months):null;db.run("COMMIT");next=db.export();}finally{db.close();}const patch=delta(original,next);if(!patch.pages.length)return budgetResult;await inspect(next);const entry={...patch,description:String(description),time:new Date().toISOString(),beforeContext,afterContext:afterContext||context()};const journal={revision:crypto.randomUUID(),undo:[...snapshot.journal.undo,entry].slice(-LIMIT),redo:[]};await persistJournal(snapshot,next,journal);if(budgetEdit){window.dispatchEvent(new Event("mfp-undo-changed"));return budgetResult;}if(skipBudgetRefresh){window.dispatchEvent(new Event("mfp-undo-changed"));return budgetResult;}changed(null);});}
-function moveHistory(forward,count=1){const currentContext=context();return guardedWrite(async()=>{await ensureDailyBackup();const snapshot=await journalSnapshot();if(!snapshot.bytes)throw Error("No installed budget");if(await schemaVersion(snapshot.bytes)!==SCHEMA)throw Error("Database schema upgrade required");const undo=[...snapshot.journal.undo],redo=[...snapshot.journal.redo],from=forward?redo:undo,to=forward?undo:redo;if(!Number.isInteger(count)||count<1||count>from.length)throw Error("No such history operation");let next=new Uint8Array(snapshot.bytes),ctx;for(let i=0;i<count;i++){const entry=from.pop();next=applyDelta(next,entry,forward);to.push(entry);ctx=forward?entry.afterContext:entry.beforeContext;}await inspect(next);await persistJournal(snapshot,next,{revision:crypto.randomUUID(),undo,redo});changed(currentContext||ctx);});}
-function clearHistory(){return guardedWrite(async()=>{const snapshot=await journalSnapshot();if(!snapshot.bytes)throw Error("No installed budget");await persistJournal(snapshot,snapshot.bytes,{revision:crypto.randomUUID(),undo:[],redo:[]});});}
-async function historyInfo(){const j=await readLocal(JOURNAL)||{undo:[],redo:[]};const brief=e=>({description:e.description,time:e.time});return {undo:j.undo.map(brief).reverse(),redo:j.redo.map(brief).reverse()};}
+function commitWorkingCopy(mutator,description="Modify budget",afterContext=null,budgetEdit=null,skipBudgetRefresh=false,scope=null){return guardedWrite(async()=>{await ensureDailyBackup();const snapshot=await journalSnapshot();if(!snapshot.bytes)throw Error("No installed database");if(await schemaVersion(snapshot.bytes)!==SCHEMA)throw Error("Database schema upgrade required");const original=new Uint8Array(snapshot.bytes),beforeContext=context(),SQL=await sql(),db=new SQL.Database(original);let next,budgetResult;try{db.run("BEGIN");const result=mutator(db);if(result?.then)throw Error("Database mutator must be synchronous");if(budgetEdit)refreshBudgetAssignment(db,budgetEdit);else if(!skipBudgetRefresh)refreshBudgetCache(db);budgetResult=budgetEdit?readBudgetWindow(db,budgetEdit.months):null;db.run("COMMIT");next=db.export();}finally{db.close();}const patch=delta(original,next);if(!patch.pages.length)return budgetResult;await inspect(next);const entry={...patch,description:String(description),time:new Date().toISOString(),beforeContext,afterContext:afterContext||context()};const journal={revision:crypto.randomUUID(),undo:[...snapshot.journal.undo,entry].slice(-LIMIT),redo:[]};await persistJournal(snapshot,next,journal);if(budgetEdit){window.dispatchEvent(new Event("mfp-undo-changed"));return budgetResult;}if(skipBudgetRefresh){window.dispatchEvent(new Event("mfp-undo-changed"));return budgetResult;}changed(null);},scope);}
+function moveHistory(forward,count=1,revision=null){const currentContext=context();return guardedWrite(async()=>{await ensureDailyBackup();const snapshot=await journalSnapshot();if(!snapshot.bytes)throw Error("No installed budget");if(await schemaVersion(snapshot.bytes)!==SCHEMA)throw Error("Database schema upgrade required");const undo=[...snapshot.journal.undo],redo=[...snapshot.journal.redo],from=forward?redo:undo,to=forward?undo:redo;if(!Number.isInteger(count)||count<1||count>from.length)throw Error("No such history operation");let next=new Uint8Array(snapshot.bytes),ctx;for(let i=0;i<count;i++){const entry=from.pop();next=applyDelta(next,entry,forward);to.push(entry);ctx=forward?entry.afterContext:entry.beforeContext;}await inspect(next);await persistJournal(snapshot,next,{revision:crypto.randomUUID(),undo,redo});changed(currentContext||ctx);},revision?{kind:"history",revision,baseline:{bytes:true}}:null);}
+function clearHistory(revision=null){return guardedWrite(async()=>{const snapshot=await journalSnapshot();if(!snapshot.bytes)throw Error("No installed budget");await persistJournal(snapshot,snapshot.bytes,{revision:crypto.randomUUID(),undo:[],redo:[]});},revision?{kind:"history",revision,baseline:{bytes:true}}:null);}
+async function historyInfo(){const j=await readLocal(JOURNAL)||{undo:[],redo:[]};const brief=e=>({description:e.description,time:e.time});return {revision:j.revision,undo:j.undo.map(brief).reverse(),redo:j.redo.map(brief).reverse()};}
 async function historyDetails(forward,count){const snapshot=await journalSnapshot(),entries=forward?snapshot.journal.redo:snapshot.journal.undo;if(!snapshot.bytes||count<1||count>entries.length)throw Error("History entry unavailable");let bytes=new Uint8Array(snapshot.bytes),prior;for(let i=0;i<count;i++){prior=bytes;bytes=applyDelta(bytes,entries[entries.length-1-i],forward);}const SQL=await sql();function rows(data){const db=new SQL.Database(data);try{const result=db.exec("SELECT t.entity_id,a.name AS account,p.name AS payee,t.txn_date,t.amount_milliunits,t.cleared,t.accepted,t.category_id,t.deleted FROM transactions t LEFT JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id");return new Map((result[0]?.values||[]).map(row=>[row[0],row.slice(1)]));}finally{db.close();}}const before=rows(prior),after=rows(bytes),changes=[];for(const id of new Set([...before.keys(),...after.keys()])){const a=before.get(id),b=after.get(id);if(JSON.stringify(a)===JSON.stringify(b))continue;const fmt=r=>r? [r[0],r[1],r[2],(Number(r[3])/1000).toFixed(2),r[4],r[5]?"Approved":"Not approved",r[6]?"Category ID: "+r[6]:"No category",r[7]?"Deleted":""].filter(Boolean).join(" · "):"Not present";changes.push("Before: "+fmt(a)+"\nAfter: "+fmt(b));}return {count:changes.length,changes:changes.slice(0,100)};}
 
 function showDatabaseStatus(status,counts,filename,version){if(!status)return;status.style.whiteSpace="pre-line";status.replaceChildren();for(const [label,value] of [["Current budget:",filename||"Unknown"],["Current version:",version||filename||"Unknown"],["Storage location:","Checking…"],["Last saved:","Checking…"],["Verified:",counts.accounts+" accounts, "+counts.transactions+" transactions"]]){const group=document.createElement("div");group.style.marginBottom="12px";const title=document.createElement("strong");title.textContent=label;const body=document.createElement("div");body.style.fontWeight="400";body.textContent=value;if(label==="Storage location:")body.id="mfp-load-storage";if(label==="Last saved:")body.id="mfp-load-last-saved";group.append(title,body);status.append(group); }storageStatus().catch(console.error); }
@@ -280,7 +384,7 @@ function backupPanel(panel){
  const options=document.createElement("div");options.hidden=true;options.style.cssText="margin-top:12px";const external=document.createElement("button");external.type="button";external.textContent="Choose external backup file";external.style.cssText="display:block;width:100%;min-height:44px;padding:10px;border:1px solid #173852;border-radius:8px;background:#173852;color:white;font-size:16px";const list=document.createElement("div");const externalLabel=document.createElement("h4");externalLabel.textContent="Restore from phone or cloud storage";options.append(externalLabel,external,list);panel.append(options);
  restore.onclick=()=>run(async()=>{options.hidden=!options.hidden;if(options.hidden)return;list.replaceChildren();const name=await getFilename();const entries=name?await readLocal("daily:"+name)||[]:[];const label=document.createElement("h4");label.textContent="Automatic daily backups";list.append(label);const hint=document.createElement("p");hint.textContent=entries.length?"Select a saved daily backup for this budget to restore it. Up to seven are kept.":"No automatic backups saved for this budget yet.";list.append(hint);for(const entry of entries){const b=document.createElement("button");b.type="button";b.style.cssText="display:block;width:100%;margin:12px 0;padding:12px;text-align:left;overflow-wrap:anywhere;border:1px solid #173852;border-radius:8px;background:#eef4f8;color:#173852;font-size:14px";b.textContent="Restore daily backup — "+entry.day+"\n"+entry.name;b.style.whiteSpace="pre-line";b.onclick=()=>run(async()=>restoreFile(entry.blob,entry.name,await recoveryKey()));list.append(b);}});
  external.onclick=()=>{try{restorePassword=password.value?pass():null;status.textContent="Choose an encrypted backup file…";beginFileSelection("restore");window.dispatchEvent(new Event("mfp-keep-settings"));restorePicker.value="";restorePicker.click();}catch(e){status.textContent=e.message;}};
- async function restoreFile(file,name,p){window.dispatchEvent(new Event("mfp-keep-settings"));status.textContent="Decrypting and verifying "+name+"…";await new Promise(resolve=>setTimeout(resolve,50));let result;try{result=await decryptBackup(file,p);}catch(e){if(e.message!=="Incorrect password or damaged backup")throw e;const old=prompt("This backup could not be opened with the saved password. Enter its original password, or cancel.");if(old===null){status.textContent="Restore cancelled.";return;}result=await decryptBackup(file,old);}const counts=await inspect(result.data);if(!confirm("Replace local working budget with backup containing "+counts.transactions+" transactions?")){status.textContent="Restore cancelled.";return;}await loadRecords(result.data);await ensureDailyBackup();await putFile(result.data,result.filename,name);window.dispatchEvent(new Event("mfp-database-installed"));showDatabaseStatus(document.getElementById("mfp-budget-status"),counts,await getFilename(),name);status.textContent="Backup restored from "+name+".";options.hidden=true;alert("Encrypted backup restored successfully.\n\nBackup file: "+name+"\nBudget: "+result.filename+"\nVerified: "+counts.accounts+" accounts, "+counts.transactions+" transactions.\n\nThe Load Budget panel now shows the restored backup filename as Current version.");}
+ async function restoreFile(file,name,p){const baseline=occToken(await getFile());window.dispatchEvent(new Event("mfp-keep-settings"));status.textContent="Decrypting and verifying "+name+"…";await new Promise(resolve=>setTimeout(resolve,50));let result;try{result=await decryptBackup(file,p);}catch(e){if(e.message!=="Incorrect password or damaged backup")throw e;const old=prompt("This backup could not be opened with the saved password. Enter its original password, or cancel.");if(old===null){status.textContent="Restore cancelled.";return;}result=await decryptBackup(file,old);}const counts=await inspect(result.data);if(!confirm("Replace local working budget with backup containing "+counts.transactions+" transactions?")){status.textContent="Restore cancelled.";return;}await loadRecords(result.data);await ensureDailyBackup();await putFile(result.data,result.filename,name,false,baseline);window.dispatchEvent(new Event("mfp-database-installed"));showDatabaseStatus(document.getElementById("mfp-budget-status"),counts,await getFilename(),name);status.textContent="Backup restored from "+name+".";options.hidden=true;alert("Encrypted backup restored successfully.\n\nBackup file: "+name+"\nBudget: "+result.filename+"\nVerified: "+counts.accounts+" accounts, "+counts.transactions+" transactions.\n\nThe Load Budget panel now shows the restored backup filename as Current version.");}
  const selectedBackup=()=>{const file=restorePicker.files?.[0];if(!file)return;restorePicker.value="";const p=restorePassword;restorePassword=null;run(async()=>restoreFile(file,file.name,p||await configuredKey())).finally(()=>{finishFileSelection();});};restorePicker.oncancel=()=>{finishFileSelection();status.textContent="Backup selection canceled.";};restorePicker.oninput=null;restorePicker.onchange=selectedBackup;
 }
 let picker;let selectedFile=null;let installing=false;
@@ -385,7 +489,7 @@ async function upgradeSchema(){return queued(async()=>{const snapshot=await jour
 const popup=upgradeDialog(old);if(!await popup.consent){await fallbackToCompatibleRelease(old);return null;}try{const before=await inspect(snapshot.bytes);await popup.step(0);const SQL=await sql(),db=new SQL.Database(new Uint8Array(snapshot.bytes));let next;try{db.run("BEGIN");db.run("CREATE TABLE IF NOT EXISTS schema_upgrade_history (schema_version INTEGER PRIMARY KEY, previous_schema INTEGER, app_version INTEGER NOT NULL, js_version INTEGER NOT NULL, upgraded_at TEXT NOT NULL, database_id TEXT NOT NULL, previous_database_id TEXT, description TEXT NOT NULL, verification TEXT NOT NULL)");if(old===3){const id=db.exec("SELECT database_id FROM schema_upgrade_history WHERE schema_version=3")[0].values[0][0];db.run(SCHEMA4_SQL);refreshBudgetCache(db);db.run("INSERT INTO schema_upgrade_history VALUES (4,3,195,195,?,?,?,?,?)",[new Date().toISOString(),crypto.randomUUID(),id,"Persistent monthly budget calculations; provisional reconciliation","Integrity and source table comparison"]);}const id=db.exec("SELECT database_id FROM schema_upgrade_history WHERE schema_version=4")[0].values[0][0];db.run(SCHEMA5_SQL);db.run("INSERT INTO schema_upgrade_history VALUES (5,4,259,259,?,?,?,?,?)",[new Date().toISOString(),crypto.randomUUID(),id,"Transaction import IDs and configuration","Integrity and original-column comparison"]);db.run("PRAGMA user_version=5");db.run("COMMIT");next=db.export();}finally{db.close();}
 await popup.step(1);const after=await inspect(next);await popup.step(2);if(JSON.stringify(before)!==JSON.stringify(after))throw Error("Upgrade changed record counts");
 const a=new SQL.Database(new Uint8Array(snapshot.bytes)),b=new SQL.Database(next);try{for(const [name] of a.exec("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")[0].values){const quote=x=>'"'+x.replace(/"/g,'""')+'"';const cols=a.exec("PRAGMA table_info("+quote(name)+")")[0].values.map(r=>quote(r[1]));const q='SELECT '+cols.join(",")+' FROM '+quote(name);if(name==="schema_upgrade_history"){if(JSON.stringify(a.exec(q))!==JSON.stringify(b.exec(q+" WHERE schema_version<="+old)))throw Error("Upgrade changed prior history");continue;}if(JSON.stringify(a.exec(q))!==JSON.stringify(b.exec(q)))throw Error("Upgrade changed "+name);}}finally{a.close();b.close();}
-await popup.step(3);await persistJournal(snapshot,next,{revision:crypto.randomUUID(),undo:[],redo:[]},old);schemaLabel(SCHEMA);await popup.step(4);await popup.finish();return next;}catch(error){await popup.finish(error);await fallbackToCompatibleRelease(old);throw error;}});}
+await popup.step(3);await ensureStorageWritable(externalGeneration,{kind:"all",baseline:occToken(snapshot.bytes)});await persistJournal(snapshot,next,{revision:crypto.randomUUID(),undo:[],redo:[]},old);schemaLabel(SCHEMA);await popup.step(4);await popup.finish();return next;}catch(error){await popup.finish(error);await fallbackToCompatibleRelease(old);throw error;}});}
 
 async function loadRecords(candidate,options={}){const saved=candidate||await upgradeSchema();if(!saved)return null;const SQL=await sql();const db=new SQL.Database(new Uint8Array(saved));try{
 const rows=q=>{const st=db.prepare(q),out=[];try{while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
@@ -429,7 +533,7 @@ if(options.metadataOnly){
  return {payeeNames:[...new Set(payees.values())].filter(Boolean),
  categoryNames:[...new Set(categories.values())],
  visibleCategoryNames:[...categoryVisible],
- accounts:accounts.map(a=>({id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:Math.round((Number(byBalance.get(a.id))||0)*100)/100,rawBalance:Number(byBalance.get(a.id))||0})),
+ accounts:accounts.map(a=>({_occ:occToken(saved),id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:Math.round((Number(byBalance.get(a.id))||0)*100)/100,rawBalance:Number(byBalance.get(a.id))||0})),
  transactions:[]};
 }
 
@@ -447,7 +551,7 @@ let blockReader=null,blockReaderPending=null;
 function closeBlockReader(){if(blockReader){blockReader.close();blockReader=null;}blockReaderPending=null;}
 async function getBlockReader(){
  if(blockReader)return blockReader;
- if(!blockReaderPending)blockReaderPending=(async()=>{const saved=await getFile();if(!saved)return null;const SQL=await sql();const db=new SQL.Database(new Uint8Array(saved));blockReader=db;return db;})().finally(()=>{blockReaderPending=null;});
+ if(!blockReaderPending)blockReaderPending=(async()=>{const saved=await getFile();if(!saved)return null;const SQL=await sql();const db=new SQL.Database(new Uint8Array(saved));readerImages.set(db,occToken(saved));blockReader=db;return db;})().finally(()=>{blockReaderPending=null;});
  return blockReaderPending;
 }
 window.addEventListener("mfp-database-installed",closeBlockReader);
@@ -507,7 +611,7 @@ async function queryGridBlock(options={}){
  const order=({"date-asc":"t.txn_date ASC","date-desc":"t.txn_date DESC","amount-asc":"t.amount_milliunits ASC","amount-desc":"t.amount_milliunits DESC","payee-asc":"p.name COLLATE NOCASE ASC","payee-desc":"p.name COLLATE NOCASE DESC"})[options.sort]||"t.txn_date DESC";
  const from=" FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=t.category_id LEFT JOIN category_groups cg ON cg.entity_id=c.group_id WHERE "+where.join(" AND ");
  const total=q("SELECT COUNT(*) AS n"+from,args)[0]?.n||0;
- if(options.idsOnly)return {ids:q("SELECT t.entity_id AS id"+from+" ORDER BY "+order+",t.entity_id",args).map(x=>String(x.id)),total};
+ if(options.idsOnly)return {_occ:readerImages.get(db),ids:q("SELECT t.entity_id AS id"+from+" ORDER BY "+order+",t.entity_id",args).map(x=>String(x.id)),total};
  const limit=Math.max(1,Math.min(100,Number(options.limit)||100)),offset=Math.max(0,Number(options.offset)||0);
  const notesTable=tables.has("mfp_transaction_notes");
  const raw=q("SELECT t.entity_id AS id,t.account_id,t.category_id,t.txn_date AS date,t.amount_milliunits AS amount,t.cleared,t.accepted,t.target_account_id,t.transfer_transaction_id AS transferId,a.name AS account,a.on_budget AS onBudget,p.name AS payee,"+(notesTable?"(SELECT n.notes FROM mfp_transaction_notes n WHERE n.transaction_id=t.entity_id)":"NULL")+" AS notes,c.name AS category,CASE WHEN cg.name IS NOT NULL AND cg.name<>c.name THEN cg.name || ' → ' || c.name ELSE c.name END AS fullCategory"+from+" ORDER BY "+order+",t.entity_id LIMIT ? OFFSET ?",[...args,limit,offset]);
@@ -521,8 +625,8 @@ async function queryGridBlock(options={}){
  }
  const invalid=tables.has("mfp_invalid_categories")&&ids.length?new Map(q("SELECT transaction_id,label FROM mfp_invalid_categories WHERE transaction_id IN ("+ids.map(()=>"?").join(",")+")",ids).map(x=>[x.transaction_id,x.label])):new Map();
  const counterpartParents=tables.has("mfp_split_transfers")&&ids.length?new Map(q("SELECT m.counterpart_id AS id,s.parent_transaction_id AS parentId FROM mfp_split_transfers m JOIN transaction_splits s ON s.entity_id=m.split_id WHERE m.counterpart_id IN ("+ids.map(()=>"?").join(",")+")",ids).map(x=>[String(x.id),x.parentId])):new Map();
- const rows=raw.map(x=>({splitCounterpart:counterpartParents.has(String(x.id)),splitParentId:counterpartParents.get(String(x.id))||null,id:x.id,account_id:x.account_id,account:x.account,date:x.date,notes:x.notes||"",payee:x.payee||"",category:invalid.get(x.id)||window.TransactionLookups.incomeCategory(x.category_id)||x.fullCategory||"",amount:Number(x.amount)||0,approved:Number(x.accepted)===1,cleared:/^(cleared|reconciled)$/i.test(String(x.cleared||"")),reconciled:/reconciled/i.test(String(x.cleared||"")),transferId:x.transferId,transferTo:accountNames.get(x.target_account_id)||null,type:x.target_account_id?"transfer":undefined,splits:splitMap.get(x.id)||undefined}));
- return {rows,total};
+ const rows=raw.map(x=>({_occ:readerImages.get(db),splitCounterpart:counterpartParents.has(String(x.id)),splitParentId:counterpartParents.get(String(x.id))||null,id:x.id,account_id:x.account_id,account:x.account,date:x.date,notes:x.notes||"",payee:x.payee||"",category:invalid.get(x.id)||window.TransactionLookups.incomeCategory(x.category_id)||x.fullCategory||"",amount:Number(x.amount)||0,approved:Number(x.accepted)===1,cleared:/^(cleared|reconciled)$/i.test(String(x.cleared||"")),reconciled:/reconciled/i.test(String(x.cleared||"")),transferId:x.transferId,transferTo:accountNames.get(x.target_account_id)||null,type:x.target_account_id?"transfer":undefined,splits:splitMap.get(x.id)||undefined}));
+ return {rows,total,_occ:readerImages.get(db)};
 }
 // Resolve linked transfers without relying on the full transaction array.
 async function locateTransaction(id,options={}){
@@ -546,7 +650,7 @@ async function locateTransaction(id,options={}){
  return row;
  }finally{db.close();}
 }
-function ordinaryTransaction(next,old,remove=false){if(remove)return deleteSelectedTransactions([old.id]);return commitWorkingCopy(db=>{
+function ordinaryTransaction(next,old,remove=false,baseline=null){if(remove)return deleteSelectedTransactions([old.id],old._occ||baseline);return commitWorkingCopy(db=>{
 const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
 const cols=t=>q("PRAGMA table_info("+t+")");
 const insert=(t,d)=>{const keys=Object.keys(d).filter(k=>cols(t).some(c=>c.name===k));db.run("INSERT INTO "+t+" ("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>d[k]));};
@@ -646,8 +750,8 @@ const d={account_id:acct.entity_id,payee_id:p.entity_id,category_id:category,amo
 const txId=row?old.id:id("transactions");if(row){const keys=Object.keys(d);db.run("UPDATE transactions SET "+keys.map(k=>k+"=?").join(",")+" WHERE entity_id=?",[...keys.map(k=>d[k]),old.id]);}else insert("transactions",{...d,entity_id:txId,deleted:0,target_account_id:null});
 if(invalidLabel){db.run("CREATE TABLE IF NOT EXISTS mfp_invalid_categories (transaction_id PRIMARY KEY,label TEXT NOT NULL)");db.run("INSERT OR REPLACE INTO mfp_invalid_categories VALUES (?,?)",[txId,invalidLabel]);}else if(q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_invalid_categories'").length)db.run("DELETE FROM mfp_invalid_categories WHERE transaction_id=?",[txId]);
 saveNotes(txId);if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");
-},(remove?"Delete transaction: ":old?"Edit transaction: ":"Add transaction: ")+(next?.payee||old?.payee||""),context());}
-function changeSelectedTransactionCategory(ids,category){
+},(remove?"Delete transaction: ":old?"Edit transaction: ":"Add transaction: ")+(next?.payee||old?.payee||""),context(),null,false,{kind:"transaction",baseline:old?old._occ:baseline,ids:old?[old.id]:[],accountNames:[next?.account,next?.transferTo,...(next?.splits||[]).map(s=>s.transferTo)].filter(Boolean),categoryNames:[next?.category,next?.transferCategory,...(next?.splits||[]).map(s=>s.category)].filter(Boolean)});}
+function changeSelectedTransactionCategory(ids,category,baseline){
  if(!Array.isArray(ids)||!ids.length)throw Error("Select transactions first.");
  return commitWorkingCopy(db=>{
  const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
@@ -661,9 +765,9 @@ function changeSelectedTransactionCategory(ids,category){
   if(q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[id]).length)throw Error("Split categories must be edited in the transaction editor.");
   db.run("UPDATE transactions SET category_id=? WHERE entity_id=?",[matches[0].entity_id,id]);
  }
- },"Change category for "+ids.length+" transaction(s)");
+ },"Change category for "+ids.length+" transaction(s)",null,null,false,{kind:"transaction",baseline,ids,categoryNames:[category]});
 }
-function moveSelectedTransactions(ids,destination){
+function moveSelectedTransactions(ids,destination,baseline){
  if(!Array.isArray(ids)||!ids.length)throw Error("Select transactions first.");
  return commitWorkingCopy(db=>{
  const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
@@ -675,15 +779,15 @@ function moveSelectedTransactions(ids,destination){
   if(t.target_account_id||t.transfer_transaction_id||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[id]).length)throw Error("Transfers and splits must be moved in the transaction editor.");
   db.run("UPDATE transactions SET account_id=? WHERE entity_id=?",[target.entity_id,id]);
  }
- },"Move "+ids.length+" transaction(s) to "+destination);
+ },"Move "+ids.length+" transaction(s) to "+destination,null,null,false,{kind:"transaction",baseline,ids,accountNames:[destination]});
 }
-function setSelectedTransactionStatus(ids,field,value){
+function setSelectedTransactionStatus(ids,field,value,baseline){
  if(!Array.isArray(ids)||!ids.length)throw Error("Select at least one transaction.");
  const bank={uncleared:"Uncleared",cleared:"Cleared",reconciled:"Reconciled"};
  if(!((field==="bank"&&Object.hasOwn(bank,value))||(field==="approval"&&["approved","unapproved"].includes(value))))throw Error("Invalid status.");
- return commitWorkingCopy(db=>{const q=db.prepare("SELECT entity_id FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0");try{for(const id of new Set(ids)){q.bind([id]);if(!q.step())throw Error("Selected transaction no longer exists: "+id);q.reset();if(field==="bank")db.run("UPDATE transactions SET cleared=? WHERE entity_id=?",[bank[value],id]);else db.run("UPDATE transactions SET accepted=? WHERE entity_id=?",[Number(value==="approved"),id]);}}finally{q.free();}}, "Set "+ids.length+" transaction(s) "+value,context());
+ return commitWorkingCopy(db=>{const q=db.prepare("SELECT entity_id FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0");try{for(const id of new Set(ids)){q.bind([id]);if(!q.step())throw Error("Selected transaction no longer exists: "+id);q.reset();if(field==="bank")db.run("UPDATE transactions SET cleared=? WHERE entity_id=?",[bank[value],id]);else db.run("UPDATE transactions SET accepted=? WHERE entity_id=?",[Number(value==="approved"),id]);}}finally{q.free();}}, "Set "+ids.length+" transaction(s) "+value,context(),null,false,{kind:"transaction",baseline,ids});
 }
-function deleteSelectedTransactions(ids){return commitWorkingCopy(db=>{
+function deleteSelectedTransactions(ids,baseline){return commitWorkingCopy(db=>{
 const protectedReconciled=row=>/reconciled/i.test(row.cleared||"")&&(row.amount_milliunits==null||Number(row.amount_milliunits)!==0);
 if(!Array.isArray(ids)||!ids.length)throw Error("Select at least one transaction.");
 const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
@@ -745,18 +849,18 @@ for(const [parentId,delta] of adjustments){
 for(const splitId of removedSplits){db.run("DELETE FROM mfp_split_transfers WHERE split_id=?",[splitId]);db.run("DELETE FROM transaction_splits WHERE entity_id=?",[splitId]);}
 for(const id of checked){db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[id]);if(q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[id]).length){if(hasSplitLinks)db.run("DELETE FROM mfp_split_transfers WHERE split_id IN (SELECT entity_id FROM transaction_splits WHERE parent_transaction_id=?)",[id]);db.run("DELETE FROM transaction_splits WHERE parent_transaction_id=?",[id]);}}
 if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");
-},"Delete "+ids.length+" selected transaction(s)");}
-async function repairOrphanSplitTransfers(){const bytes=await getFile();if(!bytes)return;const SQL=await sql(),db=new SQL.Database(new Uint8Array(bytes));const query="SELECT m.counterpart_id FROM mfp_split_transfers m JOIN transaction_splits s ON s.entity_id=m.split_id JOIN transactions p ON p.entity_id=s.parent_transaction_id JOIN transactions t ON t.entity_id=m.counterpart_id WHERE COALESCE(p.deleted,0)=1 AND COALESCE(t.deleted,0)=0 AND t.account_id=m.target_account_id AND t.target_account_id=p.account_id AND ROUND((t.amount_milliunits+s.amount_milliunits)*100)=0 AND lower(COALESCE(t.cleared,'')) NOT LIKE '%reconciled%'";let ids=[];try{if(db.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_split_transfers'").length)ids=db.exec(query)[0]?.values.flat()||[];}finally{db.close();}if(!ids.length){alert("No matching orphaned split transfers found.");return;}if(!confirm("Repair "+ids.length+" orphaned receiving split transfer(s) whose original transaction was deleted? This can be undone."))return;await commitWorkingCopy(db=>{const current=db.exec(query)[0]?.values.flat()||[];if(JSON.stringify(current.sort())!==JSON.stringify(ids.sort()))throw Error("Repair candidates changed; retry.");for(const id of ids)db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[id]);},"Repair orphaned split transfers");alert("Repaired "+ids.length+" orphaned split transfer(s).");}
+},"Delete "+ids.length+" selected transaction(s)",null,null,false,{kind:"transaction",baseline,ids});}
+async function repairOrphanSplitTransfers(){const bytes=await getFile();if(!bytes)return;const SQL=await sql(),db=new SQL.Database(new Uint8Array(bytes));const query="SELECT m.counterpart_id FROM mfp_split_transfers m JOIN transaction_splits s ON s.entity_id=m.split_id JOIN transactions p ON p.entity_id=s.parent_transaction_id JOIN transactions t ON t.entity_id=m.counterpart_id WHERE COALESCE(p.deleted,0)=1 AND COALESCE(t.deleted,0)=0 AND t.account_id=m.target_account_id AND t.target_account_id=p.account_id AND ROUND((t.amount_milliunits+s.amount_milliunits)*100)=0 AND lower(COALESCE(t.cleared,'')) NOT LIKE '%reconciled%'";let ids=[];try{if(db.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_split_transfers'").length)ids=db.exec(query)[0]?.values.flat()||[];}finally{db.close();}if(!ids.length){alert("No matching orphaned split transfers found.");return;}if(!confirm("Repair "+ids.length+" orphaned receiving split transfer(s) whose original transaction was deleted? This can be undone."))return;await commitWorkingCopy(db=>{const current=db.exec(query)[0]?.values.flat()||[];if(JSON.stringify(current.sort())!==JSON.stringify(ids.sort()))throw Error("Repair candidates changed; retry.");for(const id of ids)db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[id]);},"Repair orphaned split transfers",null,null,false,{kind:"transaction",baseline:occToken(bytes),ids});alert("Repaired "+ids.length+" orphaned split transfer(s).");}
 async function getTransactionForEdit(id){
  const found=await queryGridBlock({id,limit:1});const row=found.rows[0];if(!row)throw Error("Transaction no longer exists.");
  if(row.splitCounterpart&&row.splitParentId){const parent=await queryGridBlock({id:row.splitParentId,limit:1});if(!parent.rows.length)throw Error("Original split transaction no longer exists.");return parent.rows[0];}
  return row;
 }
-function saveAccount(account,values){return commitWorkingCopy(db=>{const name=values.name.trim();if(!name)throw Error("Account name is required");const query=(sql,args)=>{const st=db.prepare(sql);try{st.bind(args);const rows=[];while(st.step())rows.push(st.getAsObject());return rows;}finally{st.free();}};if(query("SELECT entity_id FROM accounts WHERE lower(name)=lower(?) AND COALESCE(deleted,0)=0",[name]).some(r=>r.entity_id!==account?.id))throw Error("Another account already has that name.");let noteColumn=["note","notes","memo"].find(n=>query("PRAGMA table_info(accounts)",[]).some(c=>c.name===n));if(!noteColumn){db.run("ALTER TABLE accounts ADD COLUMN note TEXT");noteColumn="note";}if(account){const current=query("SELECT * FROM accounts WHERE entity_id=? AND COALESCE(deleted,0)=0",[account.id])[0];if(!current)throw Error("Account no longer exists");
+function saveAccount(account,values,baseline){return commitWorkingCopy(db=>{const name=values.name.trim();if(!name)throw Error("Account name is required");const query=(sql,args)=>{const st=db.prepare(sql);try{st.bind(args);const rows=[];while(st.step())rows.push(st.getAsObject());return rows;}finally{st.free();}};if(query("SELECT entity_id FROM accounts WHERE lower(name)=lower(?) AND COALESCE(deleted,0)=0",[name]).some(r=>r.entity_id!==account?.id))throw Error("Another account already has that name.");let noteColumn=["note","notes","memo"].find(n=>query("PRAGMA table_info(accounts)",[]).some(c=>c.name===n));if(!noteColumn){db.run("ALTER TABLE accounts ADD COLUMN note TEXT");noteColumn="note";}if(account){const current=query("SELECT * FROM accounts WHERE entity_id=? AND COALESCE(deleted,0)=0",[account.id])[0];if(!current)throw Error("Account no longer exists");
 db.run("CREATE TABLE IF NOT EXISTS mfp_closed_accounts (account_id TEXT PRIMARY KEY)");
 const wasClosed=query("SELECT 1 FROM mfp_closed_accounts WHERE account_id=?",[account.id]).length>0||!!current.hidden;
 if(values.closed&&!wasClosed){const balance=query("SELECT COALESCE(SUM(amount_milliunits),0) AS balance FROM transactions WHERE account_id=? AND COALESCE(deleted,0)=0",[account.id])[0].balance;if(Math.round(Number(balance)*100)!==0)throw Error("An account can only be closed when its balance is exactly $0.00.");db.run("INSERT INTO mfp_closed_accounts(account_id) VALUES (?)",[account.id]);}
-if(!values.closed&&wasClosed){db.run("DELETE FROM mfp_closed_accounts WHERE account_id=?",[account.id]);db.run("UPDATE accounts SET hidden=0 WHERE entity_id=?",[account.id]);}if((!!current.on_budget!==values.onBudget||String(current.account_type||"other").toLowerCase()!==values.type)&&query("SELECT 1 FROM transactions WHERE COALESCE(deleted,0)=0 AND (account_id=? OR target_account_id=?) LIMIT 1",[account.id,account.id]).length)throw Error("Account type and budget status cannot be changed for an account with transactions.");db.run("UPDATE accounts SET name=?,account_type=?,on_budget=? WHERE entity_id=?",[name,String(current.account_type||"other").toLowerCase()===values.type?current.account_type:values.type,Number(values.onBudget),account.id]);db.run("UPDATE accounts SET "+noteColumn+"=? WHERE entity_id=?",[values.note||"",account.id]);}else{if(values.closed)throw Error("Create the account first, then close it.");if(values.balance!==0)throw Error("Use a zero beginning balance for now; opening balance transactions will be enabled with transaction maintenance.");const columns=query("PRAGMA table_info(accounts)",[]);const idColumn=columns.find(c=>c.name==="entity_id");const id=/INT/i.test(idColumn?.type||"")?query("SELECT COALESCE(MAX(entity_id),0)+1 AS id FROM accounts",[])[0].id:crypto.randomUUID();const data={entity_id:id,name,account_type:values.type,on_budget:Number(values.onBudget),deleted:0,hidden:0,[noteColumn]:values.note||""};const keys=Object.keys(data).filter(k=>columns.some(c=>c.name===k));db.run("INSERT INTO accounts ("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>data[k]));}const check=query("PRAGMA foreign_key_check",[]);if(check.length)throw Error("Foreign key validation failed; no changes saved.");},account?"Edit account: "+account.name:"Add account: "+values.name,{...context(),screen:"Accounts"});}
+if(!values.closed&&wasClosed){db.run("DELETE FROM mfp_closed_accounts WHERE account_id=?",[account.id]);db.run("UPDATE accounts SET hidden=0 WHERE entity_id=?",[account.id]);}if((!!current.on_budget!==values.onBudget||String(current.account_type||"other").toLowerCase()!==values.type)&&query("SELECT 1 FROM transactions WHERE COALESCE(deleted,0)=0 AND (account_id=? OR target_account_id=?) LIMIT 1",[account.id,account.id]).length)throw Error("Account type and budget status cannot be changed for an account with transactions.");db.run("UPDATE accounts SET name=?,account_type=?,on_budget=? WHERE entity_id=?",[name,String(current.account_type||"other").toLowerCase()===values.type?current.account_type:values.type,Number(values.onBudget),account.id]);db.run("UPDATE accounts SET "+noteColumn+"=? WHERE entity_id=?",[values.note||"",account.id]);}else{if(values.closed)throw Error("Create the account first, then close it.");if(values.balance!==0)throw Error("Use a zero beginning balance for now; opening balance transactions will be enabled with transaction maintenance.");const columns=query("PRAGMA table_info(accounts)",[]);const idColumn=columns.find(c=>c.name==="entity_id");const id=/INT/i.test(idColumn?.type||"")?query("SELECT COALESCE(MAX(entity_id),0)+1 AS id FROM accounts",[])[0].id:crypto.randomUUID();const data={entity_id:id,name,account_type:values.type,on_budget:Number(values.onBudget),deleted:0,hidden:0,[noteColumn]:values.note||""};const keys=Object.keys(data).filter(k=>columns.some(c=>c.name===k));db.run("INSERT INTO accounts ("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>data[k]));}const check=query("PRAGMA foreign_key_check",[]);if(check.length)throw Error("Foreign key validation failed; no changes saved.");},account?"Edit account: "+account.name:"Add account: "+values.name,{...context(),screen:"Accounts"},null,false,{kind:"account",baseline:account?account._occ:baseline,ids:account?[account.id]:[],name:values.name});}
 async function loadCategoryCatalog(){
  const bytes=await getFile();if(!bytes)return null;
  const SQL=await sql(),db=new SQL.Database(new Uint8Array(bytes));
@@ -781,7 +885,7 @@ async function loadCategoryCatalog(){
   const income=x=>/^(income|inflow)/i.test(x.name||"");
   groups.sort((a,b)=>Number(!income(a))-Number(!income(b))||(order.get(a.id)??a.position)-(order.get(b.id)??b.position));
   categories.sort((a,b)=>(order.get(a.id)??a.position)-(order.get(b.id)??b.position));
-  return {groups,categories};
+  return {groups,categories,_occ:occToken(bytes)};
  }finally{db.close();}
 }
 async function loadBudgetWindow(months){
@@ -794,7 +898,7 @@ async function loadBudgetWindow(months){
  const maps=new Map(months.map(m=>[m,new Map()]));
  for(const row of read("SELECT month,category_id,beginning,budgeted,activity,ending,handling FROM mfp_monthly_balances WHERE month IN ("+marks+")",args))maps.get(row.month.slice(0,7)).set(String(row.category_id),row);
  const summaries=new Map(read("SELECT * FROM mfp_monthly_summary WHERE month IN ("+marks+")",args).map(row=>[row.month.slice(0,7),row]));
- return {monthMaps:months.map(m=>maps.get(m)),summaries,invalidActivity:readInvalidBudgetActivity(db,months)};
+ return {monthMaps:months.map(m=>maps.get(m)),summaries,invalidActivity:readInvalidBudgetActivity(db,months),_occ:occToken(bytes)};
  }finally{db.close();}
 }
 async function loadBudgetMonth(month){
@@ -834,21 +938,22 @@ function readBudgetWindow(db,months){
  return {monthMaps:months.map(m=>maps.get(m)),summaries:new Map(read("SELECT * FROM mfp_monthly_summary WHERE month IN ("+marks+")",args).map(row=>[row.month.slice(0,7),row]))};
 }
 let budgetWorker=null,budgetWorkerId=0;const budgetWorkerPending=new Map();
-function budgetWorkerRequest(request){return guardedWrite(async()=>{const result=await budgetWorkerRequestInternal(request);scheduleStorageSync();return result;});}
+function budgetWorkerRequest(request,scope){return guardedWrite(async()=>{if(storageMode==="browser"){const result=await budgetWorkerRequestInternal(request);closeBlockReader();scheduleStorageSync();return result;}const snapshot=await journalSnapshot();const prepared=await budgetWorkerRequestInternal({...request,prepareOnly:true});if(!prepared?.prepared)throw Error("Budget worker did not return a validated working copy.");if(prepared.next){if(prepared.revision!==snapshot.journal.revision)throw conflict("The budget changed while preparing the edit.");await inspect(prepared.next);await persistJournal(snapshot,prepared.next,{revision:crypto.randomUUID(),undo:[...snapshot.journal.undo,prepared.entry].slice(-LIMIT),redo:[]});}closeBlockReader();return prepared.result;},scope);}
 function budgetWorkerRequestInternal(request){
- if(!budgetWorker){budgetWorker=new Worker("js/budget-worker.js?v=20261204-271");budgetWorker.onmessage=e=>{const {id,result,error}=e.data,p=budgetWorkerPending.get(id);if(!p)return;budgetWorkerPending.delete(id);error?p.reject(Error(error)):p.resolve(result);};budgetWorker.onerror=e=>{for(const p of budgetWorkerPending.values())p.reject(Error("Budget worker failed: "+e.message));budgetWorkerPending.clear();budgetWorker.terminate();budgetWorker=null;};}
+ if(!budgetWorker){budgetWorker=new Worker("js/budget-worker.js?v=20261204-273");budgetWorker.onmessage=e=>{const {id,result,error}=e.data,p=budgetWorkerPending.get(id);if(!p)return;budgetWorkerPending.delete(id);error?p.reject(Error(error)):p.resolve(result);};budgetWorker.onerror=e=>{for(const p of budgetWorkerPending.values())p.reject(Error("Budget worker failed: "+e.message));budgetWorkerPending.clear();budgetWorker.terminate();budgetWorker=null;};}
  return new Promise((resolve,reject)=>{const id=++budgetWorkerId;budgetWorkerPending.set(id,{resolve,reject});budgetWorker.postMessage({id,request:{...request,context:context()}});});
 }
-function budgetWorkerSave(month,categoryId,amount,months){return budgetWorkerRequest({month,categoryId,amount,months});}
-async function copyBudgetForward(month){
- const result=await budgetWorkerRequest({operation:"copyForward",month});
+function budgetWorkerSave(month,categoryId,amount,months,scope){return budgetWorkerRequest({month,categoryId,amount,months},scope);}
+async function copyBudgetForward(month,baseline){
+ const [y,m]=month.split("-").map(Number),next=new Date(Date.UTC(y,m,1)).toISOString().slice(0,7);
+ const result=await budgetWorkerRequest({operation:"copyForward",month},{kind:"copy",baseline,months:[month,next]});
  if(result.copied)window.dispatchEvent(new Event("mfp-undo-changed"));
  return result;
 }
-async function saveBudgetAssignment(month,categoryId,amount,months=[month]){
+async function saveBudgetAssignment(month,categoryId,amount,months=[month],baseline,expected,handling){
  if(!/^\d{4}-\d{2}$/.test(month)||!Number.isFinite(amount))throw Error("Invalid budget assignment");
  // Daily backups are scheduled on app open, not on each budget keystroke.
- const result=await budgetWorkerSave(month,categoryId,amount,months);
+ const result=await budgetWorkerSave(month,categoryId,amount,months,{kind:"budget",baseline,month,categoryId,expected,handling});
  window.dispatchEvent(new Event("mfp-undo-changed"));
  return result;
 }
@@ -868,7 +973,7 @@ async function loadBudgetActivityTransactions(month,categoryIds=null,income=fals
  const sql="SELECT l.transaction_id AS id,t.txn_date AS date,a.name AS account,COALESCE(p.name,'') AS payee,COALESCE(c.name,l.category_id,'') AS category,l.cents AS cents,l.month AS activity_month FROM mfp_budget_lines l JOIN transactions t ON t.entity_id=l.transaction_id JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=l.category_id WHERE "+conditions.join(" AND ")+" ORDER BY t.txn_date ASC,t.entity_id ASC";
  return query(sql,args);
 }
-async function saveOverspendingHandling(month,categoryId,handling){
+async function saveOverspendingHandling(month,categoryId,handling,baseline,expected,originalHandling){
  if(!/^\d{4}-\d{2}$/.test(month)||!["AffectsBuffer","Carryover"].includes(handling))throw Error("Invalid overspending choice");
  return commitWorkingCopy(db=>{
   const q=(sql,args=[])=>{const st=db.prepare(sql),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
@@ -878,9 +983,9 @@ async function saveOverspendingHandling(month,categoryId,handling){
   const existing=q("SELECT entity_id FROM monthly_allocations WHERE monthly_budget_id=? AND category_id=?",[budget,categoryId])[0];
   if(existing)db.run("UPDATE monthly_allocations SET overspending_handling=? WHERE entity_id=?",[handling,existing.entity_id]);
   else db.run("INSERT INTO monthly_allocations(entity_id,monthly_budget_id,category_id,budgeted_milliunits,overspending_handling) VALUES (?,?,?,?,?)",[crypto.randomUUID(),budget,categoryId,0,handling]);
- },"Overspending "+month+" "+categoryId+" "+handling);
+ },"Overspending "+month+" "+categoryId+" "+handling,null,null,false,{kind:"budget",baseline,month,categoryId,expected,handling:originalHandling});
 }
-async function saveBudgetOrder(groups,categories){
+async function saveBudgetOrder(groups,categories,baseline){
  return commitWorkingCopy(db=>{
   db.run("CREATE TABLE IF NOT EXISTS mfp_category_order (entity_id TEXT PRIMARY KEY, position INTEGER NOT NULL)");
   groups.forEach((g,i)=>db.run("INSERT OR REPLACE INTO mfp_category_order(entity_id,position) VALUES (?,?)",[String(g.id),i]));
@@ -891,9 +996,9 @@ async function saveBudgetOrder(groups,categories){
    db.run("INSERT OR REPLACE INTO mfp_category_order(entity_id,position) VALUES (?,?)",[String(c.id),i]);
    if(parent)db.run("UPDATE categories SET "+parent+"=?, hidden=CASE WHEN EXISTS(SELECT 1 FROM category_groups g WHERE g.entity_id=? AND (COALESCE(g.hidden,0)=1 OR g.entity_id='MasterCategory/__Hidden__')) THEN 1 ELSE 0 END WHERE "+idCol+"=? AND COALESCE("+parent+",'')<>?",[String(c.groupId),String(c.groupId),String(c.id),String(c.groupId)]);
   });
- },"Reorder budget categories",null,null,true);
+ },"Reorder budget categories",null,null,true,{kind:"catalog",baseline});
 }
-async function saveBudgetCategory(action,values){
+async function saveBudgetCategory(action,values,baseline){
  return commitWorkingCopy(db=>{
   const read=(q,a=[])=>{const st=db.prepare(q),out=[];try{st.bind(a);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
   const table=action.endsWith("Group")?"category_groups":"categories";
@@ -947,10 +1052,10 @@ async function saveBudgetCategory(action,values){
       db.run("DELETE FROM "+table+" WHERE "+idCol+"=?",[qid]);
     }else throw Error("Unknown category operation");
   }
- },action+" "+(values.name||values.id||""));
+ },action+" "+(values.name||values.id||""),null,null,false,{kind:"category",baseline,action,values});
 }
-async function readImportData(reader){const saved=await upgradeSchema();if(!saved)throw Error("No active database");const SQL=await sql(),db=new SQL.Database(new Uint8Array(saved));try{return reader(db);}finally{db.close();}}
-window.MFPInstalledDatabase={initializeStorage,syncStorage,holdStorageGuard,readImportData,copyBudgetForward,saveBudgetOrder,loadBudgetWindow,loadBudgetSummary,saveBudgetAssignment,saveOverspendingHandling,loadBudgetActivityTransactions,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
+async function readImportData(reader){const saved=await upgradeSchema();if(!saved)throw Error("No active database");const SQL=await sql(),db=new SQL.Database(new Uint8Array(saved));try{const result=reader(db);if(result&&typeof result==="object")Object.defineProperty(result,"_occ",{value:occToken(saved)});return result;}finally{db.close();}}
+window.MFPInstalledDatabase={captureConcurrency,initializeStorage,syncStorage,holdStorageGuard,readImportData,copyBudgetForward,saveBudgetOrder,loadBudgetWindow,loadBudgetSummary,saveBudgetAssignment,saveOverspendingHandling,loadBudgetActivityTransactions,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:(count,revision)=>moveHistory(false,count,revision),redo:(count,revision)=>moveHistory(true,count,revision)};
 window.addEventListener("mfp-database-installed",dailyOnOpen);document.addEventListener("DOMContentLoaded",dailyOnOpen);document.addEventListener("visibilitychange",()=>{if(!document.hidden){if(storageInitial&&storageMode!=="browser")syncStorage().catch(console.error);dailyOnOpen();}});window.addEventListener("pageshow",e=>{if(e.persisted)syncStorage().catch(console.error);});window.addEventListener("focus",()=>{if(!document.hidden&&storageInitial&&storageMode!=="browser"&&!storageChecks)syncStorage().catch(console.error);});window.addEventListener("online",()=>syncStorage().catch(console.error));
 document.addEventListener("DOMContentLoaded",()=>{sessionStorage.removeItem("mfp-pending-file");window.MFPBudgetPickerActive=false;});
 window.MFPEnsureSettingsPanel=installPanel;

@@ -67,10 +67,13 @@ function classify(raw,data){const c=data.config,accountMap=new Map(c.accounts.ma
  return r;});}
 function pairs(selected,enabled){const map=new Map();if(!enabled)return map;const t=selected.filter(x=>/^(transfers?|credit card payments?)$/i.test(x.category));const matches=x=>t.filter(y=>x!==y&&x.accountId!==y.accountId&&x.date===y.date&&x.cents!==0&&x.cents===-y.cents);
  for(const x of t){const m=matches(x);if(m.length===1&&matches(m[0]).length===1)map.set(x.id,m[0]);}return map;}
-function commit(db,raw,preview,selectedIds,expectedConfig){const data=load(db);if(JSON.stringify(data.config)!==expectedConfig)throw Error("Import configuration changed. Reprocess before importing.");if(needsRuleReview(data.config))throw Error("Review or remove obsolete exclusion rules before importing.");
+function validatePreview(db,raw,preview,selectedIds,expectedConfig){const data=load(db);if(JSON.stringify(data.config)!==expectedConfig)throw Error("Import configuration changed. Reprocess before importing.");if(needsRuleReview(data.config))throw Error("Review or remove obsolete exclusion rules before importing.");
  const fresh=classify(raw,data),old=new Map(preview.map(x=>[x.id,x])),selection=new Set(selectedIds),selected=fresh.filter(x=>selection.has(x.id));
  if(selected.length!==selection.size||selected.some(x=>x.status!=="Ready"||JSON.stringify([x.importId,x.categoryId,x.reason])!==JSON.stringify([old.get(x.id)?.importId,old.get(x.id)?.categoryId,old.get(x.id)?.reason])))throw Error("Transactions changed since preview. Reprocess and review.");
  const links=fresh.filter(x=>x.linkId);if(JSON.stringify(links.map(x=>[x.id,x.linkId]))!==JSON.stringify(preview.filter(x=>x.linkId).map(x=>[x.id,x.linkId])))throw Error("Duplicate matches changed. Reprocess and review.");
+ return {data,selected,links};
+}
+function commit(db,raw,preview,selectedIds,expectedConfig){const {data,selected,links}=validatePreview(db,raw,preview,selectedIds,expectedConfig);
  const pair=pairs(selected,data.config.matchTransfers),newIds=new Map(selected.map(x=>[x.id,crypto.randomUUID()]));
  const payees=new Map(rows(db,"SELECT entity_id id,name FROM payees WHERE COALESCE(deleted,0)=0").map(p=>[norm(p.name),p.id]));
  for(const x of selected){let p=payees.get(norm(x.description))??null;if(x.description&&!p){p=crypto.randomUUID();db.run("INSERT INTO payees(entity_id,name,deleted,hidden) VALUES (?,?,0,0)",[p,x.description]);payees.set(norm(x.description),p);}
@@ -117,7 +120,7 @@ function resolveAccounts(raw,data,names,isCurrent=()=>true){return new Promise(r
     }
     const next={...current.config,accounts:[...newMappings.values()]};
     db.run("INSERT OR REPLACE INTO mfp_import_configuration(source,config_json) VALUES (?,?)",[SOURCE,JSON.stringify(next)]);
-   },"Save Empower account mappings",null,null,true);
+   },"Save Empower account mappings",null,null,true,{kind:"import",baseline:data._occ});
    finish(true);d.close();
   }catch(e){status.textContent=e.message;}finally{busy=false;cancel.disabled=save.disabled=false;controls.forEach(x=>x.select.disabled=false);}
  });save.className="editor-primary";
@@ -221,8 +224,8 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportData(load).then(d
   try{busy=true;save.disabled=cancel.disabled=true;await api().commitWorkingCopy(db=>{
     if(JSON.stringify(config(db))!==JSON.stringify(data.config))throw Error("Configuration changed. Reopen it before saving.");
     db.run("INSERT OR REPLACE INTO mfp_import_configuration(source,config_json) VALUES (?,?)",[SOURCE,JSON.stringify(c)]);
-   },"Save Empower import configuration",null,null,true);d.close();await onSave();}
-  catch(e){status.textContent=e.message;}finally{busy=false;save.disabled=cancel.disabled=false;}
+   },"Save Empower import configuration",null,null,true,{kind:"import",baseline:data._occ});d.close();await onSave();}
+  catch(e){if(e.code==="MFP_OCC"){alert(e.message);d.close();await configUI(raw,onSave);}else status.textContent=e.message;}finally{busy=false;save.disabled=cancel.disabled=false;}
  });save.className="editor-primary";
  const cancel=button("Cancel",()=>d.close());cancel.className="editor-secondary";
  const actions=el("div");actions.className="mfp-import-dialog-actions";actions.append(cancel,save);d.append(actions);
@@ -239,8 +242,8 @@ function render(host){
  const gridHost=el("div");gridHost.className="financial-grid ag-theme-quartz";gridHost.style.height="min(58dvh,480px)";
  const configure=button("Configure",()=>configUI(raw,reprocess)),run=button("Reprocess",()=>reprocess()),doImport=button("Import 0",async()=>{
   if(working||!previewReady||!grid||!raw.length)return;
-  try{working=true;update();const chosen=[...selected];await api().commitWorkingCopy(db=>commit(db,raw,preview,chosen,expectedConfig),"Empower import: "+chosen.length+" transactions");status.textContent="Imported "+chosen.length+" transactions. Undo/redo is available.";await reprocess();}
-  catch(e){status.textContent=e.message;}finally{working=false;update();}
+  try{working=true;update();const chosen=[...selected];await api().commitWorkingCopy(db=>commit(db,raw,preview,chosen,expectedConfig),"Empower import: "+chosen.length+" transactions",null,null,false,{kind:"validated",validate:target=>validatePreview(target,raw,preview,chosen,expectedConfig)});status.textContent="Imported "+chosen.length+" transactions. Undo/redo is available.";await reprocess();}
+  catch(e){status.textContent=e.message;if(e.code==="MFP_OCC"||/changed|reprocess/i.test(e.message)){alert(e.message);await reprocess();}}finally{working=false;update();}
  });
  doImport.className="editor-primary";
  const all=button("Select all ready",()=>{preview.filter(x=>x.status==="Ready").forEach(x=>selected.add(x.id));draw();}),none=button("Deselect all",()=>{selected.clear();draw();});
