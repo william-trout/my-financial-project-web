@@ -26,7 +26,7 @@ async function finishSignIn(){
  if(!pending)return;
  sessionStorage.removeItem(PENDING);
  // Remove the code before loading other app components or external requests.
- history.replaceState({screen:"Settings"},"",redirect+"?v=20261204-273#Settings");
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261204-274#Settings");
  returned=true;returnPurpose=pending.purpose||"import";
  try{
   if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
@@ -367,6 +367,16 @@ async function readDatabase(c){
  if(meta.eTag!==again.eTag||bytes.byteLength!==meta.size)throw Error("OneDrive file changed while reading. Retry.");
  return {bytes,name:meta.name,etag:meta.eTag};
 }
+async function renameDatabase(c,filename,etag){
+ await requireDatabaseToken();
+ if(!etag)throw Error("OneDrive file version is missing.");
+ const response=await fetch(GRAPH+databasePath(c),{method:"PATCH",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","If-Match":etag},body:JSON.stringify({name:filename}),credentials:"omit"});
+ if(response.status===412)throw Error("OneDrive file changed before renaming. Synchronize and retry.");
+ if(!response.ok)throw Error("OneDrive rename failed ("+response.status+"). Check for an existing file with that name.");
+ const result=await response.json();
+ if(result.id!==c.id||result.name!==filename)throw Error("OneDrive did not confirm the requested rename.");
+ return result;
+}
 async function writeDatabase(c,bytes,etag){
  await requireDatabaseToken();if(!etag)throw Error("OneDrive version is missing.");
  const path=databasePath(c),meta=await graph(path);
@@ -403,6 +413,6 @@ async function chooseDatabase(onSelected){
  await list();
 }
 
-window.MFPOneDrive={browse,connected,browseLocal,clearCheckpoint,connectDatabase,chooseDatabase,readDatabase,writeDatabase};
+window.MFPOneDrive={browse,connected,browseLocal,clearCheckpoint,connectDatabase,chooseDatabase,readDatabase,writeDatabase,renameDatabase};
 if(returned&&returnPurpose==="import")document.addEventListener("DOMContentLoaded",()=>{ready.then(()=>{const b=document.getElementById("ynab4-browse-onedrive");if(b){const details=b.closest("details.mfp-settings-accordion");if(details)details.open=true;b.click();}});},{once:true});
 })();

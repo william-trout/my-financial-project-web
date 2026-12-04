@@ -157,7 +157,7 @@ async function storageStatus(message){
  if(banner){banner.hidden=config.mode==="browser";banner.textContent=label+" — "+(storageBusy?"Checking / synchronizing…":(pending?"Changes saved internally; synchronization pending":"External file synchronized")+(storageBlocked?" — Editing blocked: "+storageBlocked:storageMessage?" — "+storageMessage:""));banner.style.color=pending||storageMessage?"#9a3412":"#17613a";}
  const detail=document.getElementById("mfp-storage-status");
  if(detail)detail.textContent="Active: "+label+"\n"+(config.mode==="browser"?"Database is private to this browser.":(pending?"Internal changes saved; external synchronization pending":"External file synchronized")+(storageBlocked?"\nEditing blocked: "+storageBlocked:storageMessage?"\n"+storageMessage:""))+"\nLast internal save: "+(saved?new Date(saved).toLocaleString():"Not recorded")+(config.savedAt?"\nLast external sync: "+new Date(config.savedAt).toLocaleString():"");
- const status=document.getElementById("mfp-load-storage");if(status)status.textContent=label;
+ const status=document.getElementById("mfp-load-storage");if(status)status.textContent=label;const budget=document.getElementById("mfp-load-budget-name"),version=document.getElementById("mfp-load-budget-version");if(budget)budget.textContent=await getFilename()||"Unknown";if(version)version.textContent=await getVersion()||"Unknown";
  const ver=document.getElementById("mfp-load-last-saved");if(ver)ver.textContent=saved?new Date(saved).toLocaleString():"Not recorded";
  return {config,pending};
 }
@@ -195,12 +195,13 @@ async function installStorageCopy(bytes,name,version,config){
 }
 async function syncStorageCore(){
  verifiedTargetBytes=null;
- const config=await storageConfig();storageMode=config.mode;if(config.mode==="browser"){storageBlocked="";await storageStatus("");return false;}
+ let config=await storageConfig();storageMode=config.mode;if(config.mode==="browser"){storageBlocked="";await storageStatus("");return false;}
  const snap=await journalSnapshot();if(!snap.bytes){storageBlocked="No internal working copy.";await storageStatus();return false;}
  storageBusy=true;storageBlocked="";
  try{await storageStatus("");
   const external=await readExternal(config),externalHash=await digest(external.bytes),localHash=await digest(snap.bytes);
   const pending=snap.journal.revision!==config.syncedRevision;
+  if(external.name&&external.name!==config.name&&(externalHash===localHash||externalHash===config.baseHash)){config={...config,name:external.name};await saveRenamedBudget(external.name,config);}
   if(externalHash===localHash){
    verifiedTargetBytes=external.bytes;
    if(pending||config.baseHash!==localHash)await writeLocal(STORAGE_CONFIG,{...config,baseHash:localHash,syncedRevision:snap.journal.revision,savedAt:new Date().toISOString()});
@@ -280,15 +281,16 @@ function installStoragePanel(host,loadControl,rename){
  const internal=document.createElement("button");internal.type="button";internal.textContent="Use current copy in browser storage";
  const sync=document.createElement("button");sync.type="button";sync.textContent="Synchronize now";
  const reconnect=document.createElement("button");reconnect.type="button";reconnect.textContent="Reconnect";
+ const renamed=document.createElement("button");renamed.type="button";renamed.textContent="Reconnect renamed file";renamed.hidden=true;
  const error=document.createElement("p");error.setAttribute("role","alert");
  const run=fn=>async()=>{error.textContent="";try{await fn();await refresh();}catch(e){error.textContent=e.name==="AbortError"?"Selection cancelled.":e.message;await storageStatus();}};
  function update(){const m=select.value;help.textContent=m==="browser"?"Load a separate internal copy. The original file is not modified.":m==="local"?"Open a writable database file. Changes are saved internally, then exported back to this exact file.":"Open a OneDrive database. Changes are saved internally, then exported back to this exact file. Use one browser at a time.";internal.hidden=m!=="browser";load.hidden=m==="browser";loadControl.hidden=m!=="browser";loadControl.style.display=m==="browser"?"block":"none";}
- async function refresh(){const c=await storageConfig();select.value=sessionStorage.getItem("mfp-storage-selection")||c.mode;rename.disabled=c.mode!=="browser";sync.hidden=reconnect.hidden=c.mode==="browser";update();await storageStatus();}
+ async function refresh(){const c=await storageConfig();select.value=sessionStorage.getItem("mfp-storage-selection")||c.mode;rename.disabled=false;renamed.hidden=c.mode!=="local";sync.hidden=reconnect.hidden=c.mode==="browser";update();await storageStatus();}
  select.onchange=update;
  load.onclick=run(()=>select.value==="local"?chooseLocalStorage():chooseCloudStorage());
  internal.onclick=run(async()=>{if(confirm("Use the current working copy only in this browser? This preserves all internal changes, including any pending ones. The external file will not be changed."))await selectStorage({mode:"browser"});});
- sync.onclick=run(syncStorage);reconnect.onclick=run(reconnectStorage);
- section.append(h,select,help,load,internal,sync,reconnect,status,error);host.append(section);
+ sync.onclick=run(syncStorage);reconnect.onclick=run(reconnectStorage);renamed.onclick=run(reconnectRenamedLocalFile);
+ section.append(h,select,help,load,internal,sync,reconnect,renamed,status,error);host.append(section);
  // Load Budget remains the entry point for all three modes.
  const liveLoad=document.createElement("button");liveLoad.type="button";liveLoad.textContent="Load Budget from selected storage";liveLoad.style.cssText=loadControl.style.cssText;liveLoad.style.display="none";loadControl.after(liveLoad);liveLoad.onclick=run(()=>select.value==="local"?chooseLocalStorage():chooseCloudStorage());
  const oldUpdate=select.onchange;select.onchange=()=>{sessionStorage.setItem("mfp-storage-selection",select.value);oldUpdate();liveLoad.style.display=select.value==="browser"?"none":"block";};
@@ -298,8 +300,62 @@ function installStoragePanel(host,loadControl,rename){
 
 async function getFile(){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE),r=tx.objectStore(STORE).get(KEY);r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error);tx.oncomplete=()=>db.close();});}
 async function getFilename(){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE),r=tx.objectStore(STORE).get("source-filename");r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error);tx.oncomplete=()=>db.close();});}
-async function renameInstalledDatabase(filename){if((await storageConfig()).mode!=="browser")throw Error("Rename the external file outside the app, then reopen it.");
- const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite"),os=tx.objectStore(STORE);os.put(filename,"source-filename");os.put(filename,"source-version");tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>{db.close();reject(tx.error);};});
+// Rename metadata atomically without changing financial data or undo history.
+async function saveRenamedBudget(filename,config){
+ const idb=await openStore();
+ return new Promise((resolve,reject)=>{const tx=idb.transaction(STORE,"readwrite"),os=tx.objectStore(STORE);
+ os.put(filename,"source-filename");os.put(filename,"source-version");
+ if(config)os.put({...config,name:filename},STORAGE_CONFIG);
+ tx.oncomplete=()=>{idb.close();resolve();};tx.onabort=()=>{idb.close();reject(tx.error||Error("Could not save renamed budget metadata."));};});
+}
+async function renameInstalledDatabase(filename,originalName,directory=null){
+ return queued(async()=>{
+  const release=holdStorageGuard();
+  try{
+   const config=await storageConfig(),currentName=await getFilename();
+   if(currentName!==originalName)throw conflict("The budget name changed. Reopen Rename Budget and retry.");
+   if(filename===currentName)return;
+   if(config.mode==="browser"){await saveRenamedBudget(filename);await storageStatus();return;}
+   await ensureStorageWritable(externalGeneration,{kind:"validated",validate:()=>{}});
+   let active=await storageConfig();
+   if(active.name!==originalName)throw conflict("The target file was renamed by another session. Review the new name and retry.");
+   const prior=await readExternal(active);
+   if(prior.name!==originalName||!sameBytes(prior.bytes,verifiedTargetBytes))throw conflict("The target file changed. Synchronize and retry.");
+   if(active.mode==="local"){
+    if(typeof active.handle?.move!=="function"||!directory)throw Error("This browser cannot safely rename a user-visible local file. Rename it in your device's file manager, then use Reconnect renamed file in Database Storage.");
+    const old=await directory.getFileHandle(originalName);
+    if(!await old.isSameEntry(active.handle))throw Error("The chosen folder does not contain the active file.");
+    // Native move can overwrite on some platforms: refuse existing destination.
+    try{const destination=await directory.getFileHandle(filename);if(!await destination.isSameEntry(old))throw Error("A file with that name already exists. Choose a different name.");}catch(e){if(e.name!=="NotFoundError")throw e;}
+    try{await active.handle.move(filename);}catch(e){throw Error("Local file rename failed: "+e.message+". If this browser does not support renaming, use your file manager and Reconnect renamed file.");}
+    active={...active,handle:await directory.getFileHandle(filename)};
+   }else if(active.mode==="onedrive"){
+    await window.MFPOneDrive.renameDatabase(active,filename,prior.etag);
+   }else throw Error("Unknown storage mode.");
+   // Verify that the same file has the new name and unchanged content.
+   const verified=await readExternal(active);
+   if(verified.name!==filename||!sameBytes(verified.bytes,prior.bytes))throw Error("The target rename could not be verified. Synchronize or reconnect before further edits.");
+   await saveRenamedBudget(filename,active);
+   storageBlocked="";await storageStatus("");
+  }finally{release();}
+ });
+}
+async function reconnectRenamedLocalFile(){
+ if(!window.showOpenFilePicker)throw Error("This browser does not support writable local file selection.");
+ const [handle]=await window.showOpenFilePicker({multiple:false});
+ if(!handle)return;
+ if(await handle.requestPermission({mode:"readwrite"})!=="granted")throw Error("Read/write permission is required.");
+ return queued(async()=>{
+  const release=holdStorageGuard();
+  try{
+   const config=await storageConfig(),snap=await journalSnapshot();
+   if(config.mode!=="local")throw Error("Local file storage is not active.");
+   const candidate=await readExternal({...config,handle});
+   if(!snap.bytes||await digest(candidate.bytes)!==config.baseHash||!sameBytes(candidate.bytes,snap.bytes)||snap.journal.revision!==config.syncedRevision)throw Error("This file is not the unchanged, synchronized budget. Nothing was replaced. Resolve pending changes or use Load Budget explicitly.");
+   await saveRenamedBudget(candidate.name,{...config,handle});
+   storageBlocked="";await storageStatus("");
+  }finally{release();}
+ });
 }
 function currentAppVersion(){const src=document.querySelector('script[src*="js/app.js"]')?.getAttribute("src")||"";return src.match(/(?:v=|version=)([0-9-]+)/)?.[1]||"169";}
 async function exportInstalledDatabase(){
@@ -331,7 +387,7 @@ function clearHistory(revision=null){return guardedWrite(async()=>{const snapsho
 async function historyInfo(){const j=await readLocal(JOURNAL)||{undo:[],redo:[]};const brief=e=>({description:e.description,time:e.time});return {revision:j.revision,undo:j.undo.map(brief).reverse(),redo:j.redo.map(brief).reverse()};}
 async function historyDetails(forward,count){const snapshot=await journalSnapshot(),entries=forward?snapshot.journal.redo:snapshot.journal.undo;if(!snapshot.bytes||count<1||count>entries.length)throw Error("History entry unavailable");let bytes=new Uint8Array(snapshot.bytes),prior;for(let i=0;i<count;i++){prior=bytes;bytes=applyDelta(bytes,entries[entries.length-1-i],forward);}const SQL=await sql();function rows(data){const db=new SQL.Database(data);try{const result=db.exec("SELECT t.entity_id,a.name AS account,p.name AS payee,t.txn_date,t.amount_milliunits,t.cleared,t.accepted,t.category_id,t.deleted FROM transactions t LEFT JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id");return new Map((result[0]?.values||[]).map(row=>[row[0],row.slice(1)]));}finally{db.close();}}const before=rows(prior),after=rows(bytes),changes=[];for(const id of new Set([...before.keys(),...after.keys()])){const a=before.get(id),b=after.get(id);if(JSON.stringify(a)===JSON.stringify(b))continue;const fmt=r=>r? [r[0],r[1],r[2],(Number(r[3])/1000).toFixed(2),r[4],r[5]?"Approved":"Not approved",r[6]?"Category ID: "+r[6]:"No category",r[7]?"Deleted":""].filter(Boolean).join(" · "):"Not present";changes.push("Before: "+fmt(a)+"\nAfter: "+fmt(b));}return {count:changes.length,changes:changes.slice(0,100)};}
 
-function showDatabaseStatus(status,counts,filename,version){if(!status)return;status.style.whiteSpace="pre-line";status.replaceChildren();for(const [label,value] of [["Current budget:",filename||"Unknown"],["Current version:",version||filename||"Unknown"],["Storage location:","Checking…"],["Last saved:","Checking…"],["Verified:",counts.accounts+" accounts, "+counts.transactions+" transactions"]]){const group=document.createElement("div");group.style.marginBottom="12px";const title=document.createElement("strong");title.textContent=label;const body=document.createElement("div");body.style.fontWeight="400";body.textContent=value;if(label==="Storage location:")body.id="mfp-load-storage";if(label==="Last saved:")body.id="mfp-load-last-saved";group.append(title,body);status.append(group); }storageStatus().catch(console.error); }
+function showDatabaseStatus(status,counts,filename,version){if(!status)return;status.style.whiteSpace="pre-line";status.replaceChildren();for(const [label,value] of [["Current budget:",filename||"Unknown"],["Current version:",version||filename||"Unknown"],["Storage location:","Checking…"],["Last saved:","Checking…"],["Verified:",counts.accounts+" accounts, "+counts.transactions+" transactions"]]){const group=document.createElement("div");group.style.marginBottom="12px";const title=document.createElement("strong");title.textContent=label;const body=document.createElement("div");body.style.fontWeight="400";body.textContent=value;if(label==="Current budget:")body.id="mfp-load-budget-name";if(label==="Current version:")body.id="mfp-load-budget-version";if(label==="Storage location:")body.id="mfp-load-storage";if(label==="Last saved:")body.id="mfp-load-last-saved";group.append(title,body);status.append(group); }storageStatus().catch(console.error); }
 const backupMagic="MFPBACKUP1";
 async function backupKey(password,salt){const material=typeof password==="string"?await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveKey"]):password;return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:600000,hash:"SHA-256"},material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);}
 async function encryptedBackup(password,snapshot){
@@ -402,7 +458,7 @@ function installPanel(){const page=document.getElementById("pageTitle");if(!page
  const rename=document.createElement("button");rename.type="button";rename.textContent="Rename Budget";
  const exportButton=document.createElement("button");exportButton.type="button";exportButton.textContent="Export Budget";
  tools.append(rename,exportButton);for(const button of [rename,exportButton])button.style.cssText="box-sizing:border-box;min-width:0;min-height:44px;padding:8px 5px;border:1px solid #173852;border-radius:8px;background:#173852;color:white;font-size:14px;font-weight:600;cursor:pointer";
- rename.onclick=async()=>{try{const bytes=await getFile();if(!bytes)throw Error("No database installed");const original=(await getFilename()||"Budget Full").replace(/\.(sqlite3?|db)$/i,"");const proposed=prompt("New budget name:",original);if(proposed===null)return;const base=proposed.trim();if(!base||base.length>173||/[\\/:*?"<>|]/.test(base)||/\.(sqlite3?|db)$/i.test(base))throw Error("Enter a budget name without a file extension or path characters.");const name=base+".sqlite";await renameInstalledDatabase(name);const counts=await inspect(new Uint8Array(bytes));showDatabaseStatus(status,counts,name,name);}catch(e){alert("Rename failed: "+e.message);}};
+ rename.onclick=async()=>{try{const bytes=await getFile();if(!bytes)throw Error("No database installed");const originalName=await getFilename()||"Budget Full.sqlite";const original=originalName.replace(/\.(sqlite3?|db)$/i,"");const proposed=prompt("New budget name:",original);if(proposed===null)return;const base=proposed.trim();if(!base||base.length>173||/[\\/:*?"<>|]/.test(base)||/\.(sqlite3?|db)$/i.test(base))throw Error("Enter a budget name without a file extension or path characters.");const name=base+(originalName.match(/\.(sqlite3?|db)$/i)?.[0]||".sqlite");const config=await storageConfig();let directory=null;if(name!==originalName&&config.mode==="local"&&typeof config.handle?.move==="function"&&window.showDirectoryPicker){alert("Select the folder containing the active budget so the app can check that the new filename is unused.");directory=await window.showDirectoryPicker({mode:"readwrite"});}await renameInstalledDatabase(name,originalName,directory);const counts=await inspect(new Uint8Array(await getFile()));showDatabaseStatus(document.getElementById("mfp-budget-status")||status,counts,await getFilename(),await getVersion());}catch(e){alert("Rename failed: "+e.message);}};
  exportButton.onclick=async()=>{try{const name=await exportInstalledDatabase();alert("Budget export requested: "+name+"\\nThis file is not encrypted. Keep it private.");}catch(e){alert("Export failed: "+e.message);}};
  panel.append(heading,status,loadControl,tools);status.style.cssText="font-weight:600;overflow-wrap:anywhere";host.append(panel);installStoragePanel(host,loadControl,rename);const backupContainer=document.createElement("section");backupContainer.id="backup-recovery-settings";backupContainer.className="panel";host.append(backupContainer);backupPanel(backupContainer);let selectionStarted=!!selectedFile;getFile().then(async bytes=>{if(bytes){const counts=await inspect(new Uint8Array(bytes));const filename=await getFilename();const version=await getVersion();if(selectionStarted)return;showDatabaseStatus(status,counts,filename,version); }else if(!selectionStarted)status.textContent="No database installed on this browser yet.";}).catch(e=>status.textContent="Could not check database: "+e.message);const selected=async()=>{
  const file=input.files?.[0];if(!file||installing)return;
