@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SQLite Direct File Test · 1</title><style>
+:root{font:16px system-ui,sans-serif;color:#173852;background:#f0f4f8}*{box-sizing:border-box}body{margin:0}header{background:#173852;color:white;padding:18px}main{max-width:680px;margin:auto;padding:12px}section{background:white;border:1px solid #d2dce6;border-radius:10px;padding:14px;margin-bottom:12px}h1,h2,p{margin:0 0 10px}h1{font-size:20px}h2{font-size:17px}button{width:100%;min-height:44px;border:0;border-radius:8px;background:#173852;color:white;font:inherit;font-weight:600;padding:9px;margin-top:8px}button:disabled{opacity:.5}button.secondary{color:#173852;background:white;border:1px solid #afc2d2}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px ui-monospace,monospace;background:#f0f4f8;padding:10px;border-radius:6px;max-height:300px;overflow:auto}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:7px 4px;border-bottom:1px solid #dce4ec;text-align:left}td:last-child{text-align:right;font-variant-numeric:tabular-nums}.note{font-size:14px;color:#526777}.error{color:#9a3412}
+</style></head><body><header><h1>SQLite Direct File Test · v1</h1><div>Standalone storage experiment</div></header><main>
+<section><h2>1. Open a test database</h2><p>This creates or reopens a separate synthetic database with 16,852 transactions in a dedicated test subfolder. It never selects, imports, or edits your real financial database.</p><p class="note">Select a writable folder such as Documents. Use the same parent folder when repeating the test in the other browser. Close the connection before switching browsers; concurrent writes are not supported by this experiment.</p><button id="open">Choose folder and open test file</button><button id="close" class="secondary" disabled>Close connection</button><p id="status" role="status" aria-live="polite">Not connected.</p></section>
+<section><h2>2. Test direct SQL operations</h2><p id="file" class="note">No test file selected.</p><button id="read" disabled>Read one transaction</button><button id="save" disabled>Update and commit one transaction</button><button id="bench" disabled>Run 5 read/save tests</button><button id="verify" disabled>Close, reopen and verify last commit</button><p id="record" class="note"></p></section>
+<section><h2>Results</h2><table><thead><tr><th>Operation</th><th>Milliseconds</th></tr></thead><tbody id="times"></tbody></table><pre id="log">Ready.</pre><button id="copy" class="secondary">Copy diagnostic results</button></section><p class="note">Experimental third-party driver: @subframe7536/sqlite-wasm 1.4.1 (wa-sqlite, asynchronous File System Access VFS). This page uses no IndexedDB or SQL.js database-image export. The browser may still copy the file internally when closing a writable stream. Permissions remain browser-controlled. No actual financial records are used.</p></main>
+<script type="module">
+const $=id=>document.getElementById(id),VERSION="1.4.1",CDN="https://cdn.jsdelivr.net/npm/@subframe7536/sqlite-wasm@"+VERSION+"/dist/",DIR="MFP-SQLite-Lab-20261204",FILE="synthetic-transactions.sqlite",MARKER="mfp-direct-file-lab-v1",N=16852,ROW=8426;
+let connection=null,root=null,handle=null,busy=false,last=null,library=null,logLines=[];
+function log(s){logLines.push(new Date().toLocaleTimeString()+" "+s);$("log").textContent=logLines.join("\n");$("log").scrollTop=$("log").scrollHeight;}
+function status(s,error=false){$("status").textContent=s;$("status").className=error?"error":"";}
+function controls(){for(const k of ["read","save","bench","verify","close"])$(k).disabled=busy||!connection;$("open").disabled=busy||!!connection;}
+async function timed(label,fn){const t=performance.now();try{return await fn();}finally{const ms=performance.now()-t;const tr=document.createElement("tr");for(const value of [label,ms.toFixed(1)]){const td=document.createElement("td");td.textContent=value;tr.append(td);}$("times").prepend(tr);log(label+": "+ms.toFixed(1)+" ms");}}
+async function loadLibrary(){if(!library){library=await timed("Load WASM library",async()=>{const [core,fs]=await Promise.all([import(CDN+"index.js"),import(CDN+"fs-handle.js")]);if(typeof core.initSQLite!=="function"||typeof fs.useFsHandleStorage!=="function")throw Error("Expected library API unavailable.");return {core,fs};});}return library;}
+async function connect(){const {core,fs}=await loadLibrary();return timed("Open SQLite connection",()=>core.initSQLite(fs.useFsHandleStorage(FILE,root,CDN+"wa-sqlite-async.wasm")));}
+async function row(){const rows=await connection.run("SELECT id,amount_cents,revision FROM lab_transactions WHERE id=?",[ROW]);if(!Array.isArray(rows)||rows.length!==1)throw Error("Expected one transaction; unexpected query result.");return rows[0];}
+function record(r){$("record").textContent="Transaction "+r.id+" · Amount $"+(Number(r.amount_cents)/100).toFixed(2)+" · Revision "+r.revision;}
+async function metadata(){handle=await root.getFileHandle(FILE);const f=await handle.getFile();$("file").textContent=DIR+"/"+FILE+" · "+f.size.toLocaleString()+" bytes";log("Physical file size: "+f.size+" bytes; modified "+new Date(f.lastModified).toLocaleString());}
+async function validate(){const rows=await connection.run("SELECT marker FROM lab_metadata");if(rows.length!==1||rows[0].marker!==MARKER)throw Error("Not the lab database. No update attempted.");const count=await connection.run("SELECT COUNT(*) AS n FROM lab_transactions");if(Number(count[0]?.n)!==N)throw Error("Unexpected test transaction count.");log("Verified synthetic database: "+N+" records.");}
+async function seed(){await timed("Create synthetic data (one-time)",async()=>{await connection.run("BEGIN IMMEDIATE");try{await connection.run("CREATE TABLE lab_metadata(marker TEXT NOT NULL)");await connection.run("INSERT INTO lab_metadata VALUES (?)",[MARKER]);await connection.run("CREATE TABLE lab_transactions(id INTEGER PRIMARY KEY,amount_cents INTEGER NOT NULL,revision INTEGER NOT NULL,description TEXT NOT NULL)");await connection.run("WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<"+N+") INSERT INTO lab_transactions SELECT n,10000,0,printf('%0600d',n) FROM seq");await connection.run("COMMIT");}catch(e){try{await connection.run("ROLLBACK");}catch{}throw e;}});}
+async function closeConnection(){if(!connection)return;const db=connection;await timed("Close SQLite connection",()=>db.close());connection=null;}
+async function act(fn){if(busy)return;busy=true;controls();try{await fn();status(connection?"Connected.":"Connection closed.");}catch(e){status(e.message||String(e),true);log("ERROR: "+(e.stack||e.message||e));}finally{busy=false;controls();}}
+$("open").onclick=()=>act(async()=>{
+ if(!window.isSecureContext||typeof showDirectoryPicker!=="function")throw Error("This browser does not expose the required writable directory picker. Direct local-file test cannot run here.");
+ // Request permission directly from the initiating click.
+ const parent=await showDirectoryPicker({mode:"readwrite",id:"mfp-sqlite-lab"});
+ root=await parent.getDirectoryHandle(DIR,{create:true});
+ let exists=false;try{handle=await root.getFileHandle(FILE);exists=(await handle.getFile()).size>0;}catch(e){if(e.name!=="NotFoundError")throw e;}
+ try{connection=await connect();if(!exists)await seed();await validate();await metadata();last=await timed("Read indexed transaction",row);record(last);}catch(e){if(connection)try{await closeConnection();}catch{connection=null;}throw e;}
+});
+async function update(){
+ const original=await timed("Read original transaction",row);
+ const next=Number(original.amount_cents)+1,rev=Number(original.revision);
+ await timed("SQL update + COMMIT",async()=>{
+  await connection.run("BEGIN IMMEDIATE");
+  try{
+   await connection.run("UPDATE lab_transactions SET amount_cents=?, revision=revision+1 WHERE id=? AND revision=? AND amount_cents=?",[next,ROW,rev,Number(original.amount_cents)]);
+   const changes=await connection.run("SELECT changes() AS n");
+   if(Number(changes[0]?.n)!==1)throw Error("Optimistic concurrency conflict.");
+   await connection.run("COMMIT");
+  }catch(e){try{await connection.run("ROLLBACK");}catch{}throw e;}
+ });
+ last=await timed("Read after commit",row);if(Number(last.amount_cents)!==next||Number(last.revision)!==rev+1)throw Error("Readback mismatch.");record(last);
+}
+$("read").onclick=()=>act(async()=>{last=await timed("Read indexed transaction",row);record(last);});
+$("save").onclick=()=>act(async()=>{await update();await metadata();});
+$("bench").onclick=()=>act(async()=>{const t=performance.now();for(let i=0;i<5;i++)await update();log("5 operations total: "+(performance.now()-t).toFixed(1)+" ms");await metadata();});
+$("verify").onclick=()=>act(async()=>{const expected=last;await closeConnection();connection=await connect();await validate();const actual=await timed("Read reopened physical database",row);record(actual);if(expected&&(Number(expected.amount_cents)!==Number(actual.amount_cents)||Number(expected.revision)!==Number(actual.revision)))throw Error("Reopened value differs from last observed value.");last=actual;await metadata();log("PASS: committed value survived connection close/reopen.");});
+$("close").onclick=()=>act(async()=>{await closeConnection();});
+$("copy").onclick=async()=>{try{await navigator.clipboard.writeText("SQLite Direct File Test v1\n"+navigator.userAgent+"\n"+logLines.join("\n"));status("Results copied.");}catch(e){status("Copy failed. Select the diagnostic text manually.",true);}};
+log("Browser: "+navigator.userAgent);log("Secure context: "+window.isSecureContext+"; directory picker: "+typeof window.showDirectoryPicker+"; writable streams: "+typeof globalThis.FileSystemFileHandle?.prototype?.createWritable);
+controls();
+</script></body></html>
