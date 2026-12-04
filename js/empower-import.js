@@ -1,4 +1,4 @@
-/* v263: device-local Empower CSV import, preview, configuration and journaled commit. */
+/* v264: device-local Empower CSV import, preview, configuration and journaled commit. */
 (function(){
 "use strict";
 const SOURCE="Empower", api=()=>window.MFPInstalledDatabase;
@@ -70,52 +70,27 @@ function commit(db,raw,preview,selectedIds,expectedConfig){const data=load(db);i
 }
 const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 const button=(text,fn)=>{const b=el("button",text);b.type="button";b.onclick=fn;return b;};
-function options(list,value){const s=el("select");let group=null,container=s;for(const [id,label,section] of list){if((section||null)!==group){group=section||null;container=s;if(group){container=el("optgroup");container.label=group;s.append(container);}}const o=el("option",label);o.value=id;container.append(o);}s.value=String(value??"");return s;}
-const field=(label,control)=>{const l=el("label");l.style.cssText="display:grid;gap:3px;min-width:0";l.append(el("span",label),control);return l;};
+function options(list,value,label="Choose option"){return window.MFPDropdown.create(list,value,{label,minWidth:320});}
+const field=(label,control)=>{const l=el("div");l.style.cssText="display:grid;gap:3px;min-width:0";control.setAttribute("aria-label",label);l.append(el("span",label),control);return l;};
 function modal(title){const d=el("dialog");d.className="mfp-import-dialog";d.style.cssText="width:min(94vw,780px);max-height:90dvh;overflow:auto;border:1px solid #91a8bd;border-radius:10px;padding:12px;box-sizing:border-box;color:#173852;background:white";d.append(el("h3",title));document.body.append(d);d.addEventListener("close",()=>d.remove(),{once:true});d.showModal();return d;}
 // This is deliberately a focused mapping dialog, not the full settings editor.
 function resolveAccounts(raw,data,names,isCurrent=()=>true){return new Promise(resolve=>{
  const d=modal("Match Empower Accounts");d.classList.add("mfp-account-match-dialog");
  const note=el("p","These Empower accounts do not have a valid saved mapping. Choose a destination in your Accounts table for each, or explicitly skip the account.");
- const body=el("div");body.className="mfp-account-match-list";const status=el("p");status.setAttribute("role","status");let busy=false,finished=false,picker=null;
- const heading=d.querySelector("h3");const matchView=el("div");matchView.className="mfp-match-view";
- function closePicker(){if(!picker)return;const {panel,trigger,scroll}=picker;picker=null;panel.remove();heading.textContent="Match Empower Accounts";matchView.hidden=false;d.scrollTop=scroll;trigger.setAttribute("aria-expanded","false");trigger.focus({preventScroll:true});}
- function openPicker(trigger,name,destinations){
-  if(busy||picker)return;
-  const scroll=d.scrollTop;matchView.hidden=true;heading.textContent="Choose Destination Account";
-  const panel=el("div");panel.className="mfp-destination-picker";const source=el("p",name);source.className="mfp-picker-source";
-  const search=el("input");search.type="search";search.placeholder="Search accounts";search.setAttribute("aria-label","Search destination accounts");
-  const list=el("div");list.className="mfp-destination-list";list.setAttribute("role","group");list.setAttribute("aria-label","Destination accounts");
-  const back=button("Back",closePicker);back.className="editor-secondary";
-  picker={panel,trigger,scroll};trigger.setAttribute("aria-expanded","true");
-  function draw(){list.replaceChildren();const filter=norm(search.value);let group=null;for(const [id,label,section] of destinations){if(!id||filter&&!norm(label).includes(filter))continue;
-   if(section!==group){group=section;const header=el("div",section);header.className="mfp-destination-group";list.append(header);}
-   const option=button(label,()=>{trigger.value=id;trigger.textContent=label;trigger.classList.add("mfp-account-selected");closePicker();});
-   option.className="mfp-destination-option";option.setAttribute("aria-pressed",String(trigger.value===id));if(trigger.value===id)option.classList.add("mfp-destination-selected");list.append(option);}
-   if(!list.children.length)list.append(el("p","No matching accounts."));list.scrollTop=0;}
-  search.addEventListener("input",draw);
-  panel.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();closePicker();return;}if(!["ArrowDown","ArrowUp","Home","End"].includes(e.key))return;
-   const items=[...list.querySelectorAll("button")];if(!items.length)return;const i=items.indexOf(document.activeElement);
-   if(document.activeElement===search&&["Home","End"].includes(e.key))return;
-   e.preventDefault();e.stopPropagation();const n=e.key==="Home"?0:e.key==="End"?items.length-1:e.key==="ArrowDown"?Math.min(items.length-1,i+1):i<0?items.length-1:i-1;if(n<0){search.focus();return;}items[n].focus({preventScroll:true});items[n].scrollIntoView({block:"nearest"});});
-  panel.append(source,search,list,back);d.append(panel);draw();d.scrollTop=0;
-  // Focus a real button, not the search box: avoid opening the mobile keyboard automatically.
-  (list.querySelector('[aria-pressed="true"]')||list.querySelector("button")||back).focus({preventScroll:true});
- }
-
+ const body=el("div");body.className="mfp-account-match-list";const status=el("p");status.setAttribute("role","status");let busy=false,finished=false;
  const counts=new Map();for(const x of raw)counts.set(x.account,(counts.get(x.account)||0)+1);
  const saved=new Map(data.config.accounts.map(x=>[x.source,x]));
- const destinations=[["","Choose destination account"],...data.accounts.map(a=>[String(a.id),a.name,a.on_budget?"On-Budget Accounts":"Off-Budget Accounts"]),["__mfp_ignore__","Ignore this account","Other Options"],["__mfp_balance__","Balance only — skip transactions","Other Options"]];
+ const destinations=[["","Choose destination account"],...window.MFPDropdown.accountItems(data.accounts),["__mfp_ignore__","Ignore this account","Other Options"],["__mfp_balance__","Balance only — skip transactions","Other Options"]];
  const controls=names.map(name=>{const old=saved.get(name),valid=data.accounts.some(a=>String(a.id)===String(old?.target));
  // Exact names are suggestions only; nothing is saved without Continue.
  const matches=data.accounts.filter(a=>norm(a.name)===norm(name));
  const suggested=valid?String(old.target):matches.length===1?String(matches[0].id):"";
- const select=button(destinations.find(([id])=>id===suggested)?.[1]||"Choose destination account",()=>openPicker(select,name,destinations));select.value=suggested;select.className="mfp-account-choice editor-secondary";if(suggested)select.classList.add("mfp-account-selected");select.setAttribute("aria-label","Destination for "+name);select.setAttribute("aria-expanded","false");
+ const select=options(destinations,suggested,"Destination for "+name);
  const box=el("div");box.className="mfp-account-match-row";box.append(el("strong",name),el("small",counts.get(name)+" transaction"+(counts.get(name)===1?"":"s")),select);body.append(box);
  return {name,old,select};});
  const finish=value=>{if(finished)return;finished=true;resolve(value);};
  d.addEventListener("close",()=>finish(false),{once:true});
- d.addEventListener("cancel",e=>{if(picker){e.preventDefault();closePicker();}else if(busy)e.preventDefault();});
+ d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
  const cancel=button("Cancel",()=>d.close());cancel.className="editor-secondary";
  const save=button("Save and Continue",async()=>{
   if(busy||finished||!isCurrent())return;
@@ -137,7 +112,7 @@ function resolveAccounts(raw,data,names,isCurrent=()=>true){return new Promise(r
   }catch(e){status.textContent=e.message;}finally{busy=false;cancel.disabled=save.disabled=false;controls.forEach(x=>x.select.disabled=false);}
  });save.className="editor-primary";
  const actions=el("div");actions.className="mfp-import-dialog-actions";actions.append(cancel,save);
- matchView.append(note,body,status,actions);d.append(matchView);
+ d.append(note,body,status,actions);
  controls[0]?.select.focus({preventScroll:true});
 });}
 function configUI(raw=[],onSave=()=>{}){return api().readImportData(load).then(data=>{const d=modal("Transaction Import Configuration"),c=structuredClone(data.config);let busy=false;d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
@@ -145,7 +120,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportData(load).then(d
  const accountNames=[...new Set([...c.accounts.map(x=>x.source),...raw.map(x=>x.account)])].sort();
  const typeNames=[...new Set(data.accounts.map(a=>norm(a.type||"other")))].sort();
  const categoryNames=[...new Set([...c.categories.map(x=>x.source),...raw.map(x=>x.category).filter(Boolean)])].sort();
- const destinations=[["","Select account"],...data.accounts.map(a=>[String(a.id),a.name,a.on_budget?"On-Budget Accounts":"Off-Budget Accounts"])],cats=[["","Uncategorized"],...data.categories.map(a=>[String(a.id),[a.groupName,a.name].filter(Boolean).join(" → ")])];
+ const destinations=[["","Select account"],...window.MFPDropdown.accountItems(data.accounts)],cats=[["","Uncategorized"],...data.categories.map(a=>[String(a.id),[a.groupName,a.name].filter(Boolean).join(" → "),a.groupName||"Other Categories"])];
  function draw(){body.replaceChildren(el("h4","Account mapping"));if(!accountNames.length)body.append(el("p","Load a CSV to discover source accounts, or add an exact source account name below."));
  for(const name of accountNames){let a=c.accounts.find(x=>x.source===name);if(!a){a={source:name,target:"",mode:"all"};c.accounts.push(a);}const box=el("div");box.style.cssText="border-bottom:1px solid #ddd;padding:6px 0;display:grid;gap:4px";const dest=options(destinations,a.target),mode=options([["all","All transactions"],["external","External only"],["balance","Balance only (no transactions)"],["ignore","Ignore account"]],a.mode);dest.onchange=()=>a.target=dest.value;mode.onchange=()=>a.mode=mode.value;box.append(el("strong",name),field("Destination",dest),field("Mode",mode));body.append(box);}
  const source=el("input");source.placeholder="Exact Empower account name";body.append(source,button("Add account",()=>{const n=source.value.trim();if(n&&!accountNames.includes(n)){accountNames.push(n);draw();}}));
@@ -154,7 +129,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportData(load).then(d
  // Preserve v259 rules until explicitly mapped to a destination account; never broaden silently.
  if(r.account&&!r.accountId){const mapped=c.accounts.find(m=>m.source===r.account)?.target;if(mapped&&data.accounts.some(a=>String(a.id)===String(mapped))){r.accountId=String(mapped);delete r.account;}}
  const type=options([["","Any account type"],...new Set([...typeNames,...(r.accountType?[norm(r.accountType)]:[])])].map(x=>Array.isArray(x)?x:[x,x.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/[_-]/g," ").replace(/^./,c=>c.toUpperCase())]),norm(r.accountType));
- const a=options([["","Any account"],...data.accounts.map(x=>[String(x.id),x.name,x.on_budget?"On-Budget Accounts":"Off-Budget Accounts"]),...(r.accountId&&!data.accounts.some(x=>String(x.id)===String(r.accountId))?[[String(r.accountId),"Unavailable account ("+r.accountId+")"]]:[]),...(r.account?[["legacy:"+r.account,"Legacy source: "+r.account]]:[])],r.accountId|| (r.account?"legacy:"+r.account:""));
+ const a=options([["","Any account"],...window.MFPDropdown.accountItems(data.accounts),...(r.accountId&&!data.accounts.some(x=>String(x.id)===String(r.accountId))?[[String(r.accountId),"Unavailable account ("+r.accountId+")"]]:[]),...(r.account?[["legacy:"+r.account,"Legacy source: "+r.account]]:[])],r.accountId|| (r.account?"legacy:"+r.account:""));
  const cat=el("input"),desc=el("input");cat.value=r.category||"";desc.value=r.description||"";type.onchange=()=>r.accountType=type.value;a.onchange=()=>{if(a.value.startsWith("legacy:"))return;r.accountId=a.value;delete r.account;};cat.oninput=()=>r.category=cat.value;desc.oninput=()=>r.description=desc.value;const remove=button("Remove rule",()=>{c.rules.splice(i,1);draw();});remove.className="editor-secondary";box.append(field("Account type",type),field("Specific account (optional)",a),field("Exact category",cat),field("Description contains",desc),remove);body.append(box);});const addRule=button("Add exclusion rule",()=>{c.rules.push({accountType:"",accountId:"",category:"",description:""});draw();});addRule.className="editor-secondary";body.append(addRule);
  body.append(el("h4","Category mapping"));for(const name of categoryNames){let a=c.categories.find(x=>x.source===name);if(!a){a={source:name,target:""};c.categories.push(a);}const select=options(cats,a.target);select.onchange=()=>a.target=select.value;body.append(field(name,select));}
  const category=el("input");category.placeholder="Exact Empower category";body.append(category,button("Add category",()=>{const n=category.value.trim();if(n&&!categoryNames.includes(n)){categoryNames.push(n);draw();}}));
@@ -171,7 +146,7 @@ function render(host){
  const status=el("p","Choose the Empower CSV export. No transactions are changed during preview.");status.setAttribute("role","status");
  const summary=el("p"),toolbar=el("div");toolbar.style.cssText="display:flex;gap:5px;flex-wrap:wrap;align-items:center";
  const stage=el("div");stage.className="mfp-import-preview-stage";stage.hidden=true;
- const tabs=options([["Ready","Ready"],["Excluded","Excluded"],["Duplicates","Duplicates"]],view);tabs.onchange=()=>{view=tabs.value;draw();};
+ const tabs=options([["Ready","Ready"],["Excluded","Excluded"],["Duplicates","Duplicates"]],view,"Preview status");tabs.onchange=()=>{view=tabs.value;draw();};
  const gridHost=el("div");gridHost.className="financial-grid ag-theme-quartz";gridHost.style.height="min(58dvh,480px)";
  const configure=button("Configure",()=>configUI(raw,reprocess)),run=button("Reprocess",()=>reprocess()),doImport=button("Import 0",async()=>{
   if(working||!previewReady||!grid||!raw.length)return;
