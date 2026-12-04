@@ -1,4 +1,4 @@
-/* v264: device-local Empower CSV import, preview, configuration and journaled commit. */
+/* v265: device-local Empower CSV import, preview, configuration and journaled commit. */
 (function(){
 "use strict";
 const SOURCE="Empower", api=()=>window.MFPInstalledDatabase;
@@ -22,14 +22,12 @@ function dateValue(s){s=String(s).trim();let m=s.match(/^(\d{4})-(\d{1,2})-(\d{1
 function centsValue(s){s=String(s).trim();let neg=false;if(/^\(.*\)$/.test(s)){neg=true;s=s.slice(1,-1);}s=s.replace(/^\$/,"").replace(/^-[$]/,"-");if(!/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(s))throw Error("Invalid amount: "+s);const n=Math.round(Number(s.replace(/,/g,""))*100)*(neg?-1:1);if(!Number.isSafeInteger(n))throw Error("Amount out of range");return n;}
 function parse(text){const r=csv(text);if(!r.length)throw Error("Empty CSV");const h=r.shift().map(norm),required=["date","account","description","category","amount"];for(const k of required)if(h.filter(x=>x===k).length!==1)throw Error("Missing or duplicate CSV column: "+k);
  return r.map((v,i)=>{try{if(v.length!==h.length)throw Error("Wrong column count");const get=k=>v[h.indexOf(k)]??"";const account=get("account").trim();if(!account)throw Error("Missing account");return {id:String(i+1),date:dateValue(get("date")),account,description:get("description").trim(),category:get("category").trim(),cents:centsValue(get("amount"))};}catch(e){throw Error("CSV data row "+(i+1)+": "+e.message);}});}
-function config(db){const r=rows(db,"SELECT config_json FROM mfp_import_configuration WHERE source=?",[SOURCE])[0];const x=r?JSON.parse(r.config_json):{};return {accounts:Array.isArray(x.accounts)?x.accounts:[],rules:Array.isArray(x.rules)?x.rules:[],categories:Array.isArray(x.categories)?x.categories:[],matchTransfers:x.matchTransfers!==false};}
+function config(db){const r=rows(db,"SELECT config_json FROM mfp_import_configuration WHERE source=?",[SOURCE])[0];const x=r?JSON.parse(r.config_json):{};return {accounts:Array.isArray(x.accounts)?x.accounts:[],rules:Array.isArray(x.rules)?x.rules:[],matchTransfers:x.matchTransfers!==false};}
 function load(db){const closed=new Set(table(db,"mfp_closed_accounts")?rows(db,"SELECT account_id FROM mfp_closed_accounts").map(x=>String(x.account_id)):[]);
  const active=rows(db,"SELECT entity_id id,name,account_type AS type,on_budget,hidden FROM accounts WHERE COALESCE(deleted,0)=0").filter(a=>!closed.has(String(a.id))&&!a.hidden);
  const accounts=window.MFPAccountsInDisplayOrder(active);
- const categories=rows(db,"SELECT c.entity_id id,c.name,g.name groupName FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(c.deleted,0)=0 AND COALESCE(c.hidden,0)=0 ORDER BY g.name,c.name");
- for(const [id,name] of [["Category/__ImmediateIncome__","Income available this month"],["Category/__DeferredIncome__","Income available next month"]])if(!categories.some(x=>x.id===id))categories.push({id,name});
  const tx=rows(db,"SELECT t.entity_id id,t.account_id account,t.txn_date date,t.amount_milliunits amount,t.import_id,p.name payee FROM transactions t LEFT JOIN payees p ON p.entity_id=t.payee_id WHERE COALESCE(t.deleted,0)=0");
- return {accounts,categories,tx,config:config(db)};}
+ return {accounts,tx,config:config(db)};}
 // A source account is resolved only by a valid saved mapping or an explicit skip mode.
 function unmatchedAccounts(raw,data){
  const names=[...new Set(raw.map(x=>x.account))].sort((a,b)=>a.localeCompare(b));
@@ -37,7 +35,7 @@ function unmatchedAccounts(raw,data){
  const destinations=new Set(data.accounts.map(x=>String(x.id)));
  return names.filter(name=>{const m=mappings.get(name);return !m||(!["ignore","balance"].includes(m.mode)&&(!["all","external"].includes(m.mode)||!destinations.has(String(m.target))));});
 }
-function classify(raw,data){const c=data.config,accountMap=new Map(c.accounts.map(x=>[x.source,x])),catMap=new Map(c.categories.map(x=>[x.source,x.target])),accounts=new Map(data.accounts.map(x=>[String(x.id),x])),categories=new Set(data.categories.map(x=>String(x.id)));
+function classify(raw,data){const c=data.config,accountMap=new Map(c.accounts.map(x=>[x.source,x])),accounts=new Map(data.accounts.map(x=>[String(x.id),x]));
  const ids=new Map(),exact=new Map(),near=new Set(),seen=new Set(),claimed=new Set();for(const t of data.tx){const cents=Math.round(Number(t.amount)*100),a=String(t.account);if(t.import_id)ids.set(t.import_id,t);const k=key(a,t.date,t.payee,cents);if(!exact.has(k))exact.set(k,[]);exact.get(k).push(t);near.add(shortKey(a,t.date,cents));}
  return raw.map(x=>{const r={...x,status:"Ready",reason:"",selected:true,target:"",categoryId:null};const done=(status,reason)=>Object.assign(r,{status,reason,selected:false});
  const m=accountMap.get(x.account);if(!m)return done("Unmapped","Configure account");
@@ -52,7 +50,6 @@ function classify(raw,data){const c=data.config,accountMap=new Map(c.accounts.ma
  if(ids.has(r.importId)){claimed.add(ids.get(r.importId).id);return done("Duplicates","Stored import ID");}
  const candidates=exact.get(k)||[];if(candidates.length){const t=candidates.find(t=>!t.import_id&&!claimed.has(t.id));if(t){r.linkId=t.id;claimed.add(t.id);}return done("Duplicates","Existing account/date/payee/amount");}
  if(near.has(shortKey(r.accountId,x.date,x.cents)))r.reason="Possible duplicate: same account, date and amount";
- const category=catMap.get(x.category);if(category&&categories.has(String(category)))r.categoryId=String(category);
  if(!r.categoryId&&a.on_budget)r.reason+=(r.reason?"; ":"")+"Needs category";
  return r;});}
 function pairs(selected,enabled){const map=new Map();if(!enabled)return map;const t=selected.filter(x=>/^(transfers?|credit card payments?)$/i.test(x.category));const matches=x=>t.filter(y=>x!==y&&x.accountId!==y.accountId&&x.date===y.date&&x.cents!==0&&x.cents===-y.cents);
@@ -61,10 +58,10 @@ function commit(db,raw,preview,selectedIds,expectedConfig){const data=load(db);i
  const fresh=classify(raw,data),old=new Map(preview.map(x=>[x.id,x])),selection=new Set(selectedIds),selected=fresh.filter(x=>selection.has(x.id));
  if(selected.length!==selection.size||selected.some(x=>x.status!=="Ready"||JSON.stringify([x.importId,x.categoryId,x.reason])!==JSON.stringify([old.get(x.id)?.importId,old.get(x.id)?.categoryId,old.get(x.id)?.reason])))throw Error("Transactions changed since preview. Reprocess and review.");
  const links=fresh.filter(x=>x.linkId);if(JSON.stringify(links.map(x=>[x.id,x.linkId]))!==JSON.stringify(preview.filter(x=>x.linkId).map(x=>[x.id,x.linkId])))throw Error("Duplicate matches changed. Reprocess and review.");
- const accountMap=new Map(data.accounts.map(a=>[String(a.id),a])),pair=pairs(selected,data.config.matchTransfers),newIds=new Map(selected.map(x=>[x.id,crypto.randomUUID()]));
+ const pair=pairs(selected,data.config.matchTransfers),newIds=new Map(selected.map(x=>[x.id,crypto.randomUUID()]));
  const payees=new Map(rows(db,"SELECT entity_id id,name FROM payees WHERE COALESCE(deleted,0)=0").map(p=>[norm(p.name),p.id]));
  for(const x of selected){let p=payees.get(norm(x.description))??null;if(x.description&&!p){p=crypto.randomUUID();db.run("INSERT INTO payees(entity_id,name,deleted,hidden) VALUES (?,?,0,0)",[p,x.description]);payees.set(norm(x.description),p);}
- const other=pair.get(x.id),bothBudget=other&&accountMap.get(x.accountId).on_budget&&accountMap.get(other.accountId).on_budget;const category=bothBudget?null:x.categoryId;
+ const other=pair.get(x.id);const category=null;
  db.run("INSERT INTO transactions(entity_id,account_id,payee_id,category_id,amount_milliunits,txn_date,cleared,accepted,deleted,target_account_id,transfer_transaction_id,import_id) VALUES (?,?,?,?,?,?,?,0,0,?,?,?)",[newIds.get(x.id),x.accountId,p,category,x.cents/100,x.date,"Cleared",other?.accountId??null,other?newIds.get(other.id):null,x.importId]);}
  for(const x of links)db.run("UPDATE transactions SET import_id=? WHERE entity_id=? AND import_id IS NULL AND COALESCE(deleted,0)=0",[x.importId,x.linkId]);
 }
@@ -115,28 +112,100 @@ function resolveAccounts(raw,data,names,isCurrent=()=>true){return new Promise(r
  d.append(note,body,status,actions);
  controls[0]?.select.focus({preventScroll:true});
 });}
-function configUI(raw=[],onSave=()=>{}){return api().readImportData(load).then(data=>{const d=modal("Transaction Import Configuration"),c=structuredClone(data.config);let busy=false;d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
- const status=el("p"),body=el("div");d.append(body,status);
- const accountNames=[...new Set([...c.accounts.map(x=>x.source),...raw.map(x=>x.account)])].sort();
+function configUI(raw=[],onSave=()=>{}){return api().readImportData(load).then(data=>{
+ const d=modal("Transaction Import Configuration"),c=structuredClone(data.config);d.classList.add("mfp-import-config");
+ let busy=false,activeTab="accounts";
+ d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
+ const status=el("p");status.setAttribute("role","status");const body=el("div");body.className="mfp-config-body";
+ const accountNames=[...new Set([...c.accounts.map(x=>x.source),...raw.map(x=>x.account)])].sort((a,b)=>a.localeCompare(b));
  const typeNames=[...new Set(data.accounts.map(a=>norm(a.type||"other")))].sort();
- const categoryNames=[...new Set([...c.categories.map(x=>x.source),...raw.map(x=>x.category).filter(Boolean)])].sort();
- const destinations=[["","Select account"],...window.MFPDropdown.accountItems(data.accounts)],cats=[["","Uncategorized"],...data.categories.map(a=>[String(a.id),[a.groupName,a.name].filter(Boolean).join(" → "),a.groupName||"Other Categories"])];
- function draw(){body.replaceChildren(el("h4","Account mapping"));if(!accountNames.length)body.append(el("p","Load a CSV to discover source accounts, or add an exact source account name below."));
- for(const name of accountNames){let a=c.accounts.find(x=>x.source===name);if(!a){a={source:name,target:"",mode:"all"};c.accounts.push(a);}const box=el("div");box.style.cssText="border-bottom:1px solid #ddd;padding:6px 0;display:grid;gap:4px";const dest=options(destinations,a.target),mode=options([["all","All transactions"],["external","External only"],["balance","Balance only (no transactions)"],["ignore","Ignore account"]],a.mode);dest.onchange=()=>a.target=dest.value;mode.onchange=()=>a.mode=mode.value;box.append(el("strong",name),field("Destination",dest),field("Mode",mode));body.append(box);}
- const source=el("input");source.placeholder="Exact Empower account name";body.append(source,button("Add account",()=>{const n=source.value.trim();if(n&&!accountNames.includes(n)){accountNames.push(n);draw();}}));
- body.append(el("h4","Transaction exclusion rules"),el("p","Rules use the destination account type from our Accounts table. Optionally narrow a rule to one account. All filled conditions must match; category is exact and description is contains."));
- c.rules.forEach((r,i)=>{const box=el("div");box.className="mfp-import-rule";box.style.cssText="border-bottom:1px solid #ddd;padding:6px 0;display:grid;gap:4px";
- // Preserve v259 rules until explicitly mapped to a destination account; never broaden silently.
- if(r.account&&!r.accountId){const mapped=c.accounts.find(m=>m.source===r.account)?.target;if(mapped&&data.accounts.some(a=>String(a.id)===String(mapped))){r.accountId=String(mapped);delete r.account;}}
- const type=options([["","Any account type"],...new Set([...typeNames,...(r.accountType?[norm(r.accountType)]:[])])].map(x=>Array.isArray(x)?x:[x,x.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/[_-]/g," ").replace(/^./,c=>c.toUpperCase())]),norm(r.accountType));
- const a=options([["","Any account"],...window.MFPDropdown.accountItems(data.accounts),...(r.accountId&&!data.accounts.some(x=>String(x.id)===String(r.accountId))?[[String(r.accountId),"Unavailable account ("+r.accountId+")"]]:[]),...(r.account?[["legacy:"+r.account,"Legacy source: "+r.account]]:[])],r.accountId|| (r.account?"legacy:"+r.account:""));
- const cat=el("input"),desc=el("input");cat.value=r.category||"";desc.value=r.description||"";type.onchange=()=>r.accountType=type.value;a.onchange=()=>{if(a.value.startsWith("legacy:"))return;r.accountId=a.value;delete r.account;};cat.oninput=()=>r.category=cat.value;desc.oninput=()=>r.description=desc.value;const remove=button("Remove rule",()=>{c.rules.splice(i,1);draw();});remove.className="editor-secondary";box.append(field("Account type",type),field("Specific account (optional)",a),field("Exact category",cat),field("Description contains",desc),remove);body.append(box);});const addRule=button("Add exclusion rule",()=>{c.rules.push({accountType:"",accountId:"",category:"",description:""});draw();});addRule.className="editor-secondary";body.append(addRule);
- body.append(el("h4","Category mapping"));for(const name of categoryNames){let a=c.categories.find(x=>x.source===name);if(!a){a={source:name,target:""};c.categories.push(a);}const select=options(cats,a.target);select.onchange=()=>a.target=select.value;body.append(field(name,select));}
- const category=el("input");category.placeholder="Exact Empower category";body.append(category,button("Add category",()=>{const n=category.value.trim();if(n&&!categoryNames.includes(n)){categoryNames.push(n);draw();}}));
- const match=el("input");match.type="checkbox";match.checked=c.matchTransfers;match.onchange=()=>c.matchTransfers=match.checked;body.append(field("Match unambiguous same-date opposite transfers",match));}
- draw();const save=button("Save configuration",async()=>{if(c.rules.some(r=>!r.accountType&&!r.accountId&&!r.account&&!norm(r.category)&&!norm(r.description))){status.textContent="Each exclusion rule needs at least one condition.";return;}if(c.accounts.some(a=>!["ignore","balance"].includes(a.mode)&&!a.target)){status.textContent="Map or ignore every listed source account.";return;}
- try{busy=true;save.disabled=cancel.disabled=true;await api().commitWorkingCopy(db=>db.run("INSERT OR REPLACE INTO mfp_import_configuration(source,config_json) VALUES (?,?)",[SOURCE,JSON.stringify(c)]),"Save Empower import configuration",null,null,true);d.close();await onSave();}catch(e){status.textContent=e.message;}finally{busy=false;save.disabled=cancel.disabled=false;}});
- const cancel=button("Cancel",()=>d.close());cancel.className="editor-secondary";save.className="editor-primary";const actions=el("div");actions.className="mfp-import-dialog-actions";actions.append(cancel,save);d.append(actions);
+ const knownCategories=[...new Set([...raw.map(x=>x.category),...c.rules.map(x=>x.category)].filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+ const accountsById=new Map(data.accounts.map(a=>[String(a.id),a]));
+ const accountItems=window.MFPDropdown.accountItems(data.accounts);
+ const titleCase=x=>String(x??"").replace(/[_-]/g," ").replace(/^./,c=>c.toUpperCase());
+ const tabs=el("div");tabs.className="mfp-config-tabs";tabs.setAttribute("role","tablist");
+ const accountTab=button("Account Matching",()=>switchTab("accounts")),ruleTab=button("Transaction Exclusions",()=>switchTab("rules"));
+ for(const t of [accountTab,ruleTab])t.setAttribute("role","tab");tabs.append(accountTab,ruleTab);
+ d.append(tabs,body,status);
+ function switchTab(tab){if(busy)return;activeTab=tab;status.textContent="";draw();}
+ tabs.addEventListener("keydown",e=>{if(!["ArrowLeft","ArrowRight"].includes(e.key))return;e.preventDefault();switchTab(activeTab==="accounts"?"rules":"accounts");(activeTab==="accounts"?accountTab:ruleTab).focus();});
+ function draw(){
+  accountTab.setAttribute("aria-selected",String(activeTab==="accounts"));ruleTab.setAttribute("aria-selected",String(activeTab==="rules"));
+  body.replaceChildren();if(activeTab==="accounts")drawAccounts();else drawRules();
+ }
+ function drawAccounts(){
+  if(!accountNames.length)body.append(el("p","Choose an Empower CSV to discover its account names, or add a source account below."));
+  const t=el("table");t.className="mfp-mapping-table";const h=el("thead"),hr=el("tr");hr.append(el("th","Empower account"),el("th","Database account"));h.append(hr);t.append(h);const tb=el("tbody");t.append(tb);
+  for(const name of accountNames){
+   let a=c.accounts.find(x=>x.source===name);if(!a){a={source:name,target:"",mode:"all"};c.accounts.push(a);}
+   const target=String(a.target??"");const missing=target&&!accountsById.has(target);
+   const destinations=[["","Select account"],...accountItems,...(missing?[[target,"Unavailable account ("+target+")"]]:[]),["__mfp_ignore__","Ignore account","Other Options"],["__mfp_balance__","Balance only","Other Options"]];
+   const value=a.mode==="ignore"?"__mfp_ignore__":a.mode==="balance"?"__mfp_balance__":target;
+   const dest=options(destinations,value,"Database account for "+name);
+   dest.onchange=()=>{if(dest.value==="__mfp_ignore__"||dest.value==="__mfp_balance__"){a.mode=dest.value==="__mfp_ignore__"?"ignore":"balance";}else{a.target=dest.value;if(a.mode!=="external")a.mode="all";}};
+   const tr=el("tr"),left=el("td",name),right=el("td");right.append(dest);tr.append(left,right);tb.append(tr);
+  }
+  if(accountNames.length)body.append(t);
+  const row=el("div");row.className="mfp-config-add-account";const source=el("input");source.placeholder="Exact Empower account name";source.setAttribute("aria-label","Empower account name");const add=button("Add",()=>{const n=source.value.trim();if(n&&!accountNames.includes(n)){accountNames.push(n);accountNames.sort((a,b)=>a.localeCompare(b));draw();}});add.className="editor-secondary";row.append(source,add);body.append(row);
+  const match=el("input");match.type="checkbox";match.checked=c.matchTransfers;match.onchange=()=>c.matchTransfers=match.checked;
+  const matchLabel=el("label");matchLabel.className="mfp-config-check";matchLabel.append(match,el("span","Match unambiguous same-date opposite transfers"));body.append(matchLabel);
+ }
+ function ruleSummary(r){
+  const scope=[r.accountType?titleCase(r.accountType):"",r.accountId?(accountsById.get(String(r.accountId))?.name||"Unavailable account ("+r.accountId+")"):r.account?"Empower: "+r.account:""].filter(Boolean).join(" · ")||"Any account";
+  const conditions=[norm(r.category)?'Category: '+r.category:"",norm(r.description)?'Description contains: '+r.description:""].filter(Boolean).join(" · ")||"All transactions in this scope";
+  return {scope,conditions};
+ }
+ function editRule(index){
+  const existing=index==null?{}:c.rules[index],r=structuredClone(existing);const ed=modal(index==null?"Add Exclusion Rule":"Edit Exclusion Rule");ed.classList.add("mfp-rule-editor");
+  const typeItems=[["","Any account type"],...new Set([...typeNames,...(r.accountType?[norm(r.accountType)]:[])])].map(x=>Array.isArray(x)?x:[x,titleCase(x)]);
+  const type=options(typeItems,norm(r.accountType),"Account type");
+  const account=options([["","Any account"],...accountItems,...(r.accountId&&!accountsById.has(String(r.accountId))?[[String(r.accountId),"Unavailable account ("+r.accountId+")"]]:[]),...(r.account?[["legacy:"+r.account,"Empower: "+r.account]]:[])],r.accountId||(r.account?"legacy:"+r.account:""),"Specific account");
+  const cat=el("input");cat.value=r.category||"";cat.placeholder="Any category";const desc=el("input");desc.value=r.description||"";desc.placeholder="Any description";
+  const fields=el("div");fields.className="mfp-rule-fields";
+  fields.append(field("Account type",type),field("Specific account (optional)",account),field("Exact Empower category",cat));
+  if(knownCategories.length){const pick=options([["","Choose category…"],...knownCategories.map(x=>[x,x])],"","Choose Empower category");pick.onchange=()=>{if(pick.value)cat.value=pick.value;pick.value="";};fields.append(pick);}
+  fields.append(field("Description contains",desc));
+  const note=el("p","All filled conditions must match. Leave a field blank to match any value.");const error=el("p");error.setAttribute("role","status");
+  const cancel=button("Cancel",()=>ed.close());cancel.className="editor-secondary";
+  const save=button("Save Rule",()=>{
+   const rule={accountType:type.value,accountId:account.value.startsWith("legacy:")?"":account.value,category:cat.value.trim(),description:desc.value.trim()};
+   if(account.value.startsWith("legacy:"))rule.account=account.value.slice(7);
+   if(!rule.accountType&&!rule.accountId&&!rule.account&&!rule.category&&!rule.description){error.textContent="Specify at least one condition.";return;}
+   if(index==null)c.rules.push(rule);else c.rules[index]=rule;
+   if(rule.category&&!knownCategories.includes(rule.category)){knownCategories.push(rule.category);knownCategories.sort((a,b)=>a.localeCompare(b));}
+   ed.close();draw();
+  });save.className="editor-primary";
+  const actions=el("div");actions.className="mfp-import-dialog-actions";actions.append(cancel,save);ed.append(note,fields,error,actions);
+ }
+ function drawRules(){
+  const header=el("div");header.className="mfp-rule-list-header";header.append(el("strong","Exclude when all listed conditions match"));const add=button("+ Add Rule",()=>editRule(null));add.className="editor-primary";header.append(add);body.append(header);
+  const list=el("div");list.className="mfp-rule-list";body.append(list);
+  function row(scope,conditions,edit,remove){
+   const item=el("div");item.className="mfp-rule-summary";const detail=el("div");detail.className="mfp-rule-summary-text";detail.append(el("strong",scope),el("small",conditions));
+   const actions=el("div");actions.className="mfp-rule-row-actions";
+   if(edit){const b=button("Edit",edit);b.className="editor-secondary";b.setAttribute("aria-label","Edit rule: "+scope+" "+conditions);actions.append(b);}
+   const del=button("×",remove);del.className="editor-secondary";del.setAttribute("aria-label","Remove rule: "+scope+" "+conditions);del.title="Remove rule";actions.append(del);item.append(detail,actions);list.append(item);
+  }
+  c.rules.forEach((r,i)=>{const {scope,conditions}=ruleSummary(r);row(scope,conditions,()=>editRule(i),()=>{c.rules.splice(i,1);draw();});});
+  // Existing external-only mappings are retained and made visible in the exclusions tab.
+  const legacy=c.accounts.filter(a=>a.mode==="external");
+  for(const a of legacy)row(accountsById.get(String(a.target))?.name||a.source,"Internal investment activity (existing external-only setting)",null,()=>{a.mode="all";draw();});
+  if(!c.rules.length&&!legacy.length)list.append(el("p","No transaction exclusion rules."));
+  body.append(el("p","Categories are not imported. Use the original Empower category only as an exclusion condition."));
+ }
+ draw();
+ const save=button("Save Configuration",async()=>{
+  if(busy)return;
+  if(c.rules.some(r=>!r.accountType&&!r.accountId&&!r.account&&!norm(r.category)&&!norm(r.description))){switchTab("rules");status.textContent="Each exclusion rule needs at least one condition.";return;}
+  if(c.accounts.some(a=>!["ignore","balance"].includes(a.mode)&&!accountsById.has(String(a.target)))){switchTab("accounts");status.textContent="Map or explicitly skip every listed source account.";return;}
+  try{busy=true;save.disabled=cancel.disabled=true;await api().commitWorkingCopy(db=>{
+    if(JSON.stringify(config(db))!==JSON.stringify(data.config))throw Error("Configuration changed. Reopen it before saving.");
+    db.run("INSERT OR REPLACE INTO mfp_import_configuration(source,config_json) VALUES (?,?)",[SOURCE,JSON.stringify(c)]);
+   },"Save Empower import configuration",null,null,true);d.close();await onSave();}
+  catch(e){status.textContent=e.message;}finally{busy=false;save.disabled=cancel.disabled=false;}
+ });save.className="editor-primary";
+ const cancel=button("Cancel",()=>d.close());cancel.className="editor-secondary";
+ const actions=el("div");actions.className="mfp-import-dialog-actions";actions.append(cancel,save);d.append(actions);
  }).catch(e=>alert(e.message));}
 function settings(host){if(!host||host.querySelector("#empower-import-settings"))return;const s=el("section");s.id="empower-import-settings";s.className="panel";const configure=button("Configure Empower Import",()=>configUI());configure.className="mfp-settings-action";s.append(el("h3","Transaction Import Configuration"),configure);host.append(s);}
 function render(host){
