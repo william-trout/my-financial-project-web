@@ -17,3 +17,7 @@ For the restricted amount-only editor and matching new history entries, the work
 ## v284 transaction maintenance test
 
 Adds ordinary, transfer and split creation/editing/deletion, bank status and approval controls, plus separate active transfer/split and foreign-key verification. Existing ordinary amount/notes edits continue using the optimized path. General transaction writes use one captured SQLite transaction and the proven month-view fallback; the entire graph is one undo entry. Linked reconciled or closed-account transactions are protected. Clicking a split receiving side opens the parent. Existing transaction type conversion, changing an existing transfer destination, cross-budget split transfers, and changing a split's source are intentionally not enabled. Production integration, budget/category/account maintenance and checkout/check-in remain separate steps. The full test UI has not yet been run on the user's device.
+
+## v285 mixed split test controls
+
+Dedicated + Split with transfer opens one category line and one transfer line. Explicit add buttons, signed split total and recalculation control, compatible destination account filtering, and transaction-type diagnostic logging. No database schema changes. Existing same-budget split transfer limitation remains.
