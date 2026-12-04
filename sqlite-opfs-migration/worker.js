@@ -137,70 +137,145 @@ function moveHistory(forward){
  if(!native)throw Error("No test database");const start=performance.now();
  const entry=no("SELECT * FROM mfp_s6_history WHERE applied=? ORDER BY id "+(forward?"ASC":"DESC")+" LIMIT 1",[forward?0:1]);
  if(!entry)return {changed:false,...historyInfo()};
- const next=crypto.randomUUID(),scope=historyTestScope(entry.scope),old=scope?testEditorRow(scope.id):null;
+ const next=crypto.randomUUID(),scope=historyTestScope(entry.scope),old=scope?testEditorRow(scope.id):null;let calculation,calcMs=0;
  tx(()=>{
   nx("UPDATE temp.mfp_s6_recording SET onoff=0; DELETE FROM mfp_s6_dirty_month;");
   const changes=JSON.parse(entry.changes_json);if(!Array.isArray(changes))throw Error("Invalid history entry");
   for(const change of forward?changes:[...changes].reverse())replayChange(change,forward);
   const after=scope?testEditorRow(scope.id):null;
   const delta=eligibleTestRow(old)&&eligibleTestRow(after)&&old.month===after.month&&old.category_id===after.category_id&&old.account_id===after.account_id?{month:old.month,category:old.on_budget===1?old.category_id:null,cents:Number(after.cents)-Number(old.cents)}:null;
-  refreshDirtyMonths(delta);
+  const calcStart=performance.now();calculation=refreshDirtyMonths(delta);calcMs=performance.now()-calcStart;
   if(nr("PRAGMA foreign_key_check").length)throw Error("History would violate foreign keys");
   nx("UPDATE mfp_s6_history SET applied=? WHERE id=?",[forward?1:0,entry.id]);
   nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[next]);
  });
  revision=next;readerImages.set(adapter,occToken(revision));
- const commitMs=performance.now()-start;return {changed:true,description:entry.description,commitMs,patch:scope?editPatch(scope.id):null,...historyInfo()};
+ const commitMs=performance.now()-start;return {changed:true,description:entry.description,commitMs,calculation,calcMs,patch:scope?editPatch(scope.id):null,...historyInfo()};
 }
+
+/* One amount-only edit cannot change the historical month range, category
+   membership, split membership, or number of source lines. Propagate only
+   changed balances and stop as soon as the old and new carry agree. */
+function calcReport(path,reason=""){return {path,reason,dirtyMonths:0,activityWrites:0,balanceVisited:0,balanceWrites:0,summaryVisited:0,summaryWrites:0,batches:0};}
+function writeCalcBatch(table,keys,columns,changes,stats){
+ // All table/column names are fixed by the caller; values are bound.
+ if(!changes.length)return;
+ const names=[...keys,...columns];
+ for(let i=0;i<changes.length;i+=80){
+  const part=changes.slice(i,i+80),marks=part.map(()=> "("+names.map(()=>"?").join(",")+")").join(",");
+  nx("WITH patch("+names.join(",")+") AS (VALUES "+marks+") UPDATE "+table+" AS dest SET "+columns.map(c=>c+"=patch."+c).join(",")+" FROM patch WHERE "+keys.map(k=>"dest."+k+"=patch."+k).join(" AND "),part.flat());
+  stats.batches++;
+ }
+}
+function refreshAmountDelta(delta,months){
+ const stats=calcReport("amount-delta");stats.dirtyMonths=months.length;
+ if(months.length!==1||months[0]!==delta.month||delta.month==="!"||!Number.isSafeInteger(delta.cents))return {fallback:"delta does not match dirty month"};
+ const m=delta.month,cat=delta.category,immediate="Category/__ImmediateIncome__",deferred="Category/__DeferredIncome__",split="Category/__Split__";
+ // A changed amount cannot move the bounds, but a calendar rollover can.
+ const bounds=no("SELECT MIN(month) AS lo,MAX(month) AS hi FROM mfp_monthly_summary");
+ if(!bounds?.lo||m<bounds.lo||m>bounds.hi)return {fallback:"month outside cached range"};
+ const current=no("SELECT date('now','localtime','start of month') AS month").month;
+ if(current<bounds.lo||current>bounds.hi)return {fallback:"calendar month outside cached range"};
+ if(cat==null||cat===split||delta.cents===0){nx("DELETE FROM mfp_s6_dirty_month");stats.path="no-budget-effect";return stats;}
+ const first=no("SELECT * FROM mfp_monthly_summary WHERE month=?",[m]);
+ if(!first)return {fallback:"missing summary month"};
+ const effects=new Map(),updates=[];
+ if(cat!==immediate&&cat!==deferred){
+  const prior=no("SELECT activity_cents FROM mfp_monthly_activity WHERE month=? AND category_id=?",[m,cat]);
+  if(!prior||!Number.isSafeInteger(Number(prior.activity_cents)+delta.cents))return {fallback:"missing or invalid activity bucket"};
+  const newActivity=Number(prior.activity_cents)+delta.cents;
+  // Preflight before changing cache rows. Invalid category IDs may have an
+  // activity row without any category balance; keep that activity only.
+  if(no("SELECT 1 AS ok FROM categories WHERE entity_id=?",[cat])){
+   const list=nr("SELECT month,beginning,budgeted,activity,ending,handling,next_buffer_reduction FROM mfp_monthly_balances WHERE category_id=? AND month>=? ORDER BY month",[cat,m]);
+   if(!list.length||list[0].month!==m||list.at(-1).month!==bounds.hi)return {fallback:"missing category balance range"};
+   let beginning=Number(list[0].beginning);
+   for(let i=0;i<list.length;i++){
+    const r=list[i];stats.balanceVisited++;
+    const activity=i===0?newActivity:Number(r.activity),ending=beginning+Number(r.budgeted)+activity,reduction=ending<0&&r.handling==="AffectsBuffer"?-ending:0;
+    if(beginning!==Number(r.beginning)||activity!==Number(r.activity)||ending!==Number(r.ending)||reduction!==Number(r.next_buffer_reduction)){
+     updates.push([r.month,cat,beginning,activity,ending,reduction]);
+     const e=ending-Number(r.ending),d=reduction-Number(r.next_buffer_reduction);
+     if(e||d)effects.set(r.month,{ending:e,reduction:d});
+    }
+    beginning=reduction?0:ending;
+    // No later activity changed. Once the next beginning matches its
+    // existing value, all subsequent category rows remain valid.
+    if(i+1<list.length&&beginning===Number(list[i+1].beginning))break;
+   }
+  }
+  nx("UPDATE mfp_monthly_activity SET activity_cents=? WHERE month=? AND category_id=?",[newActivity,m,cat]);stats.activityWrites++;
+ }
+ writeCalcBatch("mfp_monthly_balances",["month","category_id"],["beginning","activity","ending","next_buffer_reduction"],updates,stats);stats.balanceWrites=updates.length;
+ if(!effects.size&&cat!==immediate&&cat!==deferred){nx("DELETE FROM mfp_s6_dirty_month");return stats;}
+ const summaries=nr("SELECT * FROM mfp_monthly_summary WHERE month>=? ORDER BY month",[m]);
+ // Start with the exact cached opening available amount; prior months cannot
+ // have changed. Every overspending delta is released in the following month.
+ let available=Number(first.available)-Number(first.immediate)-Number(first.deferred_released)+Number(first.budgeted)+Number(first.previous_overspending);
+ let priorReduction=0,priorDeferred=0;
+ const summaryUpdates=[],lastEffect=[...effects.keys()].at(-1)||m;
+ for(let i=0;i<summaries.length;i++){
+  const r=summaries[i],effect=effects.get(r.month)||{ending:0,reduction:0};stats.summaryVisited++;
+  const immediateNow=Number(r.immediate)+(i===0&&cat===immediate?delta.cents:0);
+  const deferredNow=Number(r.deferred_received)+(i===0&&cat===deferred?delta.cents:0);
+  const released=Number(r.deferred_released)+priorDeferred;
+  const previous=Number(r.previous_overspending)+priorReduction;
+  const bucket=Number(r.bucket_total)+effect.ending,budgeted=Number(r.budgeted);
+  available+=immediateNow+released-budgeted-previous;
+  const carry=available-immediateNow-released+budgeted;
+  const vals=[immediateNow,deferredNow,released,bucket,previous,available,carry],keys=["immediate","deferred_received","deferred_released","bucket_total","previous_overspending","available","carryover"];
+  if(keys.some((k,j)=>Number(r[k])!==vals[j]))summaryUpdates.push([r.month,...vals]);
+  priorReduction=effect.reduction;priorDeferred=i===0&&cat===deferred?delta.cents:0;
+  if(r.month>=lastEffect&&!priorReduction&&!priorDeferred&&available===Number(r.available))break;
+ }
+ writeCalcBatch("mfp_monthly_summary",["month"],["immediate","deferred_received","deferred_released","bucket_total","previous_overspending","available","carryover"],summaryUpdates,stats);stats.summaryWrites=summaryUpdates.length;
+ nx("DELETE FROM mfp_s6_dirty_month");return stats;
+}
+
 function refreshDirtyMonths(delta=null){
  const months=nr("SELECT month FROM mfp_s6_dirty_month ORDER BY month").map(r=>r.month);
- if(!months.length)return;
- const fallback=()=>{refreshBudgetCache(adapter);nx("DELETE FROM mfp_s6_dirty_month");};
+ if(!months.length)return calcReport("no-dirty-months");
+ let reason=delta?"":"general transaction or legacy history";
+ if(delta){const result=refreshAmountDelta(delta,months);if(!result.fallback)return result;reason=result.fallback;}
+ const stats=calcReport("month-view",reason);stats.dirtyMonths=months.length;
+ const fallback=why=>{refreshBudgetCache(adapter);nx("DELETE FROM mfp_s6_dirty_month");stats.path="full-rebuild";stats.reason=why;return stats;};
+ if(reason==="calendar month outside cached range"||reason==="month outside cached range")return fallback(reason);
  const summaries=nr("SELECT * FROM mfp_monthly_summary ORDER BY month");
- if(!summaries.length||months.includes("!"))return fallback();
+ if(!summaries.length||months.includes("!"))return fallback("missing summary or invalid date");
  const lo=summaries[0].month,hi=summaries.at(-1).month;
  if(months.some(m=>m<=lo||m>=hi)){
   const bounds=no("SELECT MIN(month) AS lo,MAX(month) AS hi FROM mfp_budget_months");
-  if(bounds.lo!==lo||bounds.hi!==hi)return fallback();
+  if(bounds.lo!==lo||bounds.hi!==hi)return fallback("budget month range changed");
  }
  const immediate="Category/__ImmediateIncome__",deferred="Category/__DeferredIncome__",split="Category/__Split__";
  const touched=new Map(),income=new Map(summaries.map(r=>[r.month,{immediate:Number(r.immediate)||0,deferred_received:Number(r.deferred_received)||0}]));
  for(const month of months){
-  if(!income.has(month))return fallback();
+  if(!income.has(month))return fallback("dirty month missing from summary");
   const old=new Map(nr("SELECT category_id,activity_cents FROM mfp_monthly_activity WHERE month=?",[month]).map(x=>[x.category_id,x.activity_cents]));
-  let values;
-  if(delta&&months.length===1&&delta.month===month&&Number.isSafeInteger(delta.cents)){
-   values=new Map(old);
-   const inc=income.get(month);
-   values.set(immediate,inc.immediate);values.set(deferred,inc.deferred_received);
-   if(delta.category!=null&&delta.category!==split){
-    // If the expected source bucket is absent, use the independent SQL view.
-    if(!values.has(delta.category))values=null;
-    else values.set(delta.category,Number(values.get(delta.category))+delta.cents);
-   }
-  }
-  if(!values)values=new Map(nr("SELECT category_id,SUM(cents) AS activity_cents FROM mfp_budget_lines WHERE month=? AND category_id IS NOT NULL GROUP BY category_id",[month]).map(x=>[x.category_id,x.activity_cents]));
+  const values=new Map(nr("SELECT category_id,SUM(cents) AS activity_cents FROM mfp_budget_lines WHERE month=? AND category_id IS NOT NULL GROUP BY category_id",[month]).map(x=>[x.category_id,x.activity_cents]));
   income.set(month,{immediate:Number(values.get(immediate))||0,deferred_received:Number(values.get(deferred))||0});
   values.delete(immediate);values.delete(deferred);values.delete(split);
   for(const cat of new Set([...old.keys(),...values.keys()])){
    if(old.has(cat)&&values.has(cat)&&Number(old.get(cat))===Number(values.get(cat)))continue;
    if(values.has(cat))nx("INSERT OR REPLACE INTO mfp_monthly_activity(month,category_id,activity_cents) VALUES(?,?,?)",[month,cat,values.get(cat)]);
    else nx("DELETE FROM mfp_monthly_activity WHERE month=? AND category_id=?",[month,cat]);
+   stats.activityWrites++;
    if(!touched.has(cat)||month<touched.get(cat))touched.set(cat,month);
   }
  }
- if(!touched.size&&summaries.every(r=>{const inc=income.get(r.month);return inc.immediate===Number(r.immediate)&&inc.deferred_received===Number(r.deferred_received); })){nx("DELETE FROM mfp_s6_dirty_month");return;}
+ if(!touched.size&&summaries.every(r=>{const inc=income.get(r.month);return inc.immediate===Number(r.immediate)&&inc.deferred_received===Number(r.deferred_received); })){nx("DELETE FROM mfp_s6_dirty_month");return stats;}
  const deltas=new Map(),cats=new Set(nr("SELECT entity_id FROM categories").map(r=>r.entity_id));
  const updateBalance=adapter.prepare("UPDATE mfp_monthly_balances SET beginning=?,activity=?,ending=?,next_buffer_reduction=? WHERE month=? AND category_id=?");
  try{for(const [cat,month] of touched){
   if(!cats.has(cat))continue;
   const list=nr("SELECT b.*,COALESCE(a.activity_cents,0) AS new_activity FROM mfp_monthly_balances b LEFT JOIN mfp_monthly_activity a ON a.month=b.month AND a.category_id=b.category_id WHERE b.category_id=? AND b.month>=? ORDER BY b.month",[cat,month]);
-  if(!list.length||list[0].month!==month||list.at(-1).month!==hi)return fallback();
+  if(!list.length||list[0].month!==month||list.at(-1).month!==hi)return fallback("category balance range missing");
   let beginning=Number(list[0].beginning);
   for(const r of list){
+   stats.balanceVisited++;
    const activity=Number(r.new_activity),ending=beginning+Number(r.budgeted)+activity,reduction=ending<0&&r.handling==="AffectsBuffer"?-ending:0;
    if(beginning!==Number(r.beginning)||activity!==Number(r.activity)||ending!==Number(r.ending)||reduction!==Number(r.next_buffer_reduction)){
-    updateBalance.run([beginning,activity,ending,reduction,r.month,cat]);
+    updateBalance.run([beginning,activity,ending,reduction,r.month,cat]);stats.balanceWrites++;
     const d=deltas.get(r.month)||{ending:0,reduction:0};d.ending+=ending-Number(r.ending);d.reduction+=reduction-Number(r.next_buffer_reduction);deltas.set(r.month,d);
    }
    beginning=reduction?0:ending;
@@ -209,7 +284,7 @@ function refreshDirtyMonths(delta=null){
  let available=0,previous=0;
  const updateSummary=adapter.prepare("UPDATE mfp_monthly_summary SET immediate=?,deferred_received=?,deferred_released=?,bucket_total=?,previous_overspending=?,available=?,carryover=? WHERE month=?");
  try{for(let i=0;i<summaries.length;i++){
-  const r=summaries[i],m=r.month,inc=income.get(m),d=deltas.get(m)||{ending:0,reduction:0};
+  const r=summaries[i],m=r.month,inc=income.get(m),d=deltas.get(m)||{ending:0,reduction:0};stats.summaryVisited++;
   // At the first cached month the view can still release deferred income
   // from the preceding month only if that month exists in the source.
   const released=i?income.get(summaries[i-1].month).deferred_received:Number(r.deferred_released)||0;
@@ -218,10 +293,10 @@ function refreshDirtyMonths(delta=null){
   const carry=available-inc.immediate-released+budgeted;
   const vals=[inc.immediate,inc.deferred_received,released,bucket,previous,available,carry];
   const keys=["immediate","deferred_received","deferred_released","bucket_total","previous_overspending","available","carryover"];
-  if(keys.some((k,j)=>Number(r[k])!==vals[j]))updateSummary.run([...vals,m]);
+  if(keys.some((k,j)=>Number(r[k])!==vals[j])){updateSummary.run([...vals,m]);stats.summaryWrites++;}
   previous=(Number(summaries[i+1]?.previous_overspending)||0)+d.reduction;
  }}finally{updateSummary.free();}
- nx("DELETE FROM mfp_s6_dirty_month");
+ nx("DELETE FROM mfp_s6_dirty_month");return stats;
 }
 
 
@@ -246,7 +321,7 @@ function editTestTransaction(id,amount,notes,baseline){
  const start=performance.now(),old=testEditorRow(id);if(!eligibleTestRow(old))throw Error("This test editor only changes ordinary unreconciled transactions.");
  if(no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_closed_accounts'")&&no("SELECT 1 AS ok FROM mfp_closed_accounts WHERE account_id=?",[old.account_id]))throw Error("Reopen this account before editing transactions.");
  if(Number(old.amount)===amount&&old.notes===notes)return {revision,commitMs:0,calcMs:0,changeCount:0,unchanged:true,patch:editPatch(id),history:historyInfo()};
- const next=crypto.randomUUID();let calcMs=0,changeCount=0,mutationMs=0,historyMs=0,flushMs=0;
+ const next=crypto.randomUUID();let calcMs=0,changeCount=0,mutationMs=0,historyMs=0,flushMs=0,calculation=calcReport("note-only");
  nx("BEGIN IMMEDIATE");
  try{
   const m=performance.now();startCapture();
@@ -258,14 +333,14 @@ function editTestTransaction(id,amount,notes,baseline){
    const newCents=no("SELECT CAST(ROUND(amount_milliunits*100) AS INTEGER) AS cents FROM transactions WHERE entity_id=?",[id]).cents;
    // The editor cannot modify date, category, account, splits or transfers.
    // Exactly one existing source line changes its amount; no row-count changes.
-   refreshDirtyMonths({month:old.month,category:old.on_budget===1?old.category_id:null,cents:Number(newCents)-Number(old.cents)});
+   calculation=refreshDirtyMonths({month:old.month,category:old.on_budget===1?old.category_id:null,cents:Number(newCents)-Number(old.cents)});
   }
   calcMs=performance.now()-t;
   const h=performance.now();saveHistory("Edit transaction amount/notes",changes,JSON.stringify({kind:"testAmountNotes",id}));nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[next]);historyMs=performance.now()-h;
   const f=performance.now();nx("COMMIT");flushMs=performance.now()-f;
  }catch(e){try{nx("ROLLBACK");}catch{}throw e;}
  revision=next;readerImages.set(adapter,occToken(revision));const commitMs=performance.now()-start;
- return {revision,commitMs,calcMs,changeCount,mutationMs,historyMs,flushMs,patch:editPatch(id),history:historyInfo()};
+ return {revision,commitMs,calcMs,changeCount,mutationMs,historyMs,flushMs,calculation,patch:editPatch(id),history:historyInfo()};
 }
 function historyTestScope(scope){try{const x=JSON.parse(scope);if(x.kind==="testAmountNotes"&&(typeof x.id==="string"||typeof x.id==="number"))return x;}catch{}return null;}
 
