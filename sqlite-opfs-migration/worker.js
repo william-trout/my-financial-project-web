@@ -1,6 +1,7 @@
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
-const PATH="/migration-budget.sqlite",SCHEMA=6,LOCK="mfp-opfs-migration-stage1";
+const CHECKOUT_MODE=new URL(self.location.href).searchParams.get("slot")==="checkout";
+const PATH=CHECKOUT_MODE?"/local-checkout-budget.sqlite":"/migration-budget.sqlite",SCHEMA=6,LOCK="mfp-opfs-migration-stage1";
 let sqlite,pool,native,adapter,revision=null,lockRelease,queue=Promise.resolve();
 const readerImages=new WeakMap();
 const context=()=>null;
@@ -1367,5 +1368,32 @@ function refreshCopyAllocations(month,ids){
  writeCalcBatch("mfp_monthly_summary",["month"],["budgeted","bucket_total","previous_overspending","available","carryover"],patches,stats);stats.summaryWrites=patches.length;return stats;
 }
 
-const operations={maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:()=>moveHistory(false),redo:()=>moveHistory(true),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
-self.onmessage=e=>{const {id,method,args=[]}=e.data;queue=queue.catch(()=>{}).then(async()=>{const start=performance.now();try{if(!Object.prototype.hasOwnProperty.call(operations,method))throw Error("Unsupported database operation: "+method);const value=await operations[method](...args);postMessage({id,ok:true,value,ms:performance.now()-start});}catch(e){postMessage({id,ok:false,error:e.message||String(e),code:e.code,ms:performance.now()-start});}});};
+
+function checkoutOnly(){if(!CHECKOUT_MODE)throw Error("Checkout operations require the separate local-file workspace.");}
+function checkoutIdentity(){checkoutOnly();return {connected:!!native,id:native?no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null:null,revision};}
+async function checkoutImport(bytes,id){
+ checkoutOnly();if(typeof id!=="string"||!/^[0-9a-f-]{36}$/i.test(id))throw Error("Invalid checkout session.");
+ const result=await importCopy(bytes);
+ tx(()=>nx("INSERT INTO mfp_s6_settings(key,value) VALUES('local-checkout-session',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[id]));
+ return {...result,checkoutId:id};
+}
+function assertCheckout(id,expectedRevision){
+ const identity=checkoutIdentity();if(!identity.connected||identity.id!==id)throw Error("Checkout session does not match the installed working copy. Export it for recovery.");
+ if(expectedRevision!=null&&identity.revision!==expectedRevision)throw conflict();
+ return identity;
+}
+async function checkoutExport(id,expectedRevision){
+ assertCheckout(id,expectedRevision);
+ progress("Verify working database before check-in");
+ const verification=verifyBudget(),links=verifyTransactionLinks();
+ if(Object.values(verification.checks).some(n=>n!==0)||Object.values(links).some(n=>n!==0))throw Error("Working database failed integrity checks; external file was not changed.");
+ const rev=revision,bytes=await exportCopy();assertCheckout(id,rev);
+ return {bytes,revision:rev};
+}
+async function checkoutRelease(id,expectedRevision){
+ assertCheckout(id,expectedRevision);
+ return discardCopy();
+}
+
+const operations={checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:()=>moveHistory(false),redo:()=>moveHistory(true),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+self.onmessage=e=>{const {id,method,args=[]}=e.data;queue=queue.catch(()=>{}).then(async()=>{const start=performance.now();try{if(!Object.prototype.hasOwnProperty.call(operations,method))throw Error("Unsupported database operation: "+method);if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the local checkout controls.");const value=await operations[method](...args);postMessage({id,ok:true,value,ms:performance.now()-start});}catch(e){postMessage({id,ok:false,error:e.message||String(e),code:e.code,ms:performance.now()-start});}});};
