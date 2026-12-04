@@ -1,12 +1,158 @@
-/* One-time, device-local installation of an existing YNAB4 SQLite database.
-   Never sends the selected file to a server. Keeps source schema unchanged. */
+/* IndexedDB working database with optional explicitly selected local/OneDrive file synchronization. */
 (function(){
 "use strict";
 const NAME="mfp-installed-ynab4",STORE="files",KEY="source";
 function openStore(){return new Promise((resolve,reject)=>{const r=indexedDB.open(NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore(STORE);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
+
+const STORAGE_CONFIG="database-storage-v1",LAST_SAVED="database-last-saved";
+const storageLabel=m=>({browser:"Browser storage",local:"Local file",onedrive:"OneDrive"})[m]||"Browser storage";
+const storageConfig=async()=>await readLocal(STORAGE_CONFIG)||{mode:"browser"};
+let storageMessage="",storageBusy=false,storageTimer=null;
+async function digest(bytes){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new Uint8Array(bytes))),b=>b.toString(16).padStart(2,"0")).join("");}
+async function storageStatus(message){
+ if(message!==undefined)storageMessage=message;
+ const config=await storageConfig(),pending=config.mode!=="browser"&&(await readLocal(JOURNAL))?.revision!==config.syncedRevision;
+ const label=storageLabel(config.mode)+(config.name?" · "+config.name:"");
+ const saved=await readLocal(LAST_SAVED);
+ const banner=document.getElementById("mfp-storage-banner");
+ if(banner){banner.hidden=config.mode==="browser";banner.textContent=label+" — "+(storageBusy?"Checking / synchronizing…":(pending?"Changes saved internally; synchronization pending":"External file synchronized")+(storageMessage?" — "+storageMessage:""));banner.style.color=pending||storageMessage?"#9a3412":"#17613a";}
+ const detail=document.getElementById("mfp-storage-status");
+ if(detail)detail.textContent="Active: "+label+"\n"+(config.mode==="browser"?"Database is private to this browser.":(pending?"Internal changes saved; external synchronization pending":"External file synchronized")+(storageMessage?"\n"+storageMessage:""))+"\nLast internal save: "+(saved?new Date(saved).toLocaleString():"Not recorded")+(config.savedAt?"\nLast external sync: "+new Date(config.savedAt).toLocaleString():"");
+ const status=document.getElementById("mfp-load-storage");if(status)status.textContent=label;
+ const ver=document.getElementById("mfp-load-last-saved");if(ver)ver.textContent=saved?new Date(saved).toLocaleString():"Not recorded";
+ return {config,pending};
+}
+function scheduleStorageSync(){
+ clearTimeout(storageTimer);
+ storageTimer=setTimeout(()=>{syncStorage().catch(e=>console.error("External synchronization",e));},150);
+ storageStatus().catch(console.error);
+}
+async function readExternal(config){
+ if(config.mode==="local"){
+  if(!config.handle?.getFile)throw Error("Local file access unavailable. Reconnect the selected file.");
+  if(await config.handle.queryPermission({mode:"readwrite"})!=="granted")throw Error("Permission required. Open Settings → Database Storage → Reconnect.");
+  const file=await config.handle.getFile();return {bytes:new Uint8Array(await file.arrayBuffer()),name:file.name};
+ }
+ if(config.mode==="onedrive")return window.MFPOneDrive.readDatabase(config);
+ throw Error("No external database selected.");
+}
+async function writeExternal(config,bytes,prior){
+ if(config.mode==="local"){
+  // Re-read immediately before opening the writable stream. The browser replaces
+  // the original only when close succeeds; use only one writer across browsers.
+  const actual=await readExternal(config);
+  if(await digest(actual.bytes)!==await digest(prior.bytes))throw Error("The local file changed before saving. Nothing was overwritten.");
+  const stream=await config.handle.createWritable({keepExistingData:false});
+  try{await stream.write(bytes);const beforeClose=await config.handle.getFile();if(await digest(await beforeClose.arrayBuffer())!==await digest(prior.bytes))throw Error("Local file changed before final save. Nothing was overwritten.");await stream.close();}catch(e){try{await stream.abort();}catch{}throw e;}
+ }else await window.MFPOneDrive.writeDatabase(config,bytes,prior.etag);
+}
+async function installStorageCopy(bytes,name,version,config){
+ const revision=crypto.randomUUID(),stamp=new Date().toISOString(),idb=await openStore();
+ return new Promise((ok,bad)=>{const tx=idb.transaction(STORE,"readwrite"),os=tx.objectStore(STORE);
+ os.put(bytes,KEY);os.put(name,"source-filename");os.put(version,"source-version");os.put({revision,undo:[],redo:[]},JOURNAL);os.put(stamp,LAST_SAVED);
+ os.put({...config,syncedRevision:revision,savedAt:config.mode==="browser"?null:stamp},STORAGE_CONFIG);
+ tx.oncomplete=()=>{idb.close();ok();};tx.onabort=()=>{idb.close();bad(tx.error||Error("Could not install working copy"));};});
+}
+async function syncStorageCore(){
+ const config=await storageConfig();if(config.mode==="browser"){await storageStatus("");return false;}
+ const snap=await journalSnapshot();if(!snap.bytes)return false;
+ storageBusy=true;await storageStatus("");
+ try{
+  const external=await readExternal(config),externalHash=await digest(external.bytes),localHash=await digest(snap.bytes);
+  const pending=snap.journal.revision!==config.syncedRevision;
+  if(externalHash===localHash){
+   if(pending||config.baseHash!==localHash)await writeLocal(STORAGE_CONFIG,{...config,baseHash:localHash,syncedRevision:snap.journal.revision,savedAt:new Date().toISOString()});
+   return false;
+  }
+  if(externalHash!==config.baseHash){
+   if(pending)throw Error("Conflict: external file changed and this browser has unsynchronized edits. Both copies preserved. Export the internal budget before resolving.");
+   await inspect(external.bytes);const schema=await schemaVersion(external.bytes);if(schema!==SCHEMA)throw Error("External database schema differs. Open it explicitly in Load Budget.");
+   await ensureDailyBackup();
+   await installStorageCopy(external.bytes,external.name||config.name,external.name||config.name,{...config,name:external.name||config.name,baseHash:externalHash});
+   closeBlockReader();
+   storageMessage="Newer external copy loaded; local undo history reset.";
+   return true;
+  }
+  if(!pending)throw Error("Local and external copies differ unexpectedly. Both copies preserved.");
+  await writeExternal(config,new Uint8Array(snap.bytes),external);
+  const verified=await readExternal(config);
+  if(await digest(verified.bytes)!==localHash)throw Error("External save could not be verified. Internal changes retained.");
+  await writeLocal(STORAGE_CONFIG,{...config,baseHash:localHash,syncedRevision:snap.journal.revision,savedAt:new Date().toISOString()});
+  return false;
+ }catch(e){storageMessage=e.message||String(e);return false;}
+ finally{storageBusy=false;await storageStatus();}
+}
+function syncStorage(){return queued(async()=>{const pulled=await syncStorageCore();if(pulled)changed(null);return pulled;});}
+let storageInitial;
+function initializeStorage(){return storageInitial||(storageInitial=queued(syncStorageCore));}
+async function selectStorage(config){
+ return queued(async()=>{
+  const old=await storageConfig(),snap=await journalSnapshot();
+  if(config.mode!=="browser"&&old.mode!=="browser"&&snap.journal.revision!==old.syncedRevision){await syncStorageCore();const latest=await storageConfig();if((await journalSnapshot()).journal.revision!==latest.syncedRevision)throw Error("Unsynchronized changes exist. Synchronize or export them before switching storage.");}
+  if(config.mode==="browser"){
+   if(!snap.bytes)throw Error("Load a budget file first.");
+   await writeLocal(STORAGE_CONFIG,{mode:"browser"});sessionStorage.removeItem("mfp-storage-selection");storageMessage="";await storageStatus();return;
+  }
+  const ext=await readExternal(config);await inspect(ext.bytes);
+  const schema=await schemaVersion(ext.bytes);if(![3,4,5].includes(schema))throw Error("Unsupported database version "+schema);
+  await ensureDailyBackup();
+  await installStorageCopy(ext.bytes,ext.name||config.name,ext.name||config.name,{...config,name:ext.name||config.name,baseHash:await digest(ext.bytes)});
+  sessionStorage.removeItem("mfp-storage-selection");storageMessage="";await storageStatus();changed(null);
+ });
+}
+async function chooseLocalStorage(){
+ if(!window.showOpenFilePicker)throw Error("This browser does not expose writable local file selection. Use Browser storage or OneDrive.");
+ const [handle]=await window.showOpenFilePicker({multiple:false});
+ if(!handle)return;
+ if(await handle.requestPermission({mode:"readwrite"})!=="granted")throw Error("Read/write permission is required.");
+ if(!confirm("Open "+handle.name+" as the live database? Future saves will update this exact file."))return;
+ await selectStorage({mode:"local",name:handle.name,handle});
+}
+async function chooseCloudStorage(){
+ sessionStorage.setItem("mfp-storage-selection","onedrive");
+ await window.MFPOneDrive.chooseDatabase(async config=>{
+  if(!confirm("Open "+config.name+" as the live OneDrive database? Future saves will update this exact file."))return;
+  await selectStorage(config);
+ });
+}
+async function reconnectStorage(){
+ const config=await storageConfig();
+ if(config.mode==="local"){
+  if(!config.handle?.requestPermission)throw Error("Local file handle unavailable.");
+  if(await config.handle.requestPermission({mode:"readwrite"})!=="granted")throw Error("Read/write permission was not granted.");
+ }else if(config.mode==="onedrive"){
+  if(!await window.MFPOneDrive.connectDatabase())return;
+ }
+ await syncStorage();
+}
+function installStoragePanel(host,loadControl,rename){
+ const section=document.createElement("section");section.id="mfp-database-storage";section.className="panel";
+ const h=document.createElement("h3");h.textContent="Database Storage";
+ const status=document.createElement("p");status.id="mfp-storage-status";status.style.whiteSpace="pre-line";status.setAttribute("role","status");
+ const select=document.createElement("select");select.setAttribute("aria-label","Database storage");for(const m of ["browser","local","onedrive"])select.add(new Option(storageLabel(m),m));
+ const help=document.createElement("p");const load=document.createElement("button");load.type="button";load.textContent="Load Budget";
+ const internal=document.createElement("button");internal.type="button";internal.textContent="Use current copy in browser storage";
+ const sync=document.createElement("button");sync.type="button";sync.textContent="Synchronize now";
+ const reconnect=document.createElement("button");reconnect.type="button";reconnect.textContent="Reconnect";
+ const error=document.createElement("p");error.setAttribute("role","alert");
+ const run=fn=>async()=>{error.textContent="";try{await fn();await refresh();}catch(e){error.textContent=e.name==="AbortError"?"Selection cancelled.":e.message;await storageStatus();}};
+ function update(){const m=select.value;help.textContent=m==="browser"?"Load a separate internal copy. The original file is not modified.":m==="local"?"Open a writable database file. Changes are saved internally, then exported back to this exact file.":"Open a OneDrive database. Changes are saved internally, then exported back to this exact file. Use one browser at a time.";internal.hidden=m!=="browser";load.hidden=m==="browser";loadControl.hidden=m!=="browser";loadControl.style.display=m==="browser"?"block":"none";}
+ async function refresh(){const c=await storageConfig();select.value=sessionStorage.getItem("mfp-storage-selection")||c.mode;rename.disabled=c.mode!=="browser";sync.hidden=reconnect.hidden=c.mode==="browser";update();await storageStatus();}
+ select.onchange=update;
+ load.onclick=run(()=>select.value==="local"?chooseLocalStorage():chooseCloudStorage());
+ internal.onclick=run(async()=>{if(confirm("Use the current working copy only in this browser? This preserves all internal changes, including any pending ones. The external file will not be changed."))await selectStorage({mode:"browser"});});
+ sync.onclick=run(syncStorage);reconnect.onclick=run(reconnectStorage);
+ section.append(h,select,help,load,internal,sync,reconnect,status,error);host.append(section);
+ // Load Budget remains the entry point for all three modes.
+ const liveLoad=document.createElement("button");liveLoad.type="button";liveLoad.textContent="Load Budget from selected storage";liveLoad.style.cssText=loadControl.style.cssText;liveLoad.style.display="none";loadControl.after(liveLoad);liveLoad.onclick=run(()=>select.value==="local"?chooseLocalStorage():chooseCloudStorage());
+ const oldUpdate=select.onchange;select.onchange=()=>{sessionStorage.setItem("mfp-storage-selection",select.value);oldUpdate();liveLoad.style.display=select.value==="browser"?"none":"block";};
+ refresh().then(()=>{liveLoad.style.display=select.value==="browser"?"none":"block";}).catch(e=>error.textContent=e.message);
+ window.addEventListener("mfp-database-installed",()=>{if(section.isConnected)refresh().then(()=>{liveLoad.style.display=select.value==="browser"?"none":"block";}).catch(console.error);},{once:true});
+}
+
 async function getFile(){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE),r=tx.objectStore(STORE).get(KEY);r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error);tx.oncomplete=()=>db.close();});}
 async function getFilename(){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE),r=tx.objectStore(STORE).get("source-filename");r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error);tx.oncomplete=()=>db.close();});}
-async function renameInstalledDatabase(filename){
+async function renameInstalledDatabase(filename){if((await storageConfig()).mode!=="browser")throw Error("Rename the external file outside the app, then reopen it.");
  const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite"),os=tx.objectStore(STORE);os.put(filename,"source-filename");os.put(filename,"source-version");tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>{db.close();reject(tx.error);};});
 }
 function currentAppVersion(){const src=document.querySelector('script[src*="js/app.js"]')?.getAttribute("src")||"";return src.match(/(?:v=|version=)([0-9-]+)/)?.[1]||"169";}
@@ -17,7 +163,7 @@ async function exportInstalledDatabase(){
  const name=filename+"-"+stamp+"-v"+currentAppVersion()+".sqlite";
  const blob=new Blob([bytes],{type:"application/x-sqlite3"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);return name;
 }
-async function putFile(bytes,filename,version=filename){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite");tx.objectStore(STORE).put(bytes,KEY);tx.objectStore(STORE).put(filename,"source-filename");tx.objectStore(STORE).put(version,"source-version");tx.objectStore(STORE).put({revision:crypto.randomUUID(),undo:[],redo:[]},"undo-journal");tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>{db.close();reject(tx.error);};});}
+async function putFile(bytes,filename,version=filename,browserLoad=false){return queued(async()=>{const config=await storageConfig();if(browserLoad){const snap=await journalSnapshot();if(config.mode!=="browser"&&snap.journal.revision!==config.syncedRevision)throw Error("Synchronize pending external changes before loading another budget.");await installStorageCopy(bytes,filename,version,{mode:"browser"});sessionStorage.removeItem("mfp-storage-selection");await storageStatus("");return;}if(config.mode!=="browser"){const pulled=await syncStorageCore();if(pulled){changed(null);throw Error("External budget changed. Review the new copy before restoring.");}if(storageMessage)throw Error("Resolve external synchronization before restoring: "+storageMessage);filename=config.name;}const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite");tx.objectStore(STORE).put(bytes,KEY);tx.objectStore(STORE).put(filename,"source-filename");tx.objectStore(STORE).put(version,"source-version");tx.objectStore(STORE).put({revision:crypto.randomUUID(),undo:[],redo:[]},"undo-journal");tx.objectStore(STORE).put(new Date().toISOString(),LAST_SAVED);tx.oncomplete=()=>{db.close();scheduleStorageSync();resolve();};tx.onerror=()=>{db.close();reject(tx.error);};});});}
 async function getVersion(){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE),r=tx.objectStore(STORE).get("source-version");r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error);tx.oncomplete=()=>db.close();});}
 let engine;
 function sql(){if(!engine)engine=new Promise((resolve,reject)=>{if(window.initSqlJs)return window.initSqlJs({locateFile:f=>"https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.13.0/"+f}).then(resolve,reject);const s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.13.0/sql-wasm.js";s.onload=()=>window.initSqlJs({locateFile:f=>"https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.13.0/"+f}).then(resolve,reject);s.onerror=()=>reject(Error("Could not load SQLite engine"));document.head.append(s);});return engine;}
@@ -25,11 +171,11 @@ async function inspect(bytes){if(bytes.byteLength<100||new TextDecoder().decode(
 // Serialize working-copy updates and reject stale writes across tabs.
 let writeQueue=Promise.resolve();
 const JOURNAL="undo-journal",LIMIT=50,PAGE=4096;
-function queued(fn){const task=writeQueue.then(fn);writeQueue=task.catch(()=>{});return task;}
+function queued(fn){const task=writeQueue.then(()=>navigator.locks?navigator.locks.request("mfp-database-write-v1",fn):fn());writeQueue=task.catch(()=>{});return task;}
 async function journalSnapshot(){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE),os=tx.objectStore(STORE),b=os.get(KEY),j=os.get(JOURNAL),n=os.get("source-filename");tx.oncomplete=()=>{db.close();resolve({bytes:b.result,filename:n.result,journal:j.result||{revision:null,undo:[],redo:[]}});};tx.onabort=()=>{db.close();reject(tx.error);};});}
 function delta(a,b){const pages=[];for(let i=0;i<Math.max(a.length,b.length);i+=PAGE){const x=a.slice(i,i+PAGE),y=b.slice(i,i+PAGE);if(x.length!==y.length||x.some((v,k)=>v!==y[k]))pages.push({offset:i,before:x,after:y});}return {beforeLength:a.length,afterLength:b.length,pages};}
 function applyDelta(bytes,entry,forward){const out=new Uint8Array(forward?entry.afterLength:entry.beforeLength);out.set(bytes.subarray(0,out.length));for(const p of entry.pages){const part=forward?p.after:p.before;if(part.length)out.set(part,p.offset);}return out;}
-async function persistJournal(snapshot,next,journal,upgrade=false){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite"),os=tx.objectStore(STORE),b=os.get(KEY),j=os.get(JOURNAL),n=os.get("source-filename");let conflict=false;function check(){if([b,j,n].some(r=>r.readyState!=="done"))return;const current=new Uint8Array(b.result||[]),prior=new Uint8Array(snapshot.bytes||[]);if(n.result!==snapshot.filename||(j.result?.revision||null)!==snapshot.journal.revision||current.length!==prior.length||current.some((v,i)=>v!==prior[i])){conflict=true;tx.abort();return;}if(upgrade){os.put({bytes:snapshot.bytes,filename:snapshot.filename,journal:snapshot.journal,created:new Date().toISOString()},'schema-recovery:'+snapshot.filename+':S'+String(upgrade).padStart(3,'0'));os.put(snapshot.filename+'-S'+String(SCHEMA).padStart(3,'0'),'source-version');}os.put(next,KEY);os.put(journal,JOURNAL);}b.onsuccess=j.onsuccess=n.onsuccess=check;tx.oncomplete=()=>{db.close();resolve();};tx.onabort=()=>{db.close();reject(Error(conflict?"Budget changed in another tab; retry.":tx.error?.message||"Save aborted"));};});}
+async function persistJournal(snapshot,next,journal,upgrade=false){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite"),os=tx.objectStore(STORE),b=os.get(KEY),j=os.get(JOURNAL),n=os.get("source-filename");let conflict=false;function check(){if([b,j,n].some(r=>r.readyState!=="done"))return;const current=new Uint8Array(b.result||[]),prior=new Uint8Array(snapshot.bytes||[]);if(n.result!==snapshot.filename||(j.result?.revision||null)!==snapshot.journal.revision||current.length!==prior.length||current.some((v,i)=>v!==prior[i])){conflict=true;tx.abort();return;}if(upgrade){os.put({bytes:snapshot.bytes,filename:snapshot.filename,journal:snapshot.journal,created:new Date().toISOString()},'schema-recovery:'+snapshot.filename+':S'+String(upgrade).padStart(3,'0'));os.put(snapshot.filename+'-S'+String(SCHEMA).padStart(3,'0'),'source-version');}os.put(next,KEY);os.put(journal,JOURNAL);os.put(new Date().toISOString(),LAST_SAVED);}b.onsuccess=j.onsuccess=n.onsuccess=check;tx.oncomplete=()=>{db.close();scheduleStorageSync();resolve();};tx.onabort=()=>{db.close();reject(Error(conflict?"Budget changed in another tab; retry.":tx.error?.message||"Save aborted"));};});}
 function context(){return window.MFPCaptureUndoContext?.()||null;}
 function changed(ctx){window.dispatchEvent(new CustomEvent("mfp-database-installed",{detail:{undoContext:ctx}}));window.dispatchEvent(new Event("mfp-undo-changed"));}
 function commitWorkingCopy(mutator,description="Modify budget",afterContext=null,budgetEdit=null,skipBudgetRefresh=false){return queued(async()=>{await ensureDailyBackup();const snapshot=await journalSnapshot();if(!snapshot.bytes)throw Error("No installed database");if(await schemaVersion(snapshot.bytes)!==SCHEMA)throw Error("Database schema upgrade required");const original=new Uint8Array(snapshot.bytes),beforeContext=context(),SQL=await sql(),db=new SQL.Database(original);let next,budgetResult;try{db.run("BEGIN");const result=mutator(db);if(result?.then)throw Error("Database mutator must be synchronous");if(budgetEdit)refreshBudgetAssignment(db,budgetEdit);else if(!skipBudgetRefresh)refreshBudgetCache(db);budgetResult=budgetEdit?readBudgetWindow(db,budgetEdit.months):null;db.run("COMMIT");next=db.export();}finally{db.close();}const patch=delta(original,next);if(!patch.pages.length)return budgetResult;await inspect(next);const entry={...patch,description:String(description),time:new Date().toISOString(),beforeContext,afterContext:afterContext||context()};const journal={revision:crypto.randomUUID(),undo:[...snapshot.journal.undo,entry].slice(-LIMIT),redo:[]};await persistJournal(snapshot,next,journal);if(budgetEdit){window.dispatchEvent(new Event("mfp-undo-changed"));return budgetResult;}if(skipBudgetRefresh){window.dispatchEvent(new Event("mfp-undo-changed"));return budgetResult;}changed(null);});}
@@ -38,7 +184,7 @@ function clearHistory(){return queued(async()=>{const snapshot=await journalSnap
 async function historyInfo(){const j=await readLocal(JOURNAL)||{undo:[],redo:[]};const brief=e=>({description:e.description,time:e.time});return {undo:j.undo.map(brief).reverse(),redo:j.redo.map(brief).reverse()};}
 async function historyDetails(forward,count){const snapshot=await journalSnapshot(),entries=forward?snapshot.journal.redo:snapshot.journal.undo;if(!snapshot.bytes||count<1||count>entries.length)throw Error("History entry unavailable");let bytes=new Uint8Array(snapshot.bytes),prior;for(let i=0;i<count;i++){prior=bytes;bytes=applyDelta(bytes,entries[entries.length-1-i],forward);}const SQL=await sql();function rows(data){const db=new SQL.Database(data);try{const result=db.exec("SELECT t.entity_id,a.name AS account,p.name AS payee,t.txn_date,t.amount_milliunits,t.cleared,t.accepted,t.category_id,t.deleted FROM transactions t LEFT JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id");return new Map((result[0]?.values||[]).map(row=>[row[0],row.slice(1)]));}finally{db.close();}}const before=rows(prior),after=rows(bytes),changes=[];for(const id of new Set([...before.keys(),...after.keys()])){const a=before.get(id),b=after.get(id);if(JSON.stringify(a)===JSON.stringify(b))continue;const fmt=r=>r? [r[0],r[1],r[2],(Number(r[3])/1000).toFixed(2),r[4],r[5]?"Approved":"Not approved",r[6]?"Category ID: "+r[6]:"No category",r[7]?"Deleted":""].filter(Boolean).join(" · "):"Not present";changes.push("Before: "+fmt(a)+"\nAfter: "+fmt(b));}return {count:changes.length,changes:changes.slice(0,100)};}
 
-function showDatabaseStatus(status,counts,filename,version){if(!status)return;status.style.whiteSpace="pre-line";status.replaceChildren();for(const [label,value] of [["Current budget:",filename||"Unknown"],["Current version:",version||filename||"Unknown"],["Verified:",counts.accounts+" accounts, "+counts.transactions+" transactions"]]){const group=document.createElement("div");group.style.marginBottom="12px";const title=document.createElement("strong");title.textContent=label;const body=document.createElement("div");body.style.fontWeight="400";body.textContent=value;group.append(title,body);status.append(group); }}
+function showDatabaseStatus(status,counts,filename,version){if(!status)return;status.style.whiteSpace="pre-line";status.replaceChildren();for(const [label,value] of [["Current budget:",filename||"Unknown"],["Current version:",version||filename||"Unknown"],["Storage location:","Checking…"],["Last saved:","Checking…"],["Verified:",counts.accounts+" accounts, "+counts.transactions+" transactions"]]){const group=document.createElement("div");group.style.marginBottom="12px";const title=document.createElement("strong");title.textContent=label;const body=document.createElement("div");body.style.fontWeight="400";body.textContent=value;if(label==="Storage location:")body.id="mfp-load-storage";if(label==="Last saved:")body.id="mfp-load-last-saved";group.append(title,body);status.append(group); }storageStatus().catch(console.error); }
 const backupMagic="MFPBACKUP1";
 async function backupKey(password,salt){const material=typeof password==="string"?await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveKey"]):password;return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:600000,hash:"SHA-256"},material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);}
 async function encryptedBackup(password,snapshot){
@@ -91,11 +237,11 @@ function backupPanel(panel){
  const options=document.createElement("div");options.hidden=true;options.style.cssText="margin-top:12px";const external=document.createElement("button");external.type="button";external.textContent="Choose external backup file";external.style.cssText="display:block;width:100%;min-height:44px;padding:10px;border:1px solid #173852;border-radius:8px;background:#173852;color:white;font-size:16px";const list=document.createElement("div");const externalLabel=document.createElement("h4");externalLabel.textContent="Restore from phone or cloud storage";options.append(externalLabel,external,list);panel.append(options);
  restore.onclick=()=>run(async()=>{options.hidden=!options.hidden;if(options.hidden)return;list.replaceChildren();const name=await getFilename();const entries=name?await readLocal("daily:"+name)||[]:[];const label=document.createElement("h4");label.textContent="Automatic daily backups";list.append(label);const hint=document.createElement("p");hint.textContent=entries.length?"Select a saved daily backup for this budget to restore it. Up to seven are kept.":"No automatic backups saved for this budget yet.";list.append(hint);for(const entry of entries){const b=document.createElement("button");b.type="button";b.style.cssText="display:block;width:100%;margin:12px 0;padding:12px;text-align:left;overflow-wrap:anywhere;border:1px solid #173852;border-radius:8px;background:#eef4f8;color:#173852;font-size:14px";b.textContent="Restore daily backup — "+entry.day+"\n"+entry.name;b.style.whiteSpace="pre-line";b.onclick=()=>run(async()=>restoreFile(entry.blob,entry.name,await recoveryKey()));list.append(b);}});
  external.onclick=()=>{try{restorePassword=password.value?pass():null;status.textContent="Choose an encrypted backup file…";beginFileSelection("restore");window.dispatchEvent(new Event("mfp-keep-settings"));restorePicker.value="";restorePicker.click();}catch(e){status.textContent=e.message;}};
- async function restoreFile(file,name,p){window.dispatchEvent(new Event("mfp-keep-settings"));status.textContent="Decrypting and verifying "+name+"…";await new Promise(resolve=>setTimeout(resolve,50));let result;try{result=await decryptBackup(file,p);}catch(e){if(e.message!=="Incorrect password or damaged backup")throw e;const old=prompt("This backup could not be opened with the saved password. Enter its original password, or cancel.");if(old===null){status.textContent="Restore cancelled.";return;}result=await decryptBackup(file,old);}const counts=await inspect(result.data);if(!confirm("Replace local working budget with backup containing "+counts.transactions+" transactions?")){status.textContent="Restore cancelled.";return;}await loadRecords(result.data);await ensureDailyBackup();await putFile(result.data,result.filename,name);window.dispatchEvent(new Event("mfp-database-installed"));showDatabaseStatus(document.getElementById("mfp-budget-status"),counts,result.filename,name);status.textContent="Backup restored from "+name+".";options.hidden=true;alert("Encrypted backup restored successfully.\n\nBackup file: "+name+"\nBudget: "+result.filename+"\nVerified: "+counts.accounts+" accounts, "+counts.transactions+" transactions.\n\nThe Load Budget panel now shows the restored backup filename as Current version.");}
+ async function restoreFile(file,name,p){window.dispatchEvent(new Event("mfp-keep-settings"));status.textContent="Decrypting and verifying "+name+"…";await new Promise(resolve=>setTimeout(resolve,50));let result;try{result=await decryptBackup(file,p);}catch(e){if(e.message!=="Incorrect password or damaged backup")throw e;const old=prompt("This backup could not be opened with the saved password. Enter its original password, or cancel.");if(old===null){status.textContent="Restore cancelled.";return;}result=await decryptBackup(file,old);}const counts=await inspect(result.data);if(!confirm("Replace local working budget with backup containing "+counts.transactions+" transactions?")){status.textContent="Restore cancelled.";return;}await loadRecords(result.data);await ensureDailyBackup();await putFile(result.data,result.filename,name);window.dispatchEvent(new Event("mfp-database-installed"));showDatabaseStatus(document.getElementById("mfp-budget-status"),counts,await getFilename(),name);status.textContent="Backup restored from "+name+".";options.hidden=true;alert("Encrypted backup restored successfully.\n\nBackup file: "+name+"\nBudget: "+result.filename+"\nVerified: "+counts.accounts+" accounts, "+counts.transactions+" transactions.\n\nThe Load Budget panel now shows the restored backup filename as Current version.");}
  const selectedBackup=()=>{const file=restorePicker.files?.[0];if(!file)return;restorePicker.value="";const p=restorePassword;restorePassword=null;run(async()=>restoreFile(file,file.name,p||await configuredKey())).finally(()=>{finishFileSelection();});};restorePicker.oncancel=()=>{finishFileSelection();status.textContent="Backup selection canceled.";};restorePicker.oninput=null;restorePicker.onchange=selectedBackup;
 }
 let picker;let selectedFile=null;let installing=false;
-function installPanel(){const page=document.getElementById("pageTitle");if(!page||page.textContent!=="Settings")return;const host=document.getElementById("accountContent");if(!host||host.querySelector("#local-database-setup"))return;const panel=document.createElement("section");panel.id="local-database-setup";panel.className="panel";const heading=document.createElement("h3");heading.textContent="Load budget";const info=document.createElement("p");info.textContent="One-time installation of your existing YNAB4 SQLite file. The file stays on this device; this does not import Empower transactions.";const status=document.createElement("div");status.setAttribute("role","status");status.dataset.databaseStatus="true";status.id="mfp-budget-status";status.textContent="Checking local database…";if(!picker){picker=document.createElement("input");picker.type="file";picker.accept=".sqlite,.sqlite3,.db,application/octet-stream";picker.style.cssText="position:fixed;left:-10000px;top:0;width:1px;height:1px";picker.setAttribute("aria-label","Choose existing YNAB4 SQLite database");document.body.append(picker);}const input=picker;
+function installPanel(){const page=document.getElementById("pageTitle");if(!page||page.textContent!=="Settings")return;const host=document.getElementById("accountContent");if(!host||host.querySelector("#local-database-setup"))return;const panel=document.createElement("section");panel.id="local-database-setup";panel.className="panel";const heading=document.createElement("h3");heading.textContent="Load budget";const info=document.createElement("p");info.textContent="Load a budget using the selected Database Storage mode. This does not import Empower transactions.";const status=document.createElement("div");status.setAttribute("role","status");status.dataset.databaseStatus="true";status.id="mfp-budget-status";status.textContent="Checking local database…";if(!picker){picker=document.createElement("input");picker.type="file";picker.accept=".sqlite,.sqlite3,.db,application/octet-stream";picker.style.cssText="position:fixed;left:-10000px;top:0;width:1px;height:1px";picker.setAttribute("aria-label","Choose existing YNAB4 SQLite database");document.body.append(picker);}const input=picker;
  // Keep the native file control visible and in the settings panel on Android.
  // A user-initiated native file selection is more reliable than a scripted
  // click on a hidden, detached input across Android document providers.
@@ -111,7 +257,7 @@ function installPanel(){const page=document.getElementById("pageTitle");if(!page
  tools.append(rename,exportButton);for(const button of [rename,exportButton])button.style.cssText="box-sizing:border-box;min-width:0;min-height:44px;padding:8px 5px;border:1px solid #173852;border-radius:8px;background:#173852;color:white;font-size:14px;font-weight:600;cursor:pointer";
  rename.onclick=async()=>{try{const bytes=await getFile();if(!bytes)throw Error("No database installed");const original=(await getFilename()||"Budget Full").replace(/\.(sqlite3?|db)$/i,"");const proposed=prompt("New budget name:",original);if(proposed===null)return;const base=proposed.trim();if(!base||base.length>173||/[\\/:*?"<>|]/.test(base)||/\.(sqlite3?|db)$/i.test(base))throw Error("Enter a budget name without a file extension or path characters.");const name=base+".sqlite";await renameInstalledDatabase(name);const counts=await inspect(new Uint8Array(bytes));showDatabaseStatus(status,counts,name,name);}catch(e){alert("Rename failed: "+e.message);}};
  exportButton.onclick=async()=>{try{const name=await exportInstalledDatabase();alert("Budget export requested: "+name+"\\nThis file is not encrypted. Keep it private.");}catch(e){alert("Export failed: "+e.message);}};
- panel.append(heading,status,loadControl,tools);status.style.cssText="font-weight:600;overflow-wrap:anywhere";host.append(panel);const backupContainer=document.createElement("section");backupContainer.id="backup-recovery-settings";backupContainer.className="panel";host.append(backupContainer);backupPanel(backupContainer);let selectionStarted=!!selectedFile;getFile().then(async bytes=>{if(bytes){const counts=await inspect(new Uint8Array(bytes));const filename=await getFilename();const version=await getVersion();if(selectionStarted)return;showDatabaseStatus(status,counts,filename,version); }else if(!selectionStarted)status.textContent="No database installed on this browser yet.";}).catch(e=>status.textContent="Could not check database: "+e.message);const selected=async()=>{
+ panel.append(heading,status,loadControl,tools);status.style.cssText="font-weight:600;overflow-wrap:anywhere";host.append(panel);installStoragePanel(host,loadControl,rename);const backupContainer=document.createElement("section");backupContainer.id="backup-recovery-settings";backupContainer.className="panel";host.append(backupContainer);backupPanel(backupContainer);let selectionStarted=!!selectedFile;getFile().then(async bytes=>{if(bytes){const counts=await inspect(new Uint8Array(bytes));const filename=await getFilename();const version=await getVersion();if(selectionStarted)return;showDatabaseStatus(status,counts,filename,version); }else if(!selectionStarted)status.textContent="No database installed on this browser yet.";}).catch(e=>status.textContent="Could not check database: "+e.message);const selected=async()=>{
  const file=input.files?.[0];if(!file||installing)return;
  beginFileSelection("load");installing=true;selectedFile=file;selectionStarted=true;
  input.disabled=true;loadControl.style.opacity=".65";
@@ -122,7 +268,7 @@ function installPanel(){const page=document.getElementById("pageTitle");if(!page
   const counts=await inspect(bytes);
   liveStatus().textContent="Loading "+file.name+" ("+counts.accounts+" accounts, "+counts.transactions+" transactions)…";
   await ensureDailyBackup();
-  await putFile(bytes,file.name,file.name);
+  await putFile(bytes,file.name,file.name,true);
   const installed=await getFile(),installedName=await getFilename(),installedVersion=await getVersion();
   if(installedName!==file.name||!installed||installed.byteLength!==bytes.byteLength)throw Error("The selected budget could not be verified in local storage.");
   const installedCounts=await inspect(new Uint8Array(installed));
@@ -645,8 +791,9 @@ function readBudgetWindow(db,months){
  return {monthMaps:months.map(m=>maps.get(m)),summaries:new Map(read("SELECT * FROM mfp_monthly_summary WHERE month IN ("+marks+")",args).map(row=>[row.month.slice(0,7),row]))};
 }
 let budgetWorker=null,budgetWorkerId=0;const budgetWorkerPending=new Map();
-function budgetWorkerRequest(request){
- if(!budgetWorker){budgetWorker=new Worker("js/budget-worker.js?v=20261202-258");budgetWorker.onmessage=e=>{const {id,result,error}=e.data,p=budgetWorkerPending.get(id);if(!p)return;budgetWorkerPending.delete(id);error?p.reject(Error(error)):p.resolve(result);};budgetWorker.onerror=e=>{for(const p of budgetWorkerPending.values())p.reject(Error("Budget worker failed: "+e.message));budgetWorkerPending.clear();budgetWorker.terminate();budgetWorker=null;};}
+function budgetWorkerRequest(request){return queued(async()=>{const result=await budgetWorkerRequestInternal(request);scheduleStorageSync();return result;});}
+function budgetWorkerRequestInternal(request){
+ if(!budgetWorker){budgetWorker=new Worker("js/budget-worker.js?v=20261204-271");budgetWorker.onmessage=e=>{const {id,result,error}=e.data,p=budgetWorkerPending.get(id);if(!p)return;budgetWorkerPending.delete(id);error?p.reject(Error(error)):p.resolve(result);};budgetWorker.onerror=e=>{for(const p of budgetWorkerPending.values())p.reject(Error("Budget worker failed: "+e.message));budgetWorkerPending.clear();budgetWorker.terminate();budgetWorker=null;};}
  return new Promise((resolve,reject)=>{const id=++budgetWorkerId;budgetWorkerPending.set(id,{resolve,reject});budgetWorker.postMessage({id,request:{...request,context:context()}});});
 }
 function budgetWorkerSave(month,categoryId,amount,months){return budgetWorkerRequest({month,categoryId,amount,months});}
@@ -760,8 +907,8 @@ async function saveBudgetCategory(action,values){
  },action+" "+(values.name||values.id||""));
 }
 async function readImportData(reader){const saved=await upgradeSchema();if(!saved)throw Error("No active database");const SQL=await sql(),db=new SQL.Database(new Uint8Array(saved));try{return reader(db);}finally{db.close();}}
-window.MFPInstalledDatabase={readImportData,copyBudgetForward,saveBudgetOrder,loadBudgetWindow,loadBudgetSummary,saveBudgetAssignment,saveOverspendingHandling,loadBudgetActivityTransactions,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
-window.addEventListener("mfp-database-installed",dailyOnOpen);document.addEventListener("DOMContentLoaded",dailyOnOpen);document.addEventListener("visibilitychange",()=>{if(!document.hidden)dailyOnOpen();});
+window.MFPInstalledDatabase={initializeStorage,syncStorage,readImportData,copyBudgetForward,saveBudgetOrder,loadBudgetWindow,loadBudgetSummary,saveBudgetAssignment,saveOverspendingHandling,loadBudgetActivityTransactions,loadCategoryCatalog,loadBudgetMonth,saveBudgetCategory,getTransactionForEdit,changeSelectedTransactionCategory,moveSelectedTransactions,queryGridBlock,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryTransactionBlock,locateTransaction,repairOrphanSplitTransfers,setSelectedTransactionStatus,deleteSelectedTransactions,ordinaryTransaction,saveAccount,getFile,inspect,loadRecords,commitWorkingCopy,historyInfo,historyDetails,clearHistory,undo:count=>moveHistory(false,count),redo:count=>moveHistory(true,count)};
+window.addEventListener("mfp-database-installed",dailyOnOpen);document.addEventListener("DOMContentLoaded",dailyOnOpen);document.addEventListener("visibilitychange",()=>{if(!document.hidden){dailyOnOpen();if(storageInitial)syncStorage().catch(console.error);}});window.addEventListener("online",()=>syncStorage().catch(console.error));
 document.addEventListener("DOMContentLoaded",()=>{sessionStorage.removeItem("mfp-pending-file");window.MFPBudgetPickerActive=false;});
 window.MFPEnsureSettingsPanel=installPanel;
 const observer=new MutationObserver(()=>installPanel());document.addEventListener("DOMContentLoaded",()=>{observer.observe(document.getElementById("detail"),{subtree:true,childList:true,characterData:true});installPanel();});

@@ -4,18 +4,19 @@
 const GRAPH="https://graph.microsoft.com/v1.0",AUTH="https://login.microsoftonline.com/consumers/oauth2/v2.0",SCOPE="https://graph.microsoft.com/Files.Read";
 const CLIENT="mfp-onedrive-client-id",LAST="mfp-onedrive-last-folder",PENDING="mfp-onedrive-pkce";
 const redirect=location.origin+location.pathname;
-let token="",expires=0,authError="",returned=false;
+let token="",expires=0,authError="",returned=false,writeAuthorized=false,returnPurpose="import";
 const b64=bytes=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 const random=()=>b64(crypto.getRandomValues(new Uint8Array(32)));
 const validClient=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 const connected=()=>!!token&&Date.now()<expires-30000;
-async function signIn(id){
+async function signIn(id,purpose="import"){
  if(!validClient(id))throw Error("Enter the Microsoft application (client) ID.");
+ const scope=purpose==="import"?SCOPE:"https://graph.microsoft.com/Files.ReadWrite";
  const verifier=random(),state=random(),challenge=b64(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier))));
  localStorage.setItem(CLIENT,id);
- sessionStorage.setItem(PENDING,JSON.stringify({id,verifier,state,redirect,created:Date.now()}));
+ sessionStorage.setItem(PENDING,JSON.stringify({id,verifier,state,redirect,scope,purpose,created:Date.now()}));
  const url=new URL(AUTH+"/authorize");
- url.search=new URLSearchParams({client_id:id,response_type:"code",redirect_uri:redirect,response_mode:"query",scope:SCOPE,state,code_challenge:challenge,code_challenge_method:"S256",prompt:"select_account"}).toString();
+ url.search=new URLSearchParams({client_id:id,response_type:"code",redirect_uri:redirect,response_mode:"query",scope,state,code_challenge:challenge,code_challenge_method:"S256",prompt:"select_account"}).toString();
  location.assign(url.href);
 }
 async function finishSignIn(){
@@ -25,15 +26,15 @@ async function finishSignIn(){
  if(!pending)return;
  sessionStorage.removeItem(PENDING);
  // Remove the code before loading other app components or external requests.
- history.replaceState({screen:"Settings"},"",redirect+"?v=20261203-268#Settings");
- returned=true;
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261204-271#Settings");
+ returned=true;returnPurpose=pending.purpose||"import";
  try{
   if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
   if(p.has("error"))throw Error("Microsoft sign-in was not completed: "+p.get("error"));
-  const result=await fetch(AUTH+"/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({client_id:pending.id,grant_type:"authorization_code",code:p.get("code"),redirect_uri:redirect,code_verifier:pending.verifier,scope:SCOPE}),cache:"no-store",credentials:"omit"});
+  const result=await fetch(AUTH+"/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({client_id:pending.id,grant_type:"authorization_code",code:p.get("code"),redirect_uri:redirect,code_verifier:pending.verifier,scope:pending.scope||SCOPE}),cache:"no-store",credentials:"omit"});
   const data=await result.json();
   if(!result.ok||!data.access_token)throw Error("Microsoft sign-in failed: "+(data.error_description||data.error||result.status));
-  token=data.access_token;expires=Date.now()+Number(data.expires_in||3600)*1000;
+  token=data.access_token;expires=Date.now()+Number(data.expires_in||3600)*1000;writeAuthorized=/(?:^|\s)(?:https:\/\/graph.microsoft.com\/)?Files.ReadWrite(?:\s|$)/i.test(data.scope||pending.scope||"");
  }catch(e){authError=e.message;}
 }
 const ready=finishSignIn();
@@ -344,6 +345,64 @@ async function browse(onSelected){
  }
  if(connected())await guard(showFolder)();else config();
 }
-window.MFPOneDrive={browse,connected,browseLocal,clearCheckpoint};
-if(returned)document.addEventListener("DOMContentLoaded",()=>{ready.then(()=>{const b=document.getElementById("ynab4-browse-onedrive");if(b){const details=b.closest("details.mfp-settings-accordion");if(details)details.open=true;b.click();}});},{once:true});
+
+async function connectDatabase(purpose="storage"){
+ await ready;
+ if(connected()&&writeAuthorized)return true;
+ let id=localStorage.getItem(CLIENT)||"";
+ if(!validClient(id))id=prompt("Enter the Microsoft application (client) ID with delegated Files.ReadWrite permission:",id)||"";
+ if(!id)return false;
+ await signIn(id,purpose);return false;
+}
+function databasePath(c){if(!c.driveId||!c.id)throw Error("Missing OneDrive file identity.");return "/drives/"+encodeURIComponent(c.driveId)+"/items/"+encodeURIComponent(c.id);}
+async function requireDatabaseToken(){await ready;if(!connected()||!writeAuthorized)throw Error("OneDrive write sign-in required. Use Settings → Database Storage → Reconnect.");}
+async function readDatabase(c){
+ await requireDatabaseToken();
+ const path=databasePath(c),meta=await graph(path),url=secureDownloadUrl(meta);
+ if(meta.id!==c.id||!meta.file||!meta.eTag)throw Error("OneDrive file identity or version could not be verified.");
+ if(!url)throw Error("OneDrive did not provide a secure file download URL.");
+ const r=await fetch(url,{credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer"});
+ if(!r.ok)throw Error("OneDrive download failed ("+r.status+").");
+ const bytes=new Uint8Array(await r.arrayBuffer()),again=await graph(path);
+ if(meta.eTag!==again.eTag||bytes.byteLength!==meta.size)throw Error("OneDrive file changed while reading. Retry.");
+ return {bytes,name:meta.name,etag:meta.eTag};
+}
+async function writeDatabase(c,bytes,etag){
+ await requireDatabaseToken();if(!etag)throw Error("OneDrive version is missing.");
+ const path=databasePath(c),meta=await graph(path);
+ if(meta.eTag!==etag)throw Error("OneDrive file changed. Nothing was overwritten.");
+ // An upload session has a documented If-Match precondition. It is not a cross-device lock.
+ const response=await fetch(GRAPH+path+"/createUploadSession",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","If-Match":etag},body:JSON.stringify({item:{"@microsoft.graph.conflictBehavior":"replace"}}),credentials:"omit"});
+ if(!response.ok)throw Error("OneDrive could not start conditional upload ("+response.status+").");
+ const session=await response.json(),u=new URL(session.uploadUrl);
+ if(u.protocol!=="https:"||u.username||u.password)throw Error("Invalid OneDrive upload URL.");
+ const chunk=320*1024*16;
+ try{
+  for(let start=0;start<bytes.length;start+=chunk){
+   const end=Math.min(bytes.length,start+chunk);
+   if(end===bytes.length&&(await graph(path)).eTag!==etag)throw Error("OneDrive file changed before final upload.");
+   const r=await fetch(u.href,{method:"PUT",headers:{"Content-Range":"bytes "+start+"-"+(end-1)+"/"+bytes.length,"Content-Type":"application/octet-stream"},body:bytes.slice(start,end),credentials:"omit",referrerPolicy:"no-referrer"});
+   if(end<bytes.length?r.status!==202:![200,201].includes(r.status))throw Error("OneDrive upload failed ("+r.status+").");
+  }
+ }catch(e){try{await fetch(u.href,{method:"DELETE",credentials:"omit"});}catch{}throw e;}
+}
+async function chooseDatabase(onSelected){
+ if(!await connectDatabase("storage-picker"))return;
+ const dialog=node("dialog"),status=node("p","Choose a database file"),body=node("div"),stack=[{id:"root",name:"OneDrive"}];
+ dialog.style.cssText="width:min(94vw,640px);max-height:85dvh;overflow:auto;border:1px solid #173852;border-radius:10px;padding:12px";
+ dialog.append(node("h3","Choose OneDrive database"),status,body,btn("Cancel",()=>dialog.close()));document.body.append(dialog);dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
+ async function list(){
+  body.replaceChildren();const f=stack.at(-1);status.textContent="Reading "+f.name+"…";
+  try{const items=await children(f.id,true);if(!dialog.open)return;status.textContent=stack.map(x=>x.name).join(" / ");
+   if(stack.length>1)body.append(btn("↑ Parent folder",()=>{stack.pop();list();}));
+   for(const item of items.filter(x=>!x.remoteItem&&(x.folder||x.file&&/\.(sqlite3?|db)$/i.test(x.name))).sort((a,b)=>Number(!!b.folder)-Number(!!a.folder)||a.name.localeCompare(b.name))){
+    const b=btn((item.folder?"📁 ":"")+item.name,async()=>{if(item.folder){stack.push({id:item.id,name:item.name});await list();return;}b.disabled=true;try{const full=await graph(endpoint(item.id));if(!full.parentReference?.driveId)throw Error("OneDrive drive identity unavailable.");await onSelected({mode:"onedrive",name:full.name,id:full.id,driveId:full.parentReference.driveId});dialog.close();}catch(e){status.textContent=e.message;b.disabled=false;}});b.style.display="block";b.style.width="100%";b.style.textAlign="left";body.append(b);
+   }
+  }catch(e){status.textContent=e.message;}
+ }
+ await list();
+}
+
+window.MFPOneDrive={browse,connected,browseLocal,clearCheckpoint,connectDatabase,chooseDatabase,readDatabase,writeDatabase};
+if(returned&&returnPurpose==="import")document.addEventListener("DOMContentLoaded",()=>{ready.then(()=>{const b=document.getElementById("ynab4-browse-onedrive");if(b){const details=b.closest("details.mfp-settings-accordion");if(details)details.open=true;b.click();}});},{once:true});
 })();
