@@ -258,3 +258,22 @@ button.editor-primary:focus,button.action-primary:focus,button.add-transaction:f
 .mfp-account-match-row select{width:100%}
 .mfp-account-match-dialog h3{margin:0 0 6px}
 .mfp-account-match-dialog p{margin:5px 0}
+
+/* v262: touch-safe in-dialog destination picker; do not use native select overlays. */
+html:has(dialog.mfp-account-match-dialog[open]),body:has(dialog.mfp-account-match-dialog[open]){overflow:hidden!important;overscroll-behavior:none}
+body:has(dialog.mfp-account-match-dialog[open])>main{overflow:hidden!important;overscroll-behavior:none}
+dialog.mfp-account-match-dialog{overscroll-behavior:contain;touch-action:pan-y;max-height:calc(100dvh - 16px)!important}
+.mfp-match-view[hidden]{display:none!important}
+.mfp-account-choice{width:100%;text-align:left;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:8px;touch-action:manipulation}
+.mfp-account-choice:after{content:"▾";flex:none;color:#173852}
+.mfp-account-choice.mfp-account-selected{background:#eef5fa}
+.mfp-destination-picker{display:flex;flex-direction:column;gap:6px;min-height:0}
+.mfp-picker-source{font-weight:600;overflow-wrap:anywhere}
+.mfp-destination-picker input{width:100%;min-height:40px}
+.mfp-destination-list{max-height:min(48dvh,360px);min-height:54px;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;border:1px solid #b9cbd8;border-radius:7px}
+.mfp-destination-option{display:block;width:100%;text-align:left;min-height:44px;padding:8px 10px;border:0;border-bottom:1px solid #dbe2e9;background:white;color:#173852;font:inherit;cursor:pointer;touch-action:pan-y;overflow-wrap:anywhere}
+.mfp-destination-option:last-child{border-bottom:0}
+.mfp-destination-option.mfp-destination-selected{background:#e5eff7;font-weight:600}
+.mfp-destination-option:focus-visible{outline:2px solid #2376b9;outline-offset:-2px}
+.mfp-destination-picker>button{align-self:flex-end;min-height:38px}
+@media(max-height:420px){.mfp-destination-list{max-height:38dvh}.mfp-account-match-dialog{padding:8px!important}}

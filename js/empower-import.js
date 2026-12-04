@@ -1,4 +1,4 @@
-/* v261: device-local Empower CSV import, preview, configuration and journaled commit. */
+/* v262: device-local Empower CSV import, preview, configuration and journaled commit. */
 (function(){
 "use strict";
 const SOURCE="Empower", api=()=>window.MFPInstalledDatabase;
@@ -76,7 +76,31 @@ function modal(title){const d=el("dialog");d.className="mfp-import-dialog";d.sty
 function resolveAccounts(raw,data,names,isCurrent=()=>true){return new Promise(resolve=>{
  const d=modal("Match Empower Accounts");d.classList.add("mfp-account-match-dialog");
  const note=el("p","These Empower accounts do not have a valid saved mapping. Choose a destination in your Accounts table for each, or explicitly skip the account.");
- const body=el("div");body.className="mfp-account-match-list";const status=el("p");status.setAttribute("role","status");let busy=false,finished=false;
+ const body=el("div");body.className="mfp-account-match-list";const status=el("p");status.setAttribute("role","status");let busy=false,finished=false,picker=null;
+ const heading=d.querySelector("h3");const matchView=el("div");matchView.className="mfp-match-view";
+ function closePicker(){if(!picker)return;const {panel,trigger,scroll}=picker;picker=null;panel.remove();heading.textContent="Match Empower Accounts";matchView.hidden=false;d.scrollTop=scroll;trigger.setAttribute("aria-expanded","false");trigger.focus({preventScroll:true});}
+ function openPicker(trigger,name,destinations){
+  if(busy||picker)return;
+  const scroll=d.scrollTop;matchView.hidden=true;heading.textContent="Choose Destination Account";
+  const panel=el("div");panel.className="mfp-destination-picker";const source=el("p",name);source.className="mfp-picker-source";
+  const search=el("input");search.type="search";search.placeholder="Search accounts";search.setAttribute("aria-label","Search destination accounts");
+  const list=el("div");list.className="mfp-destination-list";list.setAttribute("role","group");list.setAttribute("aria-label","Destination accounts");
+  const back=button("Back",closePicker);back.className="editor-secondary";
+  picker={panel,trigger,scroll};trigger.setAttribute("aria-expanded","true");
+  function draw(){list.replaceChildren();const filter=norm(search.value);for(const [id,label] of destinations){if(!id||filter&&!norm(label).includes(filter))continue;
+   const option=button(label,()=>{trigger.value=id;trigger.textContent=label;trigger.classList.add("mfp-account-selected");closePicker();});
+   option.className="mfp-destination-option";option.setAttribute("aria-pressed",String(trigger.value===id));if(trigger.value===id)option.classList.add("mfp-destination-selected");list.append(option);}
+   if(!list.children.length)list.append(el("p","No matching accounts."));list.scrollTop=0;}
+  search.addEventListener("input",draw);
+  panel.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();closePicker();return;}if(!["ArrowDown","ArrowUp","Home","End"].includes(e.key))return;
+   const items=[...list.querySelectorAll("button")];if(!items.length)return;const i=items.indexOf(document.activeElement);
+   if(document.activeElement===search&&["Home","End"].includes(e.key))return;
+   e.preventDefault();e.stopPropagation();const n=e.key==="Home"?0:e.key==="End"?items.length-1:e.key==="ArrowDown"?Math.min(items.length-1,i+1):i<0?items.length-1:i-1;if(n<0){search.focus();return;}items[n].focus({preventScroll:true});items[n].scrollIntoView({block:"nearest"});});
+  panel.append(source,search,list,back);d.append(panel);draw();d.scrollTop=0;
+  // Focus a real button, not the search box: avoid opening the mobile keyboard automatically.
+  (list.querySelector('[aria-pressed="true"]')||list.querySelector("button")||back).focus({preventScroll:true});
+ }
+
  const counts=new Map();for(const x of raw)counts.set(x.account,(counts.get(x.account)||0)+1);
  const saved=new Map(data.config.accounts.map(x=>[x.source,x]));
  const destinations=[["","Choose destination account"],...data.accounts.map(a=>[String(a.id),a.name]),["__mfp_ignore__","Ignore this account"],["__mfp_balance__","Balance only — skip transactions"]];
@@ -84,12 +108,12 @@ function resolveAccounts(raw,data,names,isCurrent=()=>true){return new Promise(r
  // Exact names are suggestions only; nothing is saved without Continue.
  const matches=data.accounts.filter(a=>norm(a.name)===norm(name));
  const suggested=valid?String(old.target):matches.length===1?String(matches[0].id):"";
- const select=options(destinations,suggested);select.setAttribute("aria-label","Destination for "+name);
+ const select=button(destinations.find(([id])=>id===suggested)?.[1]||"Choose destination account",()=>openPicker(select,name,destinations));select.value=suggested;select.className="mfp-account-choice editor-secondary";if(suggested)select.classList.add("mfp-account-selected");select.setAttribute("aria-label","Destination for "+name);select.setAttribute("aria-expanded","false");
  const box=el("div");box.className="mfp-account-match-row";box.append(el("strong",name),el("small",counts.get(name)+" transaction"+(counts.get(name)===1?"":"s")),select);body.append(box);
  return {name,old,select};});
  const finish=value=>{if(finished)return;finished=true;resolve(value);};
  d.addEventListener("close",()=>finish(false),{once:true});
- d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
+ d.addEventListener("cancel",e=>{if(picker){e.preventDefault();closePicker();}else if(busy)e.preventDefault();});
  const cancel=button("Cancel",()=>d.close());cancel.className="editor-secondary";
  const save=button("Save and Continue",async()=>{
   if(busy||finished||!isCurrent())return;
@@ -111,8 +135,8 @@ function resolveAccounts(raw,data,names,isCurrent=()=>true){return new Promise(r
   }catch(e){status.textContent=e.message;}finally{busy=false;cancel.disabled=save.disabled=false;controls.forEach(x=>x.select.disabled=false);}
  });save.className="editor-primary";
  const actions=el("div");actions.className="mfp-import-dialog-actions";actions.append(cancel,save);
- d.append(note,body,status,actions);
- controls[0]?.select.focus();
+ matchView.append(note,body,status,actions);d.append(matchView);
+ controls[0]?.select.focus({preventScroll:true});
 });}
 function configUI(raw=[],onSave=()=>{}){return api().readImportData(load).then(data=>{const d=modal("Transaction Import Configuration"),c=structuredClone(data.config);let busy=false;d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
  const status=el("p"),body=el("div");d.append(body,status);
