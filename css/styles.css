@@ -245,3 +245,16 @@ button.editor-primary:focus,button.action-primary:focus,button.add-transaction:f
 .mfp-import-dialog select,.mfp-import-dialog input:not([type=checkbox]){box-sizing:border-box;max-width:100%;min-width:0;padding:7px;border:1px solid #b9cbd8;border-radius:7px;font:inherit;color:#173852;background:white}
 .mfp-import-dialog-actions{position:sticky;bottom:0;background:white;padding:6px 0}
 @media(max-height:420px){.mfp-upgrade-dialog{padding:7px 10px;font-size:12px;max-height:calc(100dvh - 10px)}.mfp-upgrade-dialog h3{font-size:15px;margin-bottom:3px}.mfp-upgrade-dialog p{margin:3px 0}.mfp-upgrade-dialog p.mfp-upgrade-step{margin:1px 0}.mfp-upgrade-dialog .mfp-upgrade-actions{margin-top:4px}.mfp-upgrade-dialog .mfp-upgrade-actions button{min-height:34px;padding:5px 10px}}
+
+/* v261: native Android file chooser styled as a primary action; gated preview. */
+.mfp-import-file-picker{position:relative;overflow:hidden;box-sizing:border-box;text-align:center;font-weight:600;margin:8px 0}
+.mfp-import-file-picker input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:100px;margin:0}
+.mfp-import-file-picker:focus-within{outline:3px solid #2376b9;outline-offset:3px}
+.mfp-import-file-picker[aria-disabled=true]{opacity:.55;cursor:default}
+.mfp-import-preview-stage[hidden]{display:none!important}
+.mfp-account-match-list{display:grid;gap:5px}
+.mfp-account-match-row{display:grid;gap:3px;border-bottom:1px solid #dbe2e9;padding:5px 0}
+.mfp-account-match-row small{color:#526778}
+.mfp-account-match-row select{width:100%}
+.mfp-account-match-dialog h3{margin:0 0 6px}
+.mfp-account-match-dialog p{margin:5px 0}
