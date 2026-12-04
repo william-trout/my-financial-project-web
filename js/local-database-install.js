@@ -138,7 +138,7 @@ async function ensureStorageWritable(generation=externalGeneration,scope=null){
  if(!scope&&generation!==externalGeneration)throw conflict();
  const pulled=await checkedStorage();
  if(pulled)changedExternal();
- if(storageBlocked)throw Error("Editing blocked until the shared database is synchronized: "+storageBlocked);
+ if(storageBlocked)throw Error("Cannot save to the selected database. "+storageBlocked);
  if(!scope&&(pulled||generation!==externalGeneration))throw conflict();
  if(scope){if(!verifiedTargetBytes)throw Error("The current target database could not be verified.");await validateOptimistic(scope,verifiedTargetBytes);}
 }
@@ -154,9 +154,7 @@ async function storageStatus(message){
  storageMode=config.mode;
  const label=storageLabel(config.mode)+(config.name?" · "+config.name:"");
  const saved=await readLocal(LAST_SAVED);
- const syncText=storageBusy?"Checking / synchronizing…":storageBlocked?(pending?"Changes saved in this browser; external save pending. ":"External file not currently verified. ")+"Editing blocked: "+storageBlocked:pending?"Changes saved in this browser; external save pending":verifiedTargetBytes?"External file synchronized":"Waiting to verify external file";
- const banner=document.getElementById("mfp-storage-banner");
- if(banner){banner.hidden=config.mode==="browser";banner.textContent=label+" — "+syncText;banner.style.color=pending||storageBlocked||!verifiedTargetBytes?"#9a3412":"#17613a";}
+ const syncText=storageBusy?"Checking…":storageBlocked?(pending?"Save pending — connection required.":"Connection required."):pending?"Save pending.":verifiedTargetBytes?"Synchronized.":"Not yet verified.";
  const detail=document.getElementById("mfp-storage-status");
  if(detail)detail.textContent="Active: "+label+"\n"+(config.mode==="browser"?"Database is private to this browser.":syncText)+"\nLast internal save: "+(saved?new Date(saved).toLocaleString():"Not recorded")+(config.savedAt?"\nLast external sync: "+new Date(config.savedAt).toLocaleString():"");
  const status=document.getElementById("mfp-load-storage");if(status)status.textContent=label;const budget=document.getElementById("mfp-load-budget-name"),version=document.getElementById("mfp-load-budget-version");if(budget)budget.textContent=await getFilename()||"Unknown";if(version)version.textContent=await getVersion()||"Unknown";
@@ -167,13 +165,18 @@ function scheduleStorageSync(){
  // Do not await here: the commit still owns the same-browser write queue.
  // Start the guard before queueing synchronization, with no debounce gap.
  if(storageMode==="browser") {storageStatus().catch(console.error);return;}
- syncStorage().catch(e=>console.error("External synchronization",e));
+ // This is the completion of a user-initiated database save, not a background status check.
+ syncStorage().then(()=>{if(storageBlocked)reportStorageSaveFailure(storageBlocked);}).catch(e=>reportStorageSaveFailure(e.message||String(e)));
+}
+function reportStorageSaveFailure(reason){
+ console.error("External database save failed",reason);
+ alert("Could not save to the selected database. Your changes are saved in this browser.\n\n"+reason+"\n\nReconnect or synchronize in Settings before making further changes.");
 }
 async function readExternal(config){
  if(config.mode==="local"){
   if(!config.handle?.getFile)throw Error("Local file access unavailable. Reconnect the selected file.");
   if(typeof config.handle.createWritable!=="function")throw Error("This browser cannot write directly to the selected file. Use Browser storage or OneDrive.");
-  if(await config.handle.queryPermission({mode:"readwrite"})!=="granted")throw Error("Write permission is needed for "+config.name+". Tap Reconnect in Database Storage.");
+  if(await config.handle.queryPermission({mode:"readwrite"})!=="granted")throw Error("Write permission is required for "+config.name+".");
   const file=await config.handle.getFile();return {bytes:new Uint8Array(await file.arrayBuffer()),name:file.name};
  }
  if(config.mode==="onedrive")return window.MFPOneDrive.readDatabase(config);
@@ -234,7 +237,15 @@ function syncStorage(){
  return queued(async()=>{const pulled=await syncStorageCore();if(pulled)changedExternal();return pulled;}).catch(e=>{storageBlocked=e.message||String(e);storageStatus().catch(console.error);throw e;}).finally(release);
 }
 let storageInitial;
-function initializeStorage(){return storageInitial||(storageInitial=syncStorage());}
+function startupStorageError(reason){
+ alert("Cannot open the selected database for reading and writing.\n\n"+reason+"\n\nYour browser copy is available for viewing. Reconnect in Settings → Database Storage before editing.");
+}
+function initializeStorage(){
+ return storageInitial||(storageInitial=syncStorage().then(result=>{
+  if(storageMode!=="browser"&&storageBlocked)startupStorageError(storageBlocked);
+  return result;
+ }).catch(e=>{startupStorageError(e.message||String(e));return false;}));
+}
 async function selectStorage(config){
  return queued(async()=>{
   const old=await storageConfig(),snap=await journalSnapshot();
@@ -289,6 +300,7 @@ async function reconnectStorage(config){
  }else if(config.mode==="onedrive"){
   if(!await window.MFPOneDrive.connectDatabase())return;
   await syncStorage();
+  if(storageBlocked)throw Error(storageBlocked);
  }
 }
 function installStoragePanel(host,loadControl,rename){
@@ -299,10 +311,10 @@ function installStoragePanel(host,loadControl,rename){
  const help=document.createElement("p");
  const button=label=>{const b=document.createElement("button");b.type="button";b.className="mfp-settings-action";b.textContent=label;return b;};
  const internal=button("Use current copy in browser storage"),sync=button("Synchronize now"),reconnect=button("Reconnect"),renamed=button("Reconnect renamed file");
- const error=document.createElement("p");error.setAttribute("role","alert");error.style.color="#9a3412";
+ const error=document.createElement("p");error.setAttribute("role","alert");error.style.color="#9a3412";error.hidden=true;
  const liveLoad=button("Load Budget");liveLoad.hidden=true;loadControl.after(liveLoad);
  let active=null;
- const run=fn=>async()=>{error.textContent="";try{await fn();await refresh();}catch(e){const message=e.name==="AbortError"?"Selection cancelled.":e.message;error.textContent=message;await storageStatus();if(!section.isConnected||!section.closest("details")?.open)alert(message);}};
+ const run=fn=>async()=>{error.textContent="";error.hidden=true;try{await fn();await refresh();}catch(e){if(e.name==="AbortError")return;await storageStatus();alert(e.message||String(e));}};
  function update(){
   const m=select.value,waiting=active&&m!==active.mode;
   help.textContent=(m==="browser"?"Keep a private database inside this browser.":m==="local"?"Save changes to the selected local database file.":"Save changes to the selected OneDrive database file.")+(waiting?" To activate this choice, open Load Budget and select the file.":"");
@@ -317,13 +329,13 @@ function installStoragePanel(host,loadControl,rename){
  }
  select.onchange=()=>{sessionStorage.setItem("mfp-storage-selection",select.value);update();};
  internal.onclick=run(async()=>{if(confirm("Use the current working copy only in this browser? All internal changes are preserved. The external file will not be changed."))await selectStorage({mode:"browser"});});
- sync.onclick=run(syncStorage);
+ sync.onclick=run(async()=>{await syncStorage();if(storageBlocked)throw Error(storageBlocked);});
  reconnect.onclick=run(()=>reconnectStorage(active));
  renamed.onclick=run(reconnectRenamedLocalFile);
  // The only Load Budget action appears in the Load Budget accordion.
  liveLoad.onclick=run(()=>select.value==="local"?chooseLocalStorage():chooseCloudStorage());
  section.append(h,select,help,internal,sync,reconnect,renamed,status,error);host.append(section);
- refresh().catch(e=>error.textContent=e.message);
+ refresh().catch(e=>console.error("Database Storage settings",e));
  window.addEventListener("mfp-database-installed",()=>{if(section.isConnected)refresh().catch(console.error);},{once:true});
 }
 async function getFile(){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE),r=tx.objectStore(STORE).get(KEY);r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error);tx.oncomplete=()=>db.close();});}
