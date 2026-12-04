@@ -1,4 +1,4 @@
-/* v262: device-local Empower CSV import, preview, configuration and journaled commit. */
+/* v263: device-local Empower CSV import, preview, configuration and journaled commit. */
 (function(){
 "use strict";
 const SOURCE="Empower", api=()=>window.MFPInstalledDatabase;
@@ -24,7 +24,8 @@ function parse(text){const r=csv(text);if(!r.length)throw Error("Empty CSV");con
  return r.map((v,i)=>{try{if(v.length!==h.length)throw Error("Wrong column count");const get=k=>v[h.indexOf(k)]??"";const account=get("account").trim();if(!account)throw Error("Missing account");return {id:String(i+1),date:dateValue(get("date")),account,description:get("description").trim(),category:get("category").trim(),cents:centsValue(get("amount"))};}catch(e){throw Error("CSV data row "+(i+1)+": "+e.message);}});}
 function config(db){const r=rows(db,"SELECT config_json FROM mfp_import_configuration WHERE source=?",[SOURCE])[0];const x=r?JSON.parse(r.config_json):{};return {accounts:Array.isArray(x.accounts)?x.accounts:[],rules:Array.isArray(x.rules)?x.rules:[],categories:Array.isArray(x.categories)?x.categories:[],matchTransfers:x.matchTransfers!==false};}
 function load(db){const closed=new Set(table(db,"mfp_closed_accounts")?rows(db,"SELECT account_id FROM mfp_closed_accounts").map(x=>String(x.account_id)):[]);
- const accounts=rows(db,"SELECT entity_id id,name,account_type AS type,on_budget,hidden FROM accounts WHERE COALESCE(deleted,0)=0 ORDER BY name").filter(a=>!closed.has(String(a.id))&&!a.hidden);
+ const active=rows(db,"SELECT entity_id id,name,account_type AS type,on_budget,hidden FROM accounts WHERE COALESCE(deleted,0)=0").filter(a=>!closed.has(String(a.id))&&!a.hidden);
+ const accounts=window.MFPAccountsInDisplayOrder(active);
  const categories=rows(db,"SELECT c.entity_id id,c.name,g.name groupName FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(c.deleted,0)=0 AND COALESCE(c.hidden,0)=0 ORDER BY g.name,c.name");
  for(const [id,name] of [["Category/__ImmediateIncome__","Income available this month"],["Category/__DeferredIncome__","Income available next month"]])if(!categories.some(x=>x.id===id))categories.push({id,name});
  const tx=rows(db,"SELECT t.entity_id id,t.account_id account,t.txn_date date,t.amount_milliunits amount,t.import_id,p.name payee FROM transactions t LEFT JOIN payees p ON p.entity_id=t.payee_id WHERE COALESCE(t.deleted,0)=0");
@@ -69,7 +70,7 @@ function commit(db,raw,preview,selectedIds,expectedConfig){const data=load(db);i
 }
 const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 const button=(text,fn)=>{const b=el("button",text);b.type="button";b.onclick=fn;return b;};
-function options(list,value){const s=el("select");for(const [id,label] of list){const o=el("option",label);o.value=id;s.append(o);}s.value=String(value??"");return s;}
+function options(list,value){const s=el("select");let group=null,container=s;for(const [id,label,section] of list){if((section||null)!==group){group=section||null;container=s;if(group){container=el("optgroup");container.label=group;s.append(container);}}const o=el("option",label);o.value=id;container.append(o);}s.value=String(value??"");return s;}
 const field=(label,control)=>{const l=el("label");l.style.cssText="display:grid;gap:3px;min-width:0";l.append(el("span",label),control);return l;};
 function modal(title){const d=el("dialog");d.className="mfp-import-dialog";d.style.cssText="width:min(94vw,780px);max-height:90dvh;overflow:auto;border:1px solid #91a8bd;border-radius:10px;padding:12px;box-sizing:border-box;color:#173852;background:white";d.append(el("h3",title));document.body.append(d);d.addEventListener("close",()=>d.remove(),{once:true});d.showModal();return d;}
 // This is deliberately a focused mapping dialog, not the full settings editor.
@@ -87,7 +88,8 @@ function resolveAccounts(raw,data,names,isCurrent=()=>true){return new Promise(r
   const list=el("div");list.className="mfp-destination-list";list.setAttribute("role","group");list.setAttribute("aria-label","Destination accounts");
   const back=button("Back",closePicker);back.className="editor-secondary";
   picker={panel,trigger,scroll};trigger.setAttribute("aria-expanded","true");
-  function draw(){list.replaceChildren();const filter=norm(search.value);for(const [id,label] of destinations){if(!id||filter&&!norm(label).includes(filter))continue;
+  function draw(){list.replaceChildren();const filter=norm(search.value);let group=null;for(const [id,label,section] of destinations){if(!id||filter&&!norm(label).includes(filter))continue;
+   if(section!==group){group=section;const header=el("div",section);header.className="mfp-destination-group";list.append(header);}
    const option=button(label,()=>{trigger.value=id;trigger.textContent=label;trigger.classList.add("mfp-account-selected");closePicker();});
    option.className="mfp-destination-option";option.setAttribute("aria-pressed",String(trigger.value===id));if(trigger.value===id)option.classList.add("mfp-destination-selected");list.append(option);}
    if(!list.children.length)list.append(el("p","No matching accounts."));list.scrollTop=0;}
@@ -103,7 +105,7 @@ function resolveAccounts(raw,data,names,isCurrent=()=>true){return new Promise(r
 
  const counts=new Map();for(const x of raw)counts.set(x.account,(counts.get(x.account)||0)+1);
  const saved=new Map(data.config.accounts.map(x=>[x.source,x]));
- const destinations=[["","Choose destination account"],...data.accounts.map(a=>[String(a.id),a.name]),["__mfp_ignore__","Ignore this account"],["__mfp_balance__","Balance only — skip transactions"]];
+ const destinations=[["","Choose destination account"],...data.accounts.map(a=>[String(a.id),a.name,a.on_budget?"On-Budget Accounts":"Off-Budget Accounts"]),["__mfp_ignore__","Ignore this account","Other Options"],["__mfp_balance__","Balance only — skip transactions","Other Options"]];
  const controls=names.map(name=>{const old=saved.get(name),valid=data.accounts.some(a=>String(a.id)===String(old?.target));
  // Exact names are suggestions only; nothing is saved without Continue.
  const matches=data.accounts.filter(a=>norm(a.name)===norm(name));
@@ -143,7 +145,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportData(load).then(d
  const accountNames=[...new Set([...c.accounts.map(x=>x.source),...raw.map(x=>x.account)])].sort();
  const typeNames=[...new Set(data.accounts.map(a=>norm(a.type||"other")))].sort();
  const categoryNames=[...new Set([...c.categories.map(x=>x.source),...raw.map(x=>x.category).filter(Boolean)])].sort();
- const destinations=[["","Select account"],...data.accounts.map(a=>[String(a.id),a.name])],cats=[["","Uncategorized"],...data.categories.map(a=>[String(a.id),[a.groupName,a.name].filter(Boolean).join(" → ")])];
+ const destinations=[["","Select account"],...data.accounts.map(a=>[String(a.id),a.name,a.on_budget?"On-Budget Accounts":"Off-Budget Accounts"])],cats=[["","Uncategorized"],...data.categories.map(a=>[String(a.id),[a.groupName,a.name].filter(Boolean).join(" → ")])];
  function draw(){body.replaceChildren(el("h4","Account mapping"));if(!accountNames.length)body.append(el("p","Load a CSV to discover source accounts, or add an exact source account name below."));
  for(const name of accountNames){let a=c.accounts.find(x=>x.source===name);if(!a){a={source:name,target:"",mode:"all"};c.accounts.push(a);}const box=el("div");box.style.cssText="border-bottom:1px solid #ddd;padding:6px 0;display:grid;gap:4px";const dest=options(destinations,a.target),mode=options([["all","All transactions"],["external","External only"],["balance","Balance only (no transactions)"],["ignore","Ignore account"]],a.mode);dest.onchange=()=>a.target=dest.value;mode.onchange=()=>a.mode=mode.value;box.append(el("strong",name),field("Destination",dest),field("Mode",mode));body.append(box);}
  const source=el("input");source.placeholder="Exact Empower account name";body.append(source,button("Add account",()=>{const n=source.value.trim();if(n&&!accountNames.includes(n)){accountNames.push(n);draw();}}));
@@ -152,7 +154,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportData(load).then(d
  // Preserve v259 rules until explicitly mapped to a destination account; never broaden silently.
  if(r.account&&!r.accountId){const mapped=c.accounts.find(m=>m.source===r.account)?.target;if(mapped&&data.accounts.some(a=>String(a.id)===String(mapped))){r.accountId=String(mapped);delete r.account;}}
  const type=options([["","Any account type"],...new Set([...typeNames,...(r.accountType?[norm(r.accountType)]:[])])].map(x=>Array.isArray(x)?x:[x,x.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/[_-]/g," ").replace(/^./,c=>c.toUpperCase())]),norm(r.accountType));
- const a=options([["","Any account"],...data.accounts.map(x=>[String(x.id),x.name]),...(r.accountId&&!data.accounts.some(x=>String(x.id)===String(r.accountId))?[[String(r.accountId),"Unavailable account ("+r.accountId+")"]]:[]),...(r.account?[["legacy:"+r.account,"Legacy source: "+r.account]]:[])],r.accountId|| (r.account?"legacy:"+r.account:""));
+ const a=options([["","Any account"],...data.accounts.map(x=>[String(x.id),x.name,x.on_budget?"On-Budget Accounts":"Off-Budget Accounts"]),...(r.accountId&&!data.accounts.some(x=>String(x.id)===String(r.accountId))?[[String(r.accountId),"Unavailable account ("+r.accountId+")"]]:[]),...(r.account?[["legacy:"+r.account,"Legacy source: "+r.account]]:[])],r.accountId|| (r.account?"legacy:"+r.account:""));
  const cat=el("input"),desc=el("input");cat.value=r.category||"";desc.value=r.description||"";type.onchange=()=>r.accountType=type.value;a.onchange=()=>{if(a.value.startsWith("legacy:"))return;r.accountId=a.value;delete r.account;};cat.oninput=()=>r.category=cat.value;desc.oninput=()=>r.description=desc.value;const remove=button("Remove rule",()=>{c.rules.splice(i,1);draw();});remove.className="editor-secondary";box.append(field("Account type",type),field("Specific account (optional)",a),field("Exact category",cat),field("Description contains",desc),remove);body.append(box);});const addRule=button("Add exclusion rule",()=>{c.rules.push({accountType:"",accountId:"",category:"",description:""});draw();});addRule.className="editor-secondary";body.append(addRule);
  body.append(el("h4","Category mapping"));for(const name of categoryNames){let a=c.categories.find(x=>x.source===name);if(!a){a={source:name,target:""};c.categories.push(a);}const select=options(cats,a.target);select.onchange=()=>a.target=select.value;body.append(field(name,select));}
  const category=el("input");category.placeholder="Exact Empower category";body.append(category,button("Add category",()=>{const n=category.value.trim();if(n&&!categoryNames.includes(n)){categoryNames.push(n);draw();}}));

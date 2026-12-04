@@ -277,3 +277,7 @@ dialog.mfp-account-match-dialog{overscroll-behavior:contain;touch-action:pan-y;m
 .mfp-destination-option:focus-visible{outline:2px solid #2376b9;outline-offset:-2px}
 .mfp-destination-picker>button{align-self:flex-end;min-height:38px}
 @media(max-height:420px){.mfp-destination-list{max-height:38dvh}.mfp-account-match-dialog{padding:8px!important}}
+
+/* v263: use Accounts screen order and budget sections in import account picker. */
+.mfp-destination-group{padding:6px 10px;background:#e8eff5;color:#173852;font-size:.85rem;font-weight:700;border-bottom:1px solid #b9cbd8;position:sticky;top:0;z-index:1;pointer-events:none}
+.mfp-destination-option{scroll-margin-top:30px}

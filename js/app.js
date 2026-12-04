@@ -1,10 +1,12 @@
-document.getElementById("appBuild").textContent="JS 262";
+document.getElementById("appBuild").textContent="JS 263";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
 const accountOrderKey="mfp-account-display-order-v1";
-function orderedAccounts(onBudget){let order=[];try{order=JSON.parse(localStorage.getItem(accountOrderKey)||"[]");}catch(e){}return sampleAccounts.filter(a=>a.onBudget===onBudget).sort((a,b)=>{const x=order.indexOf(a.name),y=order.indexOf(b.name);return (x<0?1e6:x)-(y<0?1e6:y);});}
-function accountsInDisplayOrder(){return [...orderedAccounts(true),...orderedAccounts(false)];}
+// Use the same account ordering for registers, transaction editing and import mapping.
+function orderedAccounts(onBudget,accounts=sampleAccounts){let order=[];try{const saved=JSON.parse(localStorage.getItem(accountOrderKey)||"[]");if(Array.isArray(saved))order=saved;}catch(e){}return accounts.filter(a=>Boolean(a.onBudget??a.on_budget)===onBudget).sort((a,b)=>{const x=order.indexOf(a.name),y=order.indexOf(b.name);return (x<0?1e6:x)-(y<0?1e6:y);});}
+function accountsInDisplayOrder(accounts=sampleAccounts){return [...orderedAccounts(true,accounts),...orderedAccounts(false,accounts)];}
+window.MFPAccountsInDisplayOrder=accountsInDisplayOrder;
 function saveAccountOrder(names){let order=[];try{order=JSON.parse(localStorage.getItem(accountOrderKey)||"[]");}catch(e){}localStorage.setItem(accountOrderKey,JSON.stringify([...order.filter(n=>!names.includes(n)),...names]));}
 function preserveRenamedAccountOrder(oldName,newName){if(oldName===newName)return;let order=[];try{order=JSON.parse(localStorage.getItem(accountOrderKey)||"[]");}catch(e){}if(order.includes(oldName))localStorage.setItem(accountOrderKey,JSON.stringify(order.filter(n=>n!==newName).map(n=>n===oldName?newName:n)));}
 let liveGrids=[];
