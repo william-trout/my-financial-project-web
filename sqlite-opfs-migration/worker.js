@@ -1129,15 +1129,65 @@ function refreshMaintenance(scope,changes){
   const result=refreshAllocationDelta(scope.month,scope.categoryId);
   return result.fallback?rebuild(result.fallback):result;
  }
- // Names, visibility flags and explicit ordering are presentation-only.
- // Categories' IDs and group IDs appear in the cached bucket view.
- const structural=changes.some(c=>{
-  if(c.table_name!=="categories")return false;
-  if(c.old_json===null||c.new_json===null)return true;
-  const cols=auditTables.get("categories"),index=cols.indexOf("group_id")+1;
-  return index<=0||JSON.stringify(JSON.parse(c.old_json)[index])!==JSON.stringify(JSON.parse(c.new_json)[index]);
- });
- return structural?rebuild("category membership changed"):calcReport("catalog-only");
+ const result=refreshCategoryMembership(changes);
+ return result.fallback?rebuild(result.fallback):result;
+}
+function refreshCategoryMembership(changes){
+ const stats=calcReport("catalog-only");
+ const categoryChanges=changes.filter(c=>c.table_name==="categories");
+ if(!categoryChanges.length)return stats;
+ const cols=auditTables.get("categories"),idIndex=cols.indexOf("entity_id")+1,groupIndex=cols.indexOf("group_id")+1;
+ if(idIndex<=0||groupIndex<=0)return {fallback:"category history columns missing"};
+ // Determine affected IDs from both row images. Read final source state, so
+ // the same code works after forward maintenance, undo and redo.
+ const affected=new Map();
+ for(const c of categoryChanges){
+  const before=c.old_json===null?null:JSON.parse(c.old_json),after=c.new_json===null?null:JSON.parse(c.new_json);
+  if([before,after].some(x=>x&&x.length!==cols.length+1))return {fallback:"category history columns changed"};
+  const same=before&&after&&JSON.stringify(before[idIndex])===JSON.stringify(after[idIndex])&&JSON.stringify(before[groupIndex])===JSON.stringify(after[groupIndex]);
+  if(same)continue;
+  for(const row of [before,after])if(row){
+   const id=row[idIndex],literal=scalar(id);
+   if(literal==="NULL")return {fallback:"null category identifier"};
+   affected.set(JSON.stringify(id),literal);
+  }
+ }
+ if(!affected.size)return stats;
+ const cached=no("SELECT MIN(month) lo,MAX(month) hi,COUNT(*) n FROM mfp_monthly_summary");
+ const current=no("SELECT date('now','localtime','start of month') AS month").month;
+ if(!cached?.n||current<cached.lo||current>cached.hi)return {fallback:"budget month range changed"};
+ const plans=[];
+ for(const literal of affected.values()){
+  // scalar() validates every history literal before it reaches SQL.
+  const source=no("SELECT entity_id AS id,group_id FROM categories WHERE entity_id IS "+literal+" AND entity_id NOT IN ('Category/__ImmediateIncome__','Category/__DeferredIncome__','Category/__Split__')");
+  const key=source?.id??no("SELECT "+literal+" AS id").id;
+  const old=no("SELECT COUNT(*) AS n,MIN(month) AS lo,MAX(month) AS hi,COALESCE(SUM(CASE WHEN beginning<>0 OR budgeted<>0 OR activity<>0 OR ending<>0 OR next_buffer_reduction<>0 THEN 1 ELSE 0 END),0) AS nonzero FROM mfp_monthly_balances WHERE category_id=?",[key]);
+  if(old.n&&(old.n!==cached.n||old.lo!==cached.lo||old.hi!==cached.hi))return {fallback:"incomplete category balance range"};
+  if(source&&old.n){
+   // Movement between groups never changes allocations or carry-forward.
+   const changed=no("SELECT COUNT(*) AS n FROM mfp_monthly_balances WHERE category_id=? AND group_id IS NOT ?",[key,source.group_id]).n;
+   if(changed)plans.push({kind:"move",key,group:source.group_id,n:changed});
+  }else if(source){
+   // A newly created or restored empty category contributes zero in every
+   // month. Historical activity/allocations can exist for an orphaned ID;
+   // if so use independent full rebuild rather than inventing zeros.
+   if(no("SELECT 1 AS ok FROM monthly_allocations WHERE category_id=? LIMIT 1",[key])||no("SELECT 1 AS ok FROM mfp_monthly_activity WHERE category_id=? LIMIT 1",[key]))return {fallback:"added category has financial history"};
+   plans.push({kind:"add",key,group:source.group_id,n:cached.n});
+  }else if(old.n){
+   if(old.nonzero||no("SELECT 1 AS ok FROM monthly_allocations WHERE category_id=? LIMIT 1",[key])||no("SELECT 1 AS ok FROM mfp_monthly_activity WHERE category_id=? LIMIT 1",[key]))return {fallback:"removed category has financial history"};
+   plans.push({kind:"delete",key,n:old.n});
+  }
+ }
+ // All checks precede writes. The original source rows and derived updates
+ // are in one SQLite transaction, including on undo/redo.
+ for(const p of plans){
+  if(p.kind==="move")nx("UPDATE mfp_monthly_balances SET group_id=? WHERE category_id=? AND group_id IS NOT ?",[p.group,p.key,p.group]);
+  else if(p.kind==="add")nx("INSERT INTO mfp_monthly_balances(month,category_id,group_id,beginning,budgeted,activity,handling,ending,next_buffer_reduction) SELECT month,?,?,0,0,0,'AffectsBuffer',0,0 FROM mfp_monthly_summary",[p.key,p.group]);
+  else nx("DELETE FROM mfp_monthly_balances WHERE category_id=?",[p.key]);
+  stats.balanceWrites+=p.n;stats.batches++;
+ }
+ if(plans.length){stats.path="category-membership";stats.reason=plans.map(p=>p.kind+" "+p.n+" rows").join(", ");}
+ return stats;
 }
 function refreshAllocationDelta(month,cat){
  const m=budgetMonth(month),stats=calcReport("budget-allocation");stats.dirtyMonths=1;
