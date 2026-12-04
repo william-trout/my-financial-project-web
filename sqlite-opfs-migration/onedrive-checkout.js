@@ -1,4 +1,4 @@
-import {fingerprint,matches,store} from "./checkout.js?v=20261204-291";
+import {fingerprint,matches,store} from "./checkout.js?v=20261204-292";
 const GRAPH="https://graph.microsoft.com/v1.0",AUTH="https://login.microsoftonline.com/consumers/oauth2/v2.0",SCOPE="https://graph.microsoft.com/Files.ReadWrite",KEY="onedrive-session",PENDING="mfp-opfs-onedrive-pkce",CLIENT="mfp-onedrive-client-id";
 export const redirect=location.origin+location.pathname;
 const b64=a=>btoa(String.fromCharCode(...a)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
@@ -7,7 +7,7 @@ let token="",expires=0,authError="";
 const params=new URLSearchParams(location.search);
 let pending=null;try{pending=JSON.parse(sessionStorage.getItem(PENDING)||"null");}catch{}
 export const oauthReturn=!!(pending&&(params.has("code")||params.has("error")));
-if(oauthReturn){sessionStorage.removeItem(PENDING);history.replaceState(null,"",redirect+"?v=291&checkout=onedrive");}
+if(oauthReturn){sessionStorage.removeItem(PENDING);history.replaceState(null,"",redirect+"?v=292&checkout=onedrive");}
 export const connected=()=>!!token&&Date.now()<expires-30000;
 export async function signIn(){
  let id=localStorage.getItem(CLIENT)||"";
