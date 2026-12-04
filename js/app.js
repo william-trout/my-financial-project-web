@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 268";
+document.getElementById("appBuild").textContent="JS 269";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -108,6 +108,13 @@ window.MFPJumpToBudgetTransaction=async function(id,closeDialog){
  transactionViewStates.set(transactionViewKey(account),{month:"all",search:"",sort:"date-asc",category:"all",status:"all",approval:"all",panelOpen:false,selected:[]});
  budgetRegisterReturnAccount=String(account.id);
  showRegister(account);
+};
+window.MFPShowInvalidCategories=function(){
+ const names=sampleAccounts.map(a=>a.name);
+ allSearch="";allCategory="__invalid_categories__";allStatus="all";allApproval="all";allValidity="all";allAccountFilter=names;allFilterOpen=false;
+ selectedTransactionIds.clear();
+ transactionViewStates.set(transactionViewKey(null),{month:"all",search:"",category:allCategory,status:"all",approval:"all",sort:allSort,accounts:names,panelOpen:false,selected:[]});
+ show("Transactions");
 };
 function sqlGridRow(t,key){
  const account=sampleAccounts.find(a=>a.name===t.account);
@@ -387,7 +394,7 @@ function renderSqlTransactions(key){
  function field(label,control){const wrap=addText(filterPanel,"label","filter-field","");addText(wrap,"span","",label);wrap.append(control);return control;}
  const search=document.createElement("input");search.type="search";search.value=filters.search;search.placeholder="Payee, account, category…";field("Search transactions",search);
  const month=document.createElement("select");month.add(new Option("All months","all"));const now=new Date();for(let i=0;i<360;i++){const d=new Date(now.getFullYear(),now.getMonth()-i,1);const value=d.toISOString().slice(0,7);month.add(new Option(value,value));}month.value=filters.month;field("Month",month);
- const category=document.createElement("select");category.add(new Option("All categories","all"));for(const c of TransactionLookups.categoryMatches(""))category.add(new Option(c.name,c.key));category.value=filters.category;field("Category",category);
+ const category=document.createElement("select");category.add(new Option("All categories","all"));category.add(new Option("Invalid Categories","__invalid_categories__"));for(const c of TransactionLookups.categoryMatches(""))category.add(new Option(c.name,c.key));category.value=filters.category;field("Category",category);
  const bank=document.createElement("select");for(const [v,t] of [["all","All bank statuses"],["uncleared","Uncleared"],["cleared","Cleared"],["reconciled","Reconciled"],["cleared-or-reconciled","Cleared or reconciled"]])bank.add(new Option(t,v));bank.value=filters.status;field("Bank status",bank);
  const approval=document.createElement("select");for(const [v,t] of [["all","All approval statuses"],["approved","Approved"],["unapproved","Needs approval"]])approval.add(new Option(t,v));approval.value=filters.approval;field("Approval",approval);
  const accounts=document.createElement("div");if(!register){const wrap=addText(filterPanel,"div","filter-field","");addText(wrap,"span","","Accounts");wrap.append(accounts);const checks=[];const active=sampleAccounts.filter(a=>!a.closed),closed=sampleAccounts.filter(a=>a.closed);const addAccount=(a,parent)=>{const label=addText(parent,"label","custom-category-option","");const box=document.createElement("input");box.type="checkbox";box.checked=(allAccountFilter??active.map(x=>x.name)).includes(a.name);label.append(box,document.createTextNode(" "+a.name));checks.push([a,box]);box.onchange=apply;};active.forEach(a=>addAccount(a,accounts));const toggle=addText(accounts,"button","action-secondary","Closed Accounts ("+closed.length+")");toggle.type="button";const closedList=addText(accounts,"div","","");closedList.hidden=true;toggle.onclick=()=>{closedList.hidden=!closedList.hidden;};closed.forEach(a=>addAccount(a,closedList));filters.accountIds=()=>checks.filter(([,b])=>b.checked).map(([a])=>a.id); }
@@ -412,7 +419,7 @@ function renderSqlTransactions(key){
   const generation=++summaryGeneration,opts=options(),criteria=[];
   if(filters.search)criteria.push('Search: '+filters.search);
   if(filters.month!=="all")criteria.push('Month: '+filters.month);
-  if(filters.category!=="all")criteria.push('Category: '+filters.category);
+  if(filters.category!=="all")criteria.push('Category: '+(filters.category==='__invalid_categories__'?'Invalid Categories':filters.category));
   if(filters.status!=="all")criteria.push('Bank: '+filters.status);
   if(filters.approval!=="all")criteria.push('Approval: '+filters.approval);
   if(!register&&allAccountFilter!==null)criteria.push('Accounts: '+(filters.accountIds?.().length||0)+' selected');

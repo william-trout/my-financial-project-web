@@ -282,6 +282,18 @@ async function queryTransactionBlock(options={}){
  }
 }
 
+// The same definition is used by the budget warning and transaction filter.
+function invalidBudgetLineCondition(alias="l"){
+ return `(${alias}.category_id IS NULL OR ${alias}.category_id='Category/__Split__' OR (${alias}.category_id NOT IN ('Category/__ImmediateIncome__','Category/__DeferredIncome__') AND NOT EXISTS(SELECT 1 FROM categories ic WHERE ic.entity_id=${alias}.category_id AND COALESCE(ic.deleted,0)=0)))`;
+}
+function readInvalidBudgetActivity(db,months){
+ if(!months.length)return new Map();
+ const end=months.slice().sort().at(-1)+"-01";
+ const st=db.prepare("SELECT l.month,SUM(l.cents) activity,COUNT(DISTINCT l.transaction_id) count FROM mfp_budget_lines l WHERE l.month IS NOT NULL AND l.month<=? AND "+invalidBudgetLineCondition()+" GROUP BY l.month ORDER BY l.month");
+ const data=[];try{st.bind([end]);while(st.step())data.push(st.getAsObject());}finally{st.free();}
+ return new Map(months.map(m=>{const key=m+"-01",r=data.find(x=>x.month===key),beginning=data.reduce((sum,x)=>sum+(x.month<key?Number(x.activity)||0:0),0),activity=Number(r?.activity)||0;return [m,{beginning,budgeted:0,activity,ending:beginning+activity,count:Number(r?.count)||0}];}));
+}
+
 async function queryGridBlock(options={}){
  const db=await getBlockReader();if(!db)return {rows:[],total:0};
  const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
@@ -293,6 +305,7 @@ async function queryGridBlock(options={}){
  if(options.id!=null){where.push("t.entity_id=?");args.push(options.id);}
  if(options.search){where.push("(LOWER(COALESCE(p.name,'')) LIKE ? OR LOWER(COALESCE(a.name,'')) LIKE ? OR LOWER(COALESCE(c.name,'')) LIKE ? OR LOWER(CASE t.category_id WHEN 'Category/__ImmediateIncome__' THEN 'Income Available This Month' WHEN 'Category/__DeferredIncome__' THEN 'Income Available Next Month' ELSE '' END) LIKE ?)");const v="%"+String(options.search).toLowerCase()+"%";args.push(v,v,v,v);}
  if(options.category&&options.category!=="all"&&options.category!=="__invalid_categories__"){const incomeCode=window.TransactionLookups.incomeCode(options.category);if(incomeCode){where.push("t.category_id=?");args.push(incomeCode);}else{where.push("(CASE WHEN cg.name IS NOT NULL AND cg.name<>c.name THEN cg.name || ' → ' || c.name ELSE c.name END)=?");args.push(options.category);}}
+ if(options.category==="__invalid_categories__")where.push("EXISTS(SELECT 1 FROM mfp_budget_lines l WHERE l.transaction_id=t.entity_id AND "+invalidBudgetLineCondition()+")");
  if(options.approval==="approved")where.push("COALESCE(t.accepted,0)=1");
  if(options.approval==="unapproved")where.push("COALESCE(t.accepted,0)<>1");
  if(options.status&&options.status!=="all"){
@@ -591,7 +604,7 @@ async function loadBudgetWindow(months){
  const maps=new Map(months.map(m=>[m,new Map()]));
  for(const row of read("SELECT month,category_id,beginning,budgeted,activity,ending,handling FROM mfp_monthly_balances WHERE month IN ("+marks+")",args))maps.get(row.month.slice(0,7)).set(String(row.category_id),row);
  const summaries=new Map(read("SELECT * FROM mfp_monthly_summary WHERE month IN ("+marks+")",args).map(row=>[row.month.slice(0,7),row]));
- return {monthMaps:months.map(m=>maps.get(m)),summaries};
+ return {monthMaps:months.map(m=>maps.get(m)),summaries,invalidActivity:readInvalidBudgetActivity(db,months)};
  }finally{db.close();}
 }
 async function loadBudgetMonth(month){

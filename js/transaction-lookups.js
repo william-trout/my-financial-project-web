@@ -22,7 +22,7 @@ function findCategory(name){const income=incomeCategory(name);if(income)return {
 function categoryProblem(t,accounts){
  const account=accounts.find(a=>a.name===t.account);
  if(!account?.onBudget||t.type==="transfer")return "";
- if(!t.category&&!t.splits&&Number(t.amount)>0)return "";
+
  if(t.splits){const bad=t.splits.filter(s=>s.type!=="transfer"&&!s.transferTo&&!findCategory(s.category));return bad.length?"Invalid split category: "+bad.map(s=>s.category||"(missing)").join(", "):"";}
  return !t.category?"Missing category":!findCategory(t.category)?"Invalid category: "+t.category:"";
 }
