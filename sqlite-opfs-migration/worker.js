@@ -354,11 +354,11 @@ function openDb(full=false){
  installSchema6();revision=one(native,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1").revision;adapter=compat(native);installAudit();if(no("SELECT COUNT(*) AS n FROM mfp_s6_dirty_month").n)tx(refreshDirtyMonths);installPerformanceIndexes();invalidActivityCache=null;return counts;
 }
 async function initializeStorage(){await init();if(native)return {connected:true,revision};if(!pool.getFileNames().includes(PATH))return {connected:false};progress("Open existing test copy (structural validation)");try{return {connected:true,counts:openDb(),revision,schema:SCHEMA};}catch(e){closeDb();throw e;}}
-async function importCopy(bytes){await init();if(native||pool.getFileNames().includes(PATH))throw Error("An OPFS test copy already exists. Export it first; this stage refuses overwrites.");
+async function importCopy(bytes,checkoutTest=false){await init();if(native||pool.getFileNames().includes(PATH))throw Error("An OPFS test copy already exists. Export it first; this stage refuses overwrites.");
  // Stage under a unique name and validate before installing. The input file is
  // only read by the UI, never given a writable handle.
  const stage="/candidate-"+crypto.randomUUID()+".sqlite";let candidate;
- try{progress("Import test copy into isolated OPFS");await pool.importDb(stage,new Uint8Array(bytes));candidate=new pool.OpfsSAHPoolDb(stage,"r");const counts=verify(candidate);candidate.close();candidate=null;
+ try{progress("Import test copy into isolated OPFS");await pool.importDb(stage,new Uint8Array(bytes));candidate=new pool.OpfsSAHPoolDb(stage,"r");const counts=checkoutTest?requireCheckoutTest(candidate):verify(candidate);candidate.close();candidate=null;
  progress("Install validated test copy");await pool.importDb(PATH,new Uint8Array(bytes));openDb();return {connected:true,counts,revision,schema:SCHEMA};}
  catch(e){closeDb();if(pool.getFileNames().includes(PATH))pool.unlink(PATH);throw e;}
  finally{candidate?.close();if(pool.getFileNames().includes(stage))pool.unlink(stage);}
@@ -1370,10 +1370,24 @@ function refreshCopyAllocations(month,ids){
 
 
 function checkoutOnly(){if(!CHECKOUT_MODE)throw Error("Checkout operations require the separate local-file workspace.");}
+function requireCheckoutTest(db){
+ const schema=one(db,"PRAGMA user_version").user_version;
+ if(schema!==6||!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_opfs_stage1_meta'")||!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_s6_settings'"))throw Error("Select a schema-6 export from the OPFS migration test, not the production budget.");
+ const marker=one(db,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1");
+ if(typeof marker?.revision!=="string"||!marker.revision)throw Error("The migration test database marker is missing.");
+ return verify(db);
+}
+async function validateCheckoutFile(bytes){
+ checkoutOnly();await init();if(native||pool.getFileNames().includes(PATH))throw Error("A checkout already exists.");
+ const stage="/checkout-validation-"+crypto.randomUUID()+".sqlite";let candidate;
+ try{await pool.importDb(stage,new Uint8Array(bytes));candidate=new pool.OpfsSAHPoolDb(stage,"r");return requireCheckoutTest(candidate);}
+ finally{candidate?.close();if(pool.getFileNames().includes(stage))pool.unlink(stage);}
+}
+
 function checkoutIdentity(){checkoutOnly();return {connected:!!native,id:native?no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null:null,revision};}
 async function checkoutImport(bytes,id){
  checkoutOnly();if(typeof id!=="string"||!/^[0-9a-f-]{36}$/i.test(id))throw Error("Invalid checkout session.");
- const result=await importCopy(bytes);
+ const result=await importCopy(bytes,true);
  tx(()=>nx("INSERT INTO mfp_s6_settings(key,value) VALUES('local-checkout-session',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[id]));
  return {...result,checkoutId:id};
 }
@@ -1395,5 +1409,5 @@ async function checkoutRelease(id,expectedRevision){
  return discardCopy();
 }
 
-const operations={checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:()=>moveHistory(false),redo:()=>moveHistory(true),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+const operations={validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:()=>moveHistory(false),redo:()=>moveHistory(true),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 self.onmessage=e=>{const {id,method,args=[]}=e.data;queue=queue.catch(()=>{}).then(async()=>{const start=performance.now();try{if(!Object.prototype.hasOwnProperty.call(operations,method))throw Error("Unsupported database operation: "+method);if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the local checkout controls.");const value=await operations[method](...args);postMessage({id,ok:true,value,ms:performance.now()-start});}catch(e){postMessage({id,ok:false,error:e.message||String(e),code:e.code,ms:performance.now()-start});}});};

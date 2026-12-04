@@ -10,7 +10,6 @@ export function pendingDisposition(record,external){
  if(matches(record.baseline,external))return "baseline";
  return "conflict";
 }
-function safeName(name){return /^MFP-OPFS-schema[56]-test(?:[- _][^/\\]*)?\.sqlite$/i.test(name);}
 async function snapshot(handle){const f=await handle.getFile(),bytes=new Uint8Array(await f.arrayBuffer());return {bytes,fingerprint:await fingerprint(bytes)};}
 async function permission(handle,request=false){const opts={mode:"readwrite"};if(await handle.queryPermission(opts)==="granted")return true;return request&&await handle.requestPermission(opts)==="granted";}
 export class LocalCheckout{
@@ -25,8 +24,11 @@ export class LocalCheckout{
  pick(){if(!this.available)throw Error("This browser cannot select a writable local file. Exporting a copy remains available.");return window.showOpenFilePicker({multiple:false,types:[{description:"SQLite test file",accept:{"application/vnd.sqlite3":[".sqlite",".db",".sqlite3"]}}]});}
  async begin(handle){
   if(this.identity.connected||this.record)throw Error("A checkout or recovery journal already exists.");
-  if(!safeName(handle.name))throw Error("For this test, select an exported MFP-OPFS-schema6-test.sqlite copy, not the original budget.");
   const source=await snapshot(handle),id=crypto.randomUUID();
+  this.log("Selected external test file: "+handle.name);
+  await this.rpc("validateCheckoutFile",source.bytes);
+  this.log("Validated schema 6 and migration test marker.");
+  if(!window.confirm("Check out this exported test database?\n\n"+handle.name+"\n\nOnly explicit Check in will write to this selected file."))return null;
   const record={id,name:handle.name,handle,baseline:source.fingerprint,lastCheckedRevision:null,pending:null,phase:"checking-out"};
   // Persist before importing. If interrupted, never silently attach a different file.
   await this.save(record);this.log("Checkout source SHA-256 "+source.fingerprint.hash.slice(0,16)+"… · "+source.fingerprint.size+" bytes");
