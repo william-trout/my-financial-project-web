@@ -7,19 +7,22 @@ const context=()=>null;
 const occToken=r=>r?{revision:r}:null;
 const conflict=()=>Object.assign(Error("Database changed since this form was opened. Reopen the record and retry."),{code:"MFP_OCC"});
 const progress=stage=>postMessage({type:"progress",stage});
+function bindArgs(args=[]){return args.map(v=>v===undefined?null:v);}
+function execOptions(sql,args=[],extra={}){const bind=bindArgs(args);return bind.length?{sql,...extra,bind}:{sql,...extra};}
+function bindStatement(st,args=[]){const bind=bindArgs(args);if(bind.length)st.bind(bind);return st;}
 function compat(db){
  // The old domain routines use SQL.js's statement/result shapes. Only this small
  // adapter translates them. No SQL.js library, database image or memory clone.
  return {
-  exec(sql,bind=[]){const values=[],columns=[];db.exec({sql,bind,rowMode:"array",resultRows:values,columnNames:columns});return values.length?[{columns,values}]:[];},
-  run(sql,bind=[]){db.exec({sql,bind:bind.map(v=>v===undefined?null:v)});return this;},
-  prepare(sql){const st=db.prepare(sql);return {bind(args=[]){st.bind(args.map(v=>v===undefined?null:v));return this;},step(){return st.step();},getAsObject(){return st.get({});},free(){st.finalize();},run(args=[]){st.reset(true);st.bind(args.map(v=>v===undefined?null:v));while(st.step()){}return this;}};},
+  exec(sql,bind=[]){const values=[],columns=[];db.exec(execOptions(sql,bind,{rowMode:"array",resultRows:values,columnNames:columns}));return values.length?[{columns,values}]:[];},
+  run(sql,bind=[]){db.exec(execOptions(sql,bind));return this;},
+  prepare(sql){const st=db.prepare(sql);return {bind(args=[]){bindStatement(st,args);return this;},step(){return st.step();},getAsObject(){return st.get({});},free(){st.finalize();},run(args=[]){st.reset(true);bindStatement(st,args);while(st.step()){}return this;}};},
   // Domain read routines release logical handles; the persistent connection is
   // closed exclusively by the worker's lifecycle routines.
   close(){}
  };
 }
-function rows(db,sql,bind=[]){return db.exec({sql,bind,rowMode:"object",returnValue:"resultRows"});}
+function rows(db,sql,bind=[]){return db.exec(execOptions(sql,bind,{rowMode:"object",returnValue:"resultRows"}));}
 function one(db,sql,bind=[]){return rows(db,sql,bind)[0];}
 async function getBlockReader(){if(!adapter)return null;readerImages.set(adapter,occToken(revision));return adapter;}
 async function captureConcurrency(){return occToken(revision);}
