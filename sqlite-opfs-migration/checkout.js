@@ -2,7 +2,7 @@
 const DB="mfp-local-checkout-lab-v289",STORE="journal",KEY="session";
 let dbPromise;
 function database(){return dbPromise??=new Promise((resolve,reject)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>r.result.createObjectStore(STORE);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
-async function store(value,read=false){const db=await database();return new Promise((resolve,reject)=>{const t=db.transaction(STORE,read?"readonly":"readwrite"),s=t.objectStore(STORE),r=read?s.get(KEY):value==null?s.delete(KEY):s.put(value,KEY);let result;r.onsuccess=()=>result=r.result;t.oncomplete=()=>resolve(result??null);t.onabort=t.onerror=()=>reject(t.error||r.error||Error("Checkout recovery journal failed."));});}
+export async function store(value,read=false,key=KEY){const db=await database();return new Promise((resolve,reject)=>{const t=db.transaction(STORE,read?"readonly":"readwrite"),s=t.objectStore(STORE),r=read?s.get(key):value==null?s.delete(key):s.put(value,key);let result;r.onsuccess=()=>result=r.result;t.oncomplete=()=>resolve(result??null);t.onabort=t.onerror=()=>reject(t.error||r.error||Error("Checkout recovery journal failed."));});}
 export async function fingerprint(bytes){const a=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);return {size:a.byteLength,hash:Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",a)),b=>b.toString(16).padStart(2,"0")).join("")};}
 export function matches(a,b){return !!a&&!!b&&a.size===b.size&&a.hash===b.hash;}
 export function pendingDisposition(record,external){
@@ -10,7 +10,7 @@ export function pendingDisposition(record,external){
  if(matches(record.baseline,external))return "baseline";
  return "conflict";
 }
-async function snapshot(handle){const f=await handle.getFile(),bytes=new Uint8Array(await f.arrayBuffer());return {bytes,fingerprint:await fingerprint(bytes)};}
+async function snapshot(handle){try{const f=await handle.getFile(),bytes=new Uint8Array(await f.arrayBuffer());return {bytes,fingerprint:await fingerprint(bytes)};}catch(e){if(e.name==="NotFoundError")throw Error("External database file cannot be located. Your OPFS working copy is safe. Restore the original filename/location and reconnect.");throw e;}}
 async function permission(handle,request=false){const opts={mode:"readwrite"};if(await handle.queryPermission(opts)==="granted")return true;return request&&await handle.requestPermission(opts)==="granted";}
 export class LocalCheckout{
  constructor(rpc,log){this.rpc=rpc;this.log=log;this.record=null;this.identity={connected:false};this.available=typeof window.showOpenFilePicker==="function";}
@@ -82,6 +82,19 @@ export class LocalCheckout{
    await this.save({...r,baseline:finger,lastCheckedRevision:result.revision,pending:null,phase:"active"});
    this.log("Check-in verified by SHA-256 · "+finger.size+" bytes · "+finger.hash.slice(0,16)+"…");
   }catch(e){if(writer)try{await writer.abort();}catch{}throw e;}
+ }
+ async simulateConflict(){
+  const r=this.record;if(!r?.handle||!await permission(r.handle))throw Error("Grant write permission before the conflict test.");
+  this.identity=await this.rpc("checkoutIdentity");await this.reconcile();
+  if(this.record.pending)throw Error("Complete pending check-in first.");
+  const original=await snapshot(r.handle),altered=await this.rpc("simulatedExternalBytes",original.bytes),changed=await fingerprint(altered);
+  if(matches(original.fingerprint,changed))throw Error("Test did not produce different bytes.");
+  const replace=async(bytes,expected)=>{if(!matches((await snapshot(r.handle)).fingerprint,expected))throw Error("External file changed unexpectedly; no overwrite performed.");let stream=await r.handle.createWritable({keepExistingData:false,mode:"exclusive"});try{await stream.write(bytes);if(!matches((await snapshot(r.handle)).fingerprint,expected))throw Error("External file changed during test.");await stream.close();stream=null;}finally{if(stream)try{await stream.abort();}catch{}}};
+  await replace(altered,original.fingerprint);
+  let refused=false;
+  try{await this.checkIn();}catch(e){if(e.message.startsWith("External file changed since checkout.")){refused=true;this.log("PASS conflict test: "+e.message);}else throw e;}
+  finally{await replace(original.bytes,changed);if(!matches((await snapshot(r.handle)).fingerprint,original.fingerprint))throw Error("Conflict test restoration failed; retain OPFS copy.");this.log("Original external test file restored and hash verified.");}
+  if(!refused)throw Error("FAIL: expected conflict rejection.");
  }
  async release(){
   this.identity=await this.rpc("checkoutIdentity");await this.reconcile();

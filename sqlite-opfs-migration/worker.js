@@ -1,7 +1,7 @@
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
-const CHECKOUT_MODE=new URL(self.location.href).searchParams.get("slot")==="checkout";
-const PATH=CHECKOUT_MODE?"/local-checkout-budget.sqlite":"/migration-budget.sqlite",SCHEMA=6,LOCK="mfp-opfs-migration-stage1";
+const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
+const PATH=SLOT==="onedrive"?"/onedrive-checkout-budget.sqlite":CHECKOUT_MODE?"/local-checkout-budget.sqlite":"/migration-budget.sqlite",SCHEMA=6,LOCK="mfp-opfs-migration-stage1";
 let sqlite,pool,native,adapter,revision=null,lockRelease,queue=Promise.resolve();
 const readerImages=new WeakMap();
 const context=()=>null;
@@ -1409,5 +1409,11 @@ async function checkoutRelease(id,expectedRevision){
  return discardCopy();
 }
 
-const operations={validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:()=>moveHistory(false),redo:()=>moveHistory(true),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+async function simulatedExternalBytes(bytes){
+ checkoutOnly();if(SLOT!=="checkout")throw Error("Local conflict test only.");
+ const stage="/conflict-test-"+crypto.randomUUID()+".sqlite";let candidate;
+ try{await pool.importDb(stage,new Uint8Array(bytes));candidate=new pool.OpfsSAHPoolDb(stage,"w");requireCheckoutTest(candidate);candidate.exec(execOptions("INSERT INTO mfp_s6_settings(key,value) VALUES('external-conflict-test',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[crypto.randomUUID()]));candidate.close();candidate=null;return pool.exportFile(stage);}
+ finally{candidate?.close();if(pool.getFileNames().includes(stage))pool.unlink(stage);}
+}
+const operations={simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:()=>moveHistory(false),redo:()=>moveHistory(true),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 self.onmessage=e=>{const {id,method,args=[]}=e.data;queue=queue.catch(()=>{}).then(async()=>{const start=performance.now();try{if(!Object.prototype.hasOwnProperty.call(operations,method))throw Error("Unsupported database operation: "+method);if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the local checkout controls.");const value=await operations[method](...args);postMessage({id,ok:true,value,ms:performance.now()-start});}catch(e){postMessage({id,ok:false,error:e.message||String(e),code:e.code,ms:performance.now()-start});}});};
