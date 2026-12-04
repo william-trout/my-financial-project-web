@@ -1,0 +1,702 @@
+
+const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
+const PATH="/migration-budget.sqlite",SCHEMA=5,LOCK="mfp-opfs-migration-stage1";
+let sqlite,pool,native,adapter,revision=null,lockRelease,queue=Promise.resolve();
+const readerImages=new WeakMap();
+const context=()=>null;
+const occToken=r=>r?{revision:r}:null;
+const conflict=()=>Object.assign(Error("Database changed since this form was opened. Reopen the record and retry."),{code:"MFP_OCC"});
+const progress=stage=>postMessage({type:"progress",stage});
+function compat(db){
+ // The old domain routines use SQL.js's statement/result shapes. Only this small
+ // adapter translates them. No SQL.js library, database image or memory clone.
+ return {
+  exec(sql,bind=[]){const values=[],columns=[];db.exec({sql,bind,rowMode:"array",resultRows:values,columnNames:columns});return values.length?[{columns,values}]:[];},
+  run(sql,bind=[]){db.exec({sql,bind:bind.map(v=>v===undefined?null:v)});return this;},
+  prepare(sql){const st=db.prepare(sql);return {bind(args=[]){st.bind(args.map(v=>v===undefined?null:v));return this;},step(){return st.step();},getAsObject(){return st.get({});},free(){st.finalize();},run(args=[]){st.reset(true);st.bind(args.map(v=>v===undefined?null:v));while(st.step()){}return this;}};},
+  // Domain read routines release logical handles; the persistent connection is
+  // closed exclusively by the worker's lifecycle routines.
+  close(){}
+ };
+}
+function rows(db,sql,bind=[]){return db.exec({sql,bind,rowMode:"object",returnValue:"resultRows"});}
+function one(db,sql,bind=[]){return rows(db,sql,bind)[0];}
+async function getBlockReader(){if(!adapter)return null;readerImages.set(adapter,occToken(revision));return adapter;}
+async function captureConcurrency(){return occToken(revision);}
+function closeDb(){if(native){native.close();native=null;adapter=null;revision=null;}}
+function verify(db){
+ if(one(db,"PRAGMA user_version").user_version!==SCHEMA)throw Error("Stage 1 requires an existing schema-5 SQLite file.");
+ for(const t of ["accounts","transactions","categories","payees","category_groups","transaction_splits","monthly_budgets","monthly_allocations","mfp_monthly_activity","mfp_monthly_balances","mfp_monthly_summary"])if(!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Missing required table "+t);
+ if(Object.values(one(db,"PRAGMA integrity_check"))[0]!=="ok")throw Error("Database integrity check failed.");
+ return Object.fromEntries(["accounts","transactions","categories","monthly_allocations"].map(t=>[t,one(db,"SELECT COUNT(*) AS n FROM "+t).n]));
+}
+async function init(){
+ if(pool)return;
+ if(!navigator.locks)throw Error("Exclusive Web Locks unavailable.");
+ progress("Acquire exclusive migration database lock");
+ await new Promise((resolve,reject)=>navigator.locks.request(LOCK,{ifAvailable:true},async lock=>{if(!lock){reject(Error("Migration database is open in another tab."));return;}await new Promise(r=>{lockRelease=r;resolve();});}).catch(reject));
+ progress("Load official SQLite WASM");const mod=await import(CDN+"index.mjs");sqlite=await mod.default({locateFile:f=>CDN+f,print:()=>{},printErr:m=>postMessage({type:"log",message:String(m)})});
+ progress("Initialize private migration OPFS pool");pool=await sqlite.installOpfsSAHPoolVfs({name:"mfp-opfs-migration-v1",directory:".mfp-opfs-migration-v1",initialCapacity:6,clearOnInit:false,preserveOnInitFailure:true});
+}
+function openDb(){
+ native=new pool.OpfsSAHPoolDb(PATH,"w");native.exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-4096;");
+ // Maintain original schema-5 foreign key enforcement behavior; domain routines
+ // already check foreign_key_check. Schema 6 will explicitly review constraints.
+ const counts=verify(native);native.exec("CREATE TABLE IF NOT EXISTS mfp_opfs_stage1_meta(id INTEGER PRIMARY KEY CHECK(id=1), revision TEXT NOT NULL); INSERT OR IGNORE INTO mfp_opfs_stage1_meta VALUES(1,lower(hex(randomblob(16))));");
+ revision=one(native,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1").revision;adapter=compat(native);return counts;
+}
+async function initializeStorage(){await init();if(native)return {connected:true,revision};if(!pool.getFileNames().includes(PATH))return {connected:false};progress("Open and validate existing test copy");try{return {connected:true,counts:openDb(),revision};}catch(e){closeDb();throw e;}}
+async function importCopy(bytes){await init();if(native||pool.getFileNames().includes(PATH))throw Error("An OPFS test copy already exists. Export it first; this stage refuses overwrites.");
+ // Stage under a unique name and validate before installing. The input file is
+ // only read by the UI, never given a writable handle.
+ const stage="/candidate-"+crypto.randomUUID()+".sqlite";let candidate;
+ try{progress("Import test copy into isolated OPFS");await pool.importDb(stage,new Uint8Array(bytes));candidate=new pool.OpfsSAHPoolDb(stage,"r");const counts=verify(candidate);candidate.close();candidate=null;
+ progress("Install validated test copy");await pool.importDb(PATH,new Uint8Array(bytes));openDb();return {connected:true,counts,revision};}
+ catch(e){closeDb();if(pool.getFileNames().includes(PATH))pool.unlink(PATH);throw e;}
+ finally{candidate?.close();if(pool.getFileNames().includes(stage))pool.unlink(stage);}
+}
+async function exportCopy(){if(!native)throw Error("No open database");progress("Export explicit SQLite copy");native.close();native=null;adapter=null;try{return pool.exportFile(PATH);}finally{openDb();}}
+async function discardCopy(){await init();closeDb();if(pool.getFileNames().includes(PATH))pool.unlink(PATH);return {connected:false};}
+function commitWorkingCopy(mutator,description,afterContext,budgetEdit,skipBudgetRefresh,scope){
+ if(!native)throw Error("No open test database");
+ // Single writer: conservative revision check for now. No whole-image tokens
+ // cross the RPC interface. Fine-grained record history is a later schema step.
+ if(!scope?.baseline||scope.baseline.revision!==revision)throw conflict();
+ const start=performance.now(),next=crypto.randomUUID();
+ native.exec("BEGIN IMMEDIATE");
+ try{
+ const value=mutator(adapter);if(value?.then)throw Error("Mutator must be synchronous");
+ if(budgetEdit)refreshBudgetAssignment(adapter,budgetEdit);
+ else if(!skipBudgetRefresh){if(scope.kind==="transaction")refreshTransactionBudgetCache(adapter);else refreshBudgetCache(adapter);}
+ native.exec({sql:"UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",bind:[next]});
+ native.exec("COMMIT");revision=next;readerImages.set(adapter,occToken(revision));
+ return {revision,description,commitMs:performance.now()-start,result:budgetEdit?readBudgetWindow(adapter,budgetEdit.months):value};
+ }catch(e){try{native.exec("ROLLBACK");}catch{}throw e;}
+}
+function verifyBudget(){if(!native)throw Error("No database");const counts=verify(native);const checks={};for(const [table,view] of [["mfp_monthly_activity","mfp_category_activity"],["mfp_monthly_balances","mfp_bucket_month"],["mfp_monthly_summary","mfp_budget_summary"]]){progress("Compare "+table+" with source view");const sql="SELECT (SELECT COUNT(*) FROM (SELECT * FROM "+table+" EXCEPT SELECT * FROM "+view+"))+(SELECT COUNT(*) FROM (SELECT * FROM "+view+" EXCEPT SELECT * FROM "+table+")) AS n";checks[table]=one(native,sql).n;}return {counts,checks,revision};}
+/* Port of v278 domain SQL routines to persistent OPFS. All database operations run in the worker. */
+const window={MFPMemoryDiagnostics:null};
+/* Shared demo lookup tables. Replace with imported payee/category records when local database is ready. */
+window.TransactionLookups=(()=>{
+const payees=["Paycheck","Grocery Store","Utility Company","Supermarket","Deposit","Interest","Gas Station","Sample Contribution","Dividend"];
+const groups=[
+ {name:"Income",children:["Income","Interest Income","Investment Income"]},
+ {name:"Everyday Expenses",children:["Groceries","Household","Utilities","Transportation"]},
+ {name:"Other",children:["Transfer"]}
+];
+const incomeCategories=["Income Available This Month","Income Available Next Month"];
+const INCOME_THIS="Category/__ImmediateIncome__",INCOME_NEXT="Category/__DeferredIncome__";
+function incomeCode(name){const v=String(name||"").trim();if(v===INCOME_THIS)return INCOME_THIS;if(v===INCOME_NEXT)return INCOME_NEXT;const label=incomeCategory(v);return label===incomeCategories[0]?INCOME_THIS:label===incomeCategories[1]?INCOME_NEXT:null;}
+function incomeCategory(name){const raw=String(name||"").trim();if(raw===INCOME_THIS)return incomeCategories[0];if(raw===INCOME_NEXT)return incomeCategories[1];const n=raw.toLowerCase().replace(/[^a-z]/g,"");return /^(?:income)?(?:available)?nextmonth$|^incomeincomenextmonth$|^incomeincomeavailablenextmonth$/.test(n)?incomeCategories[1]:/^(?:income)?(?:available)?thismonth$|^incomeincome(?:available)?thismonth$/.test(n)?incomeCategories[0]:null;}
+const categories=groups.flatMap(g=>g.children.map(name=>({group:g.name,name,key:g.name+" → "+name})));
+function payeeMatches(query){const q=query.trim().toLocaleLowerCase();return [...new Set(payees)].filter(p=>!q||p.toLocaleLowerCase().includes(q)).sort((a,b)=>a.localeCompare(b));}
+function categoryMatches(query){const q=query.trim().toLocaleLowerCase();return [...incomeCategories.map(key=>({key,name:key,group:"Income"})),...(importedVisible?[...importedVisible].map(key=>({key,name:key,group:key.split(" → ")[0]})):categories).filter(c=>!incomeCategory(c.key))].filter(c=>!q||c.key.toLocaleLowerCase().includes(q)||c.name.toLocaleLowerCase().includes(q));}
+function addPayee(name){if(name&&!payees.some(p=>p.toLocaleLowerCase()===name.toLocaleLowerCase()))payees.push(name);}
+let importedKnown=null,importedVisible=null;
+function setImportedPayees(names){payees.splice(0,payees.length,...names);}
+function setImportedCategories(all,visible){importedKnown=all?new Set(all):null;importedVisible=visible?new Set(visible):null;}
+function isVisibleCategory(name){return !!incomeCategory(name)||!importedVisible||importedVisible.has(name);}
+function findCategory(name){const income=incomeCategory(name);if(income)return {name:income,key:income};if(importedKnown)return importedKnown.has(name)?{name,key:name}:undefined;return categories.find(c=>c.name===name||c.key===name);}
+function categoryProblem(t,accounts){
+ const account=accounts.find(a=>a.name===t.account);
+ if(!account?.onBudget||t.type==="transfer")return "";
+
+ if(t.splits){const bad=t.splits.filter(s=>s.type!=="transfer"&&!s.transferTo&&!findCategory(s.category));return bad.length?"Invalid split category: "+bad.map(s=>s.category||"(missing)").join(", "):"";}
+ return !t.category?"Missing category":!findCategory(t.category)?"Invalid category: "+t.category:"";
+}
+return {incomeCategory,incomeCode,setImportedPayees,payeeMatches,categoryMatches,addPayee,findCategory,categoryProblem,setImportedCategories,isVisibleCategory};
+})();
+
+function refreshTransactionBudgetCache(db){
+ const q=(sql,args=[])=>{const st=db.prepare(sql),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
+ const bounds=q("SELECT MIN(month) lo,MAX(month) hi FROM mfp_budget_months")[0],cached=q("SELECT MIN(month) lo,MAX(month) hi FROM mfp_monthly_summary")[0];
+ if(!bounds?.lo||bounds.lo!==cached?.lo||bounds.hi!==cached.hi){refreshBudgetCache(db);return;}
+ const key=(m,c)=>JSON.stringify([m,c]);
+ const incomeNow=new Map(),activity=new Map(),immediate="Category/__ImmediateIncome__",deferred="Category/__DeferredIncome__",split="Category/__Split__";
+ for(const r of q("SELECT month,category_id,SUM(cents) AS activity_cents FROM mfp_budget_lines WHERE category_id IS NOT NULL GROUP BY month,category_id")){
+  if(r.month==null){refreshBudgetCache(db);return;}
+  if(r.category_id===immediate||r.category_id===deferred){
+   if(!incomeNow.has(r.month))incomeNow.set(r.month,{immediate:0,deferred:0});
+   incomeNow.get(r.month)[r.category_id===immediate?"immediate":"deferred"]=Number(r.activity_cents)||0;
+  }else if(r.category_id!==split)activity.set(key(r.month,r.category_id),r);
+ }
+ const old=new Map(q("SELECT month,category_id,activity_cents FROM mfp_monthly_activity").map(r=>[key(r.month,r.category_id),r]));
+ const changes=[],affected=new Map();
+ for(const k of new Set([...old.keys(),...activity.keys()])){
+  const a=old.get(k),b=activity.get(k);
+  if(a&&b&&Number(a.activity_cents)===Number(b.activity_cents))continue;
+  const row=b||a;
+  if(row.month==null){refreshBudgetCache(db);return;}
+  changes.push({row,newRow:b});
+  if(!affected.has(row.category_id)||row.month<affected.get(row.category_id))affected.set(row.category_id,row.month);
+ }
+ const summaries=q("SELECT * FROM mfp_monthly_summary ORDER BY month");
+ const prevMonth=m=>{const [y,n]=m.split("-").map(Number);return new Date(Date.UTC(y,n-2,1)).toISOString().slice(0,10);};
+ const incomeFor=m=>({immediate:incomeNow.get(m)?.immediate||0,deferred_received:incomeNow.get(m)?.deferred||0,deferred_released:incomeNow.get(prevMonth(m))?.deferred||0});
+ const incomeChanged=summaries.some(r=>{const x=incomeFor(r.month);return ["immediate","deferred_received","deferred_released"].some(k=>Number(r[k])!==x[k]);});
+ if(!changes.length&&!incomeChanged)return;
+ const categories=new Set(q("SELECT entity_id FROM categories").map(r=>r.entity_id));
+ const updates=[];
+ for(const [categoryId,month] of affected){
+  if(!categories.has(categoryId))continue; // invalid categories have activity but no budget bucket
+  const rows=q("SELECT * FROM mfp_monthly_balances WHERE category_id=? AND month>=? ORDER BY month",[categoryId,month]);
+  if(!rows.length||rows[0].month!==month||rows.at(-1).month!==bounds.hi){refreshBudgetCache(db);return;}
+  let beginning=Number(rows[0].beginning);
+  for(const row of rows){
+   const amount=Number(activity.get(key(row.month,categoryId))?.activity_cents)||0,ending=beginning+Number(row.budgeted)+amount,reduction=ending<0&&row.handling==="AffectsBuffer"?-ending:0;
+   if(beginning!==Number(row.beginning)||amount!==Number(row.activity)||ending!==Number(row.ending)||reduction!==Number(row.next_buffer_reduction))updates.push([beginning,amount,ending,reduction,row.month,categoryId]);
+   beginning=reduction?0:ending;
+  }
+ }
+ for(const {row,newRow} of changes){
+  if(newRow)db.run("INSERT OR REPLACE INTO mfp_monthly_activity(month,category_id,activity_cents) VALUES (?,?,?)",[row.month,row.category_id,newRow.activity_cents]);
+  else db.run("DELETE FROM mfp_monthly_activity WHERE month=? AND category_id=?",[row.month,row.category_id]);
+ }
+ const update=db.prepare("UPDATE mfp_monthly_balances SET beginning=?,activity=?,ending=?,next_buffer_reduction=? WHERE month=? AND category_id=?");
+ try{for(const args of updates){update.run(args);}}finally{update.free();}
+ const totals=new Map(q("SELECT month,SUM(budgeted) budgeted,SUM(ending) bucket_total,SUM(next_buffer_reduction) next_buffer FROM mfp_monthly_balances GROUP BY month").map(r=>[r.month,r]));
+ let available=0,previous=0;
+ const summaryUpdate=db.prepare("UPDATE mfp_monthly_summary SET immediate=?,deferred_received=?,deferred_released=?,budgeted=?,bucket_total=?,previous_overspending=?,available=?,carryover=? WHERE month=?");
+ try{for(const row of summaries){
+  const income=incomeFor(row.month),t=totals.get(row.month),budgeted=Number(t?.budgeted)||0,bucket=Number(t?.bucket_total)||0;
+  available+=income.immediate+income.deferred_released-budgeted-previous;
+  const carryover=available-income.immediate-income.deferred_released+budgeted;
+  const vals=[income.immediate,income.deferred_received,income.deferred_released,budgeted,bucket,previous,available,carryover];
+  const cols=["immediate","deferred_received","deferred_released","budgeted","bucket_total","previous_overspending","available","carryover"];
+  if(cols.some((c,i)=>Number(row[c])!==vals[i]))summaryUpdate.run([...vals,row.month]);
+  previous=Number(t?.next_buffer)||0;
+ }}finally{summaryUpdate.free();}
+}
+
+function refreshBudgetCache(db){db.run("DELETE FROM mfp_monthly_activity; INSERT INTO mfp_monthly_activity SELECT * FROM mfp_category_activity; DELETE FROM mfp_monthly_balances; INSERT INTO mfp_monthly_balances SELECT * FROM mfp_bucket_month; DELETE FROM mfp_monthly_summary; INSERT INTO mfp_monthly_summary SELECT * FROM mfp_budget_summary;");}
+function refreshBudgetAssignment(db,{month,categoryId}){
+ const m=month+"-01", bounds=db.exec("SELECT MIN(month),MAX(month) FROM mfp_monthly_summary")[0]?.values[0];
+ if(!bounds||!bounds[0]||m<bounds[0]||m>bounds[1]){refreshBudgetCache(db);return;}
+ const q=(sql,args)=>{const st=db.prepare(sql),rows=[];try{st.bind(args);while(st.step())rows.push(st.getAsObject());return rows;}finally{st.free();}};
+ const rows=q("SELECT * FROM mfp_monthly_balances WHERE category_id=? AND month>=? ORDER BY month",[categoryId,m]);
+ if(!rows.length){refreshBudgetCache(db);return;}
+ const allocation=q("SELECT budgeted_cents,handling FROM mfp_category_allocations WHERE category_id=? AND month=?",[categoryId,m])[0];
+ let beginning=rows[0].beginning;
+ for(const row of rows){const budgeted=row.month===m?(allocation?.budgeted_cents||0):row.budgeted,handling=row.month===m?(allocation?.handling||"AffectsBuffer"):row.handling,ending=beginning+budgeted+row.activity,reduction=ending<0&&handling==="AffectsBuffer"?-ending:0;
+ db.run("UPDATE mfp_monthly_balances SET beginning=?,budgeted=?,handling=?,ending=?,next_buffer_reduction=? WHERE month=? AND category_id=?",[beginning,budgeted,handling,ending,reduction,row.month,categoryId]);beginning=reduction?0:ending;}
+ const summaries=q("SELECT * FROM mfp_monthly_summary WHERE month>=? ORDER BY month",[m]);
+ let available=summaries[0].available-summaries[0].immediate-summaries[0].deferred_released+summaries[0].budgeted+summaries[0].previous_overspending;
+ let previous=summaries[0].previous_overspending;
+ for(const row of summaries){const t=q("SELECT COALESCE(SUM(budgeted),0) b,COALESCE(SUM(ending),0) e,COALESCE(SUM(next_buffer_reduction),0) n FROM mfp_monthly_balances WHERE month=?",[row.month])[0];available+=row.immediate+row.deferred_released-t.b-previous;db.run("UPDATE mfp_monthly_summary SET budgeted=?,bucket_total=?,previous_overspending=?,available=?,carryover=? WHERE month=?",[t.b,t.e,previous,available,available-row.immediate-row.deferred_released+t.b,row.month]);previous=t.n;}
+}
+function readBudgetWindow(db,months){
+ const read=(q,args)=>{const st=db.prepare(q),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
+ const args=months.map(m=>m+"-01"),marks=args.map(()=>"?").join(","),maps=new Map(months.map(m=>[m,new Map()]));
+ for(const row of read("SELECT month,category_id,beginning,budgeted,activity,ending FROM mfp_monthly_balances WHERE month IN ("+marks+")",args))maps.get(row.month.slice(0,7)).set(String(row.category_id),row);
+ return {monthMaps:months.map(m=>maps.get(m)),summaries:new Map(read("SELECT * FROM mfp_monthly_summary WHERE month IN ("+marks+")",args).map(row=>[row.month.slice(0,7),row]))};
+}
+async function loadRecords(candidate,options={}){const db=await getBlockReader();if(!db)return null;const saved=revision;try{
+const rows=q=>{const st=db.prepare(q),out=[];try{while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
+const noteColumn=["note","notes","memo"].find(n=>rows("PRAGMA table_info(accounts)").some(c=>c.name===n));
+const accounts=rows("SELECT entity_id AS id,name,account_type AS type,on_budget AS onBudget,hidden AS legacyHidden,"+(noteColumn?noteColumn:"NULL")+" AS note FROM accounts WHERE COALESCE(deleted,0)=0");
+const closedIds=new Set(rows("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_closed_accounts'").length?rows("SELECT account_id FROM mfp_closed_accounts").map(r=>r.account_id):[]);
+const balances=rows("SELECT account_id,SUM(amount_milliunits) AS balance FROM transactions WHERE COALESCE(deleted,0)=0 GROUP BY account_id");
+const byBalance=new Map(balances.map(r=>[r.account_id,r.balance]));
+const byAccount=new Map(accounts.map(r=>[r.id,r.name]));
+const categoryRows=rows("SELECT * FROM categories");
+const categoryColumns=new Set(categoryRows.length?Object.keys(categoryRows[0]):[]);
+const groupTable=["category_groups","master_categories","category_group"].find(name=>rows("SELECT name FROM sqlite_master WHERE type='table' AND name='"+name+"'").length);
+const groupRows=groupTable?rows('SELECT * FROM "'+groupTable+'"'):[];
+const groupNames=new Map(groupRows.map(r=>[r.entity_id??r.id,r.name]));
+const categoryNames=new Map(categoryRows.map(r=>[r.entity_id??r.id,r.name]));
+const categories=new Map(categoryRows.map(r=>{
+ const parentId=r.parent_category_id??r.parent_id??r.master_category_id??r.category_group_id??r.group_id;
+ const groupName=(r.group_name??r.master_category_name??r.category_group_name??groupNames.get(parentId)??(parentId!==undefined?categoryNames.get(parentId):null))||"";
+ const name=r.name||"";
+ return [r.entity_id??r.id,groupName&&groupName!==name?groupName+" → "+name:name];
+}));
+categories.set("Category/__ImmediateIncome__","Income Available This Month");
+categories.set("Category/__DeferredIncome__","Income Available Next Month");
+const categoryVisible=new Set(categoryRows.filter(r=>{
+ const hidden=r.hidden??r.is_hidden??r.isHidden??0;
+ const deleted=r.deleted??r.is_deleted??r.isDeleted??0;
+ const parentId=r.parent_category_id??r.parent_id??r.master_category_id??r.category_group_id??r.group_id;
+ const parent=groupRows.find(g=>(g.entity_id??g.id)===parentId)||categoryRows.find(g=>(g.entity_id??g.id)===parentId);
+ const parentHidden=parent?(parent.hidden??parent.is_hidden??parent.isHidden??0):0;
+ const parentDeleted=parent?(parent.deleted??parent.is_deleted??parent.isDeleted??0):0;
+ const active=v=>v===true||v===1||String(v).toLowerCase()==="true";
+ const groupLabel=String(r.group_name??r.master_category_name??r.category_group_name??groupNames.get(parentId)??parent?.name??"");
+ const hiddenGroup=/^hidden(?:\s+categories)?$/i.test(groupLabel.trim())||/^hidden\s+categories\b/i.test(groupLabel.trim());
+ return !active(hidden)&&!active(deleted)&&!active(parentHidden)&&!active(parentDeleted)&&!hiddenGroup;
+}).map(r=>categories.get(r.entity_id??r.id)).filter(Boolean));
+const payees=new Map(rows("SELECT entity_id,name FROM payees").map(r=>[r.entity_id,r.name]));
+// Metadata-only loader for the array-free register migration. This returns
+// account balances, category labels and payee suggestions without reading
+// transaction rows or split rows into JavaScript memory.
+if(options.metadataOnly){
+ return {payeeNames:[...new Set(payees.values())].filter(Boolean),
+ categoryNames:[...new Set(categories.values())],
+ visibleCategoryNames:[...categoryVisible],
+ accounts:accounts.map(a=>({_occ:occToken(saved),id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:Math.round((Number(byBalance.get(a.id))||0)*100)/100,rawBalance:Number(byBalance.get(a.id))||0})),
+ transactions:[]};
+}
+
+const splits=new Map();
+const splitTransferRows=rows("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_split_transfers'").length?rows("SELECT split_id,counterpart_id,target_account_id FROM mfp_split_transfers"):[];const splitTransferMap=new Map(splitTransferRows.map(r=>[r.split_id,r]));const splitCounterparts=new Set(splitTransferRows.map(r=>r.counterpart_id));const splitCounterpartParents=new Map();if(splitTransferRows.length){const parents=new Map(rows("SELECT entity_id,parent_transaction_id FROM transaction_splits").map(r=>[r.entity_id,r.parent_transaction_id]));for(const link of splitTransferRows){const parent=parents.get(link.split_id);if(parent)splitCounterpartParents.set(link.counterpart_id,parent);}}
+for(const r of rows("SELECT entity_id,parent_transaction_id,category_id,amount_milliunits FROM transaction_splits")){if(!splits.has(r.parent_transaction_id))splits.set(r.parent_transaction_id,[]);splits.get(r.parent_transaction_id).push({category:categories.get(r.category_id)||"",amount:r.amount_milliunits,...(splitTransferMap.has(r.entity_id)?{type:"transfer",transferTo:byAccount.get(splitTransferMap.get(r.entity_id).target_account_id),counterpartId:splitTransferMap.get(r.entity_id).counterpart_id}:{})});}
+const invalidCategories=new Map(rows("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_invalid_categories'").length?rows("SELECT transaction_id,label FROM mfp_invalid_categories").map(r=>[r.transaction_id,r.label]):[]);
+const transactions=rows("SELECT entity_id AS id,account_id,category_id,payee_id,amount_milliunits,txn_date,cleared,accepted,target_account_id,transfer_transaction_id FROM transactions WHERE COALESCE(deleted,0)=0").filter(r=>byAccount.has(r.account_id)).map(r=>({splitCounterpart:splitCounterparts.has(r.id),splitParentId:splitCounterpartParents.get(r.id)||null,id:r.id,account:byAccount.get(r.account_id),date:r.txn_date,payee:payees.get(r.payee_id)||"",category:window.TransactionLookups.incomeCategory(invalidCategories.get(r.id)||categories.get(r.category_id)||r.category_id)||invalidCategories.get(r.id)||categories.get(r.category_id)||"",amount:r.amount_milliunits,approved:r.accepted===1,cleared:/^(cleared|reconciled)$/i.test(r.cleared||""),reconciled:/reconciled/i.test(r.cleared||""),transferId:r.transfer_transaction_id,transferTo:byAccount.get(r.target_account_id)||null,type:r.target_account_id?"transfer":undefined,splits:splits.get(r.id)||undefined}));
+return {payeeNames:[...new Set(payees.values())].filter(Boolean),categoryNames:[...new Set(categories.values())],visibleCategoryNames:[...categoryVisible],accounts:accounts.map(a=>({id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:Math.round((Number(byBalance.get(a.id))||0)*100)/100,rawBalance:Number(byBalance.get(a.id))||0})),transactions};
+}finally{db.close();}}
+async function queryTransactionBlock(options={}){
+ const started=performance.now(),db=await getBlockReader();if(!db)return {rows:[],total:0};
+ {
+ const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
+ const where=["COALESCE(t.deleted,0)=0","COALESCE(a.deleted,0)=0"],args=[];
+ if(options.accountId!=null){where.push("t.account_id=?");args.push(options.accountId);}
+ if(options.month&&options.month!=="all"){if(!/^\d{4}-\d{2}$/.test(options.month))throw Error("Invalid month");where.push("substr(t.txn_date,1,7)=?");args.push(options.month);}
+ if(options.id!=null){where.push("t.entity_id=?");args.push(options.id);}
+ const orders={"date-asc":"t.txn_date ASC","date-desc":"t.txn_date DESC","amount-asc":"t.amount_milliunits ASC","amount-desc":"t.amount_milliunits DESC","payee-asc":"p.name COLLATE NOCASE ASC","payee-desc":"p.name COLLATE NOCASE DESC"};
+ const order=orders[options.sort]||orders["date-desc"];
+ const from=" FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id WHERE "+where.join(" AND ");
+ const total=q("SELECT COUNT(*) AS n"+from,args)[0].n;
+ const limit=Math.max(1,Math.min(100,Math.trunc(Number(options.limit)||100))),offset=Math.max(0,Math.trunc(Number(options.offset)||0));
+ const rows=q("SELECT t.entity_id AS id,t.account_id,t.category_id,t.txn_date,t.amount_milliunits,t.cleared,t.accepted,t.target_account_id,t.transfer_transaction_id,a.name AS account,p.name AS payee"+from+" ORDER BY "+order+",t.entity_id LIMIT ? OFFSET ?",[...args,limit,offset]);
+ window.MFPMemoryDiagnostics?.record("SQLite block",{rows:rows.length,total,offset,ms:Math.round(performance.now()-started)});
+ return {rows,total};
+ }
+}
+
+// The same definition is used by the budget warning and transaction filter.
+function invalidBudgetLineCondition(alias="l"){
+ return `(${alias}.category_id IS NULL OR ${alias}.category_id='Category/__Split__' OR (${alias}.category_id NOT IN ('Category/__ImmediateIncome__','Category/__DeferredIncome__') AND NOT EXISTS(SELECT 1 FROM categories ic WHERE ic.entity_id=${alias}.category_id AND COALESCE(ic.deleted,0)=0)))`;
+}
+function readInvalidBudgetActivity(db,months){
+ if(!months.length)return new Map();
+ const end=months.slice().sort().at(-1)+"-01";
+ const st=db.prepare("SELECT l.month,SUM(l.cents) activity,COUNT(DISTINCT l.transaction_id) count FROM mfp_budget_lines l WHERE l.month IS NOT NULL AND l.month<=? AND "+invalidBudgetLineCondition()+" GROUP BY l.month ORDER BY l.month");
+ const data=[];try{st.bind([end]);while(st.step())data.push(st.getAsObject());}finally{st.free();}
+ return new Map(months.map(m=>{const key=m+"-01",r=data.find(x=>x.month===key),beginning=data.reduce((sum,x)=>sum+(x.month<key?Number(x.activity)||0:0),0),activity=Number(r?.activity)||0;return [m,{beginning,budgeted:0,activity,ending:beginning+activity,count:Number(r?.count)||0}];}));
+}
+
+async function queryGridBlock(options={}){
+ const db=await getBlockReader();if(!db)return {rows:[],total:0};
+ const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
+ const tables=new Set(q("SELECT name FROM sqlite_master WHERE type='table'").map(x=>x.name));
+ const where=["COALESCE(t.deleted,0)=0","COALESCE(a.deleted,0)=0"],args=[];
+ if(options.accountId!=null){where.push("t.account_id=?");args.push(options.accountId);}
+ if(options.accountIds?.length){where.push("t.account_id IN ("+options.accountIds.map(()=>"?").join(",")+")");args.push(...options.accountIds);}
+ if(options.month&&options.month!=="all"){where.push("substr(t.txn_date,1,7)=?");args.push(options.month);}
+ if(options.id!=null){where.push("t.entity_id=?");args.push(options.id);}
+ if(options.search){where.push("(LOWER(COALESCE(p.name,'')) LIKE ? OR LOWER(COALESCE(a.name,'')) LIKE ? OR LOWER(COALESCE(c.name,'')) LIKE ? OR LOWER(CASE t.category_id WHEN 'Category/__ImmediateIncome__' THEN 'Income Available This Month' WHEN 'Category/__DeferredIncome__' THEN 'Income Available Next Month' ELSE '' END) LIKE ?)");const v="%"+String(options.search).toLowerCase()+"%";args.push(v,v,v,v);}
+ if(options.category&&options.category!=="all"&&options.category!=="__invalid_categories__"){const incomeCode=window.TransactionLookups.incomeCode(options.category);if(incomeCode){where.push("t.category_id=?");args.push(incomeCode);}else{where.push("(CASE WHEN cg.name IS NOT NULL AND cg.name<>c.name THEN cg.name || ' → ' || c.name ELSE c.name END)=?");args.push(options.category);}}
+ if(options.category==="__invalid_categories__")where.push("EXISTS(SELECT 1 FROM mfp_budget_lines l WHERE l.transaction_id=t.entity_id AND "+invalidBudgetLineCondition()+")");
+ if(options.approval==="approved")where.push("COALESCE(t.accepted,0)=1");
+ if(options.approval==="unapproved")where.push("COALESCE(t.accepted,0)<>1");
+ if(options.status&&options.status!=="all"){
+ const cleared="LOWER(CAST(COALESCE(t.cleared,'') AS TEXT))";
+ if(options.status==="uncleared")where.push(cleared+" NOT IN ('cleared','reconciled')");
+ if(options.status==="cleared")where.push(cleared+"='cleared'");
+ if(options.status==="reconciled")where.push(cleared+"='reconciled'");
+ if(options.status==="cleared-or-reconciled")where.push(cleared+" IN ('cleared','reconciled')");
+ }
+ const order=({"date-asc":"t.txn_date ASC","date-desc":"t.txn_date DESC","amount-asc":"t.amount_milliunits ASC","amount-desc":"t.amount_milliunits DESC","payee-asc":"p.name COLLATE NOCASE ASC","payee-desc":"p.name COLLATE NOCASE DESC"})[options.sort]||"t.txn_date DESC";
+ const from=" FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=t.category_id LEFT JOIN category_groups cg ON cg.entity_id=c.group_id WHERE "+where.join(" AND ");
+ const total=q("SELECT COUNT(*) AS n"+from,args)[0]?.n||0;
+ if(options.idsOnly)return {_occ:readerImages.get(db),ids:q("SELECT t.entity_id AS id"+from+" ORDER BY "+order+",t.entity_id",args).map(x=>String(x.id)),total};
+ const limit=Math.max(1,Math.min(100,Number(options.limit)||100)),offset=Math.max(0,Number(options.offset)||0);
+ const notesTable=tables.has("mfp_transaction_notes");
+ const raw=q("SELECT t.entity_id AS id,t.account_id,t.category_id,t.txn_date AS date,t.amount_milliunits AS amount,t.cleared,t.accepted,t.target_account_id,t.transfer_transaction_id AS transferId,a.name AS account,a.on_budget AS onBudget,p.name AS payee,"+(notesTable?"(SELECT n.notes FROM mfp_transaction_notes n WHERE n.transaction_id=t.entity_id)":"NULL")+" AS notes,c.name AS category,CASE WHEN cg.name IS NOT NULL AND cg.name<>c.name THEN cg.name || ' → ' || c.name ELSE c.name END AS fullCategory"+from+" ORDER BY "+order+",t.entity_id LIMIT ? OFFSET ?",[...args,limit,offset]);
+ const accountNames=new Map(q("SELECT entity_id,name FROM accounts").map(x=>[x.entity_id,x.name]));
+ const ids=raw.map(x=>x.id),splitMap=new Map();
+ if(ids.length&&tables.has("transaction_splits")){
+ const splits=q("SELECT entity_id,parent_transaction_id,category_id,amount_milliunits FROM transaction_splits WHERE parent_transaction_id IN ("+ids.map(()=>"?").join(",")+")",ids);
+ const categoryNames=new Map(q("SELECT c.entity_id,CASE WHEN g.name IS NOT NULL AND g.name<>c.name THEN g.name || ' → ' || c.name ELSE c.name END AS name FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id").map(x=>[x.entity_id,x.name]));
+ const links=tables.has("mfp_split_transfers")?new Map(q("SELECT split_id,counterpart_id,target_account_id FROM mfp_split_transfers").map(x=>[x.split_id,x])):new Map();
+ for(const x of splits){if(!splitMap.has(x.parent_transaction_id))splitMap.set(x.parent_transaction_id,[]);const link=links.get(x.entity_id);splitMap.get(x.parent_transaction_id).push({category:window.TransactionLookups.incomeCategory(x.category_id)||categoryNames.get(x.category_id)||"",amount:Number(x.amount_milliunits)||0,...(link?{type:"transfer",transferTo:accountNames.get(link.target_account_id),counterpartId:link.counterpart_id}:{})});}
+ }
+ const invalid=tables.has("mfp_invalid_categories")&&ids.length?new Map(q("SELECT transaction_id,label FROM mfp_invalid_categories WHERE transaction_id IN ("+ids.map(()=>"?").join(",")+")",ids).map(x=>[x.transaction_id,x.label])):new Map();
+ const counterpartParents=tables.has("mfp_split_transfers")&&ids.length?new Map(q("SELECT m.counterpart_id AS id,s.parent_transaction_id AS parentId FROM mfp_split_transfers m JOIN transaction_splits s ON s.entity_id=m.split_id WHERE m.counterpart_id IN ("+ids.map(()=>"?").join(",")+")",ids).map(x=>[String(x.id),x.parentId])):new Map();
+ const rows=raw.map(x=>({_occ:readerImages.get(db),splitCounterpart:counterpartParents.has(String(x.id)),splitParentId:counterpartParents.get(String(x.id))||null,id:x.id,account_id:x.account_id,account:x.account,date:x.date,notes:x.notes||"",payee:x.payee||"",category:invalid.get(x.id)||window.TransactionLookups.incomeCategory(x.category_id)||x.fullCategory||"",amount:Number(x.amount)||0,approved:Number(x.accepted)===1,cleared:/^(cleared|reconciled)$/i.test(String(x.cleared||"")),reconciled:/reconciled/i.test(String(x.cleared||"")),transferId:x.transferId,transferTo:accountNames.get(x.target_account_id)||null,type:x.target_account_id?"transfer":undefined,splits:splitMap.get(x.id)||undefined}));
+ return {rows,total,_occ:readerImages.get(db)};
+}
+async function locateTransaction(id,options={}){
+ if(id==null)throw Error("A transaction ID is required.");
+ const db=await getBlockReader();if(!db)return null;
+ try{
+ const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const result=[];while(st.step())result.push(st.getAsObject());return result;}finally{st.free();}};
+ const rows=q("SELECT t.entity_id AS id,t.account_id,a.name AS account,t.txn_date AS date,t.amount_milliunits AS amount,t.transfer_transaction_id AS transferId,t.target_account_id AS targetAccountId FROM transactions t JOIN accounts a ON a.entity_id=t.account_id WHERE t.entity_id=? AND COALESCE(t.deleted,0)=0 AND COALESCE(a.deleted,0)=0",[id]);
+ if(!rows.length)return null;
+ const row=rows[0];
+ const sort=options.sort||"date-asc",asc=!sort.endsWith("-desc");
+ const parts=sort.split("-"),field=parts[0];
+ const col={date:"t.txn_date",amount:"t.amount_milliunits",payee:"COALESCE(p.name,'')"}[field]||"t.txn_date";
+ const joined=field==="payee"?" LEFT JOIN payees p ON p.entity_id=t.payee_id":"";
+ const current=q("SELECT "+col+" AS v FROM transactions t"+joined+" WHERE t.entity_id=?",[id])[0].v;
+ const month=options.month&&options.month!=="all"?options.month:null;
+ const args=[row.account_id,...(month?[month]:[]),current,current,id];
+ const before="SELECT COUNT(*) AS n FROM transactions t"+joined+" WHERE t.account_id=? AND COALESCE(t.deleted,0)=0"+(month?" AND substr(t.txn_date,1,7)=?":"")+" AND ("+col+(asc?" < ? OR (":" > ? OR (")+col+" = ? AND t.entity_id < ?))";
+ row.index=q(before,args)[0].n;
+ return row;
+ }finally{db.close();}
+}
+function ordinaryTransaction(next,old,remove=false,baseline=null){if(remove)return deleteSelectedTransactions([old.id],old._occ||baseline);return commitWorkingCopy(db=>{
+const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
+const cols=t=>q("PRAGMA table_info("+t+")");
+const insert=(t,d)=>{const keys=Object.keys(d).filter(k=>cols(t).some(c=>c.name===k));db.run("INSERT INTO "+t+" ("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>d[k]));};
+const id=t=>/INT/i.test(cols(t).find(c=>c.name==="entity_id")?.type||"")?q("SELECT COALESCE(MAX(entity_id),0)+1 AS id FROM "+t)[0].id:crypto.randomUUID();
+const isClosed=accountId=>q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_closed_accounts'").length&&q("SELECT 1 FROM mfp_closed_accounts WHERE account_id=?",[accountId]).length;
+if(next&&!remove){const source=q("SELECT entity_id FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.account])[0];if(source&&isClosed(source.entity_id))throw Error("Reopen this account before adding or editing transactions.");for(const destination of [next.transferTo,...(next.splits||[]).map(x=>x.transferTo)].filter(Boolean)){const target=q("SELECT entity_id FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[destination])[0];if(target&&isClosed(target.entity_id))throw Error("Reopen the destination account before transferring to it.");}}
+const row=old?q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[old.id])[0]:null;
+const saveNotes=transactionId=>{db.run("CREATE TABLE IF NOT EXISTS mfp_transaction_notes (transaction_id TEXT PRIMARY KEY,notes TEXT NOT NULL DEFAULT '')");db.run("INSERT OR REPLACE INTO mfp_transaction_notes(transaction_id,notes) VALUES (?,?)",[String(transactionId),String(next?.notes??"")]);};
+if(old&&!row)throw Error("Transaction not found");
+if(row&&q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_split_transfers'").length&&q("SELECT 1 FROM mfp_split_transfers WHERE counterpart_id=?",[old.id]).length)throw Error("Split transfer counterpart is protected; edit the parent split.");
+
+const linked=row?.transfer_transaction_id?q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[row.transfer_transaction_id])[0]:null;
+if(row?.target_account_id&&(!linked||linked.transfer_transaction_id!==row.entity_id||linked.account_id!==row.target_account_id||linked.target_account_id!==row.account_id||Math.round((linked.amount_milliunits+row.amount_milliunits)*100)!==0||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[linked.entity_id]).length))throw Error("Split or inconsistent transfer link; no changes saved.");
+
+if(remove){db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[old.id]);if(linked)db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[linked.entity_id]);return;}
+if(next?.splits?.length){
+ 
+ if(row&&row.account_id!==q("SELECT entity_id FROM accounts WHERE name=?",[next.account])[0]?.entity_id)throw Error("Changing the source account of an existing split is not supported.");
+ if(row){
+  const existing=q("SELECT * FROM transaction_splits WHERE parent_transaction_id=?",[row.entity_id]);
+  if(!existing.length)throw Error("Cannot convert an ordinary transaction into a split yet.");
+  if(existing.reduce((n,l)=>n+Math.round(Number(l.amount_milliunits)*100),0)!==Math.round(Number(row.amount_milliunits)*100))throw Error("Existing split total mismatch.");
+  const hasLinks=q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_split_transfers'").length>0;
+  for(const line of existing){
+   const link=hasLinks?q("SELECT * FROM mfp_split_transfers WHERE split_id=?",[line.entity_id])[0]:null;
+   if(link){const other=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[link.counterpart_id])[0];if(!other||other.account_id!==link.target_account_id||Math.round((Number(other.amount_milliunits)+Number(line.amount_milliunits))*100)!==0)throw Error("Existing split transfer linkage mismatch.");if(/reconciled/i.test(other.cleared||""))throw Error("Receiving split transfer is reconciled.");db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[other.entity_id]);db.run("DELETE FROM mfp_split_transfers WHERE split_id=?",[line.entity_id]);}
+   db.run("DELETE FROM transaction_splits WHERE entity_id=?",[line.entity_id]);
+  }
+ }
+ const account=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.account])[0];
+ if(!account||!next.payee?.trim()||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(next.date))throw Error("Invalid split transaction.");
+ const cents=n=>Math.round(Number(n)*100);
+ if(next.splits.reduce((n,line)=>n+cents(line.amount),0)!==cents(next.amount))throw Error("Split total does not match transaction amount.");
+ const payeeName=next.payee.trim();let payee=q("SELECT entity_id FROM payees WHERE name=? COLLATE NOCASE",[payeeName])[0]?.entity_id;
+ if(!payee){payee=id("payees");insert("payees",{entity_id:payee,name:payeeName});}
+ const parent=row?.entity_id||id("transactions"),saved=[];
+ const cats=q("SELECT * FROM categories WHERE COALESCE(deleted,0)=0");
+ const groupNames=new Map(q("SELECT * FROM category_groups").map(g=>[g.entity_id,g.name]));
+ const resolveCategory=name=>{const found=cats.filter(c=>{const g=groupNames.get(c.group_id)||"";return (g&&g!==c.name?g+" → "+c.name:c.name)===name||c.name===name;});if(found.length!==1)throw Error("Select an existing, unambiguous category for each split: "+name);return found[0].entity_id;};
+ if(row)db.run("UPDATE transactions SET payee_id=?,category_id=NULL,amount_milliunits=?,txn_date=?,cleared=?,accepted=? WHERE entity_id=?",[payee,next.amount,next.date,row&&/reconciled/i.test(row.cleared||"")?row.cleared:next.cleared?"Cleared":"Uncleared",Number(next.approved),parent]);
+ else insert("transactions",{entity_id:parent,account_id:account.entity_id,payee_id:payee,category_id:null,amount_milliunits:next.amount,txn_date:next.date,cleared:row&&/reconciled/i.test(row.cleared||"")?row.cleared:next.cleared?"Cleared":"Uncleared",accepted:Number(next.approved),deleted:0});
+ db.run("CREATE TABLE IF NOT EXISTS mfp_split_transfers (split_id TEXT PRIMARY KEY, counterpart_id TEXT NOT NULL, target_account_id TEXT NOT NULL)");
+ for(const line of next.splits){
+  if(!Number.isFinite(line.amount)||!line.amount)throw Error("Split lines require a nonzero amount.");
+  const splitId=id("transaction_splits");
+  if(line.type==="transfer"||line.transferTo){
+   const target=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[line.transferTo])[0];
+   if(!target||target.entity_id===account.entity_id)throw Error("Invalid split transfer destination.");
+   if(!!target.on_budget!==!!account.on_budget)throw Error("Cross-budget split transfers are not enabled yet.");
+   const counterpart=id("transactions");
+   insert("transactions",{entity_id:counterpart,account_id:target.entity_id,target_account_id:account.entity_id,payee_id:payee,category_id:null,amount_milliunits:-line.amount,txn_date:next.date,cleared:"Uncleared",accepted:Number(next.approved),deleted:0});
+   insert("transaction_splits",{entity_id:splitId,parent_transaction_id:parent,category_id:null,amount_milliunits:line.amount,payload_json:JSON.stringify({mfpTransferTo:target.entity_id})});
+   db.run("INSERT INTO mfp_split_transfers VALUES (?,?,?)",[splitId,counterpart,target.entity_id]);saved.push(counterpart);
+  }else insert("transaction_splits",{entity_id:splitId,parent_transaction_id:parent,category_id:resolveCategory(line.category),amount_milliunits:line.amount});
+ }
+ saveNotes(parent);if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");return;
+}
+if(next?.type==="transfer"||next?.transferTo){
+if(next.splits?.length)throw Error("Splits are not enabled yet.");
+const a=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.account])[0],b=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.transferTo])[0];
+if(!a||!b||a.entity_id===b.entity_id||!Number.isFinite(next.amount)||!next.date)throw Error("Invalid transfer.");
+if(row&&row.account_id!==a.entity_id)throw Error("Changing the source account of an existing transaction is not supported.");
+if(linked&&linked.account_id!==b.entity_id)throw Error("Changing the destination of an existing transfer is not supported.");
+if(row&&!linked&&q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[row.entity_id]).length)throw Error("Cannot convert a split transaction into a transfer.");
+const crossesBudget=!!a.on_budget!==!!b.on_budget;
+const budgetAccount=!!a.on_budget?a:!!b.on_budget?b:null;
+const budgetCategory=()=>{
+ if(!crossesBudget)return null;
+ const requested=String(next.transferCategory||"").trim();
+ if(!requested)throw Error("Choose a budget category for this transfer between on-budget and off-budget accounts.");
+ const income=window.TransactionLookups.incomeCode(requested);
+ if(income)return income;
+ const cats=q("SELECT c.entity_id,c.name,g.name AS group_name FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(c.deleted,0)=0");
+ const matches=cats.filter(c=>c.name===requested||(c.group_name&&c.group_name+" → "+c.name===requested));
+ if(matches.length!==1)throw Error("Choose an existing, unambiguous budget category: "+requested);
+ return matches[0].entity_id;
+};
+const categoryId=budgetCategory();
+const name=String(next.payee||"").trim();let transferPayee=q("SELECT entity_id FROM payees WHERE name=? COLLATE NOCASE",[name])[0]?.entity_id??null;if(name&&!transferPayee){transferPayee=id("payees");insert("payees",{entity_id:transferPayee,name});}
+const x=row?.entity_id||id("transactions"),y=linked?.entity_id||id("transactions");
+const amount=Math.round(next.amount*100)/100;
+const write=(key,d,existing)=>{if(existing){const keys=Object.keys(d);db.run("UPDATE transactions SET "+keys.map(k=>k+"=?").join(",")+" WHERE entity_id=?",[...keys.map(k=>d[k]),key]);}else insert("transactions",{...d,entity_id:key,deleted:0});};
+write(x,{account_id:a.entity_id,target_account_id:b.entity_id,transfer_transaction_id:y,payee_id:transferPayee,category_id:crossesBudget&&budgetAccount.entity_id===a.entity_id?categoryId:null,amount_milliunits:amount,txn_date:next.date,cleared:row&&/reconciled/i.test(row.cleared||"")?row.cleared:next.cleared?"Cleared":"Uncleared",accepted:Number(next.approved)},row);
+write(y,{account_id:b.entity_id,target_account_id:a.entity_id,transfer_transaction_id:x,payee_id:transferPayee,category_id:crossesBudget&&budgetAccount.entity_id===b.entity_id?categoryId:null,amount_milliunits:-amount,txn_date:linked&&row.txn_date===next.date?linked.txn_date:next.date,cleared:linked?.cleared||"Uncleared",accepted:linked?.accepted??Number(next.approved)},linked);
+const pair=q("SELECT * FROM transactions WHERE entity_id IN (?,?)",[x,y]);if(pair.length!==2||pair.some(t=>!pair.some(u=>u.entity_id===t.transfer_transaction_id&&u.transfer_transaction_id===t.entity_id&&u.account_id===t.target_account_id&&u.amount_milliunits===-t.amount_milliunits)))throw Error("Transfer validation failed.");
+saveNotes(x);if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");return;
+}
+if(linked)throw Error("Converting a transfer to an ordinary transaction is not enabled yet.");
+if(next.type==="transfer"||next.transferTo||next.splits?.length)throw Error("Transfers and splits are not enabled yet.");
+const acct=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.account])[0];if(!acct)throw Error("Account not found.");
+if(!Number.isFinite(next.amount)||!next.payee.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(next.date))throw Error("Invalid transaction.");
+if(q("SELECT 1 FROM accounts WHERE lower(name)=lower(?)",[next.payee]).length)throw Error("Transfers are not enabled yet.");
+let p=q("SELECT * FROM payees WHERE lower(name)=lower(?)",[next.payee]).find(p=>!p.deleted);if(!p){p={entity_id:id("payees"),name:next.payee,deleted:0,hidden:0};insert("payees",p);}
+let category=null,invalidLabel=null;const incomeCode=window.TransactionLookups.incomeCode(next.category);if(incomeCode){category=incomeCode;}else if(next.category){const cats=q("SELECT * FROM categories");const table=["category_groups","master_categories","category_group"].find(t=>q("SELECT name FROM sqlite_master WHERE type='table' AND name=?",[t]).length);const groups=table?q("SELECT * FROM "+table):[];const names=new Map([...cats,...groups].map(c=>[c.entity_id??c.id,c.name]));const matches=cats.filter(c=>{const parent=c.parent_category_id??c.parent_id??c.master_category_id??c.category_group_id??c.group_id;const g=c.group_name??c.master_category_name??c.category_group_name??names.get(parent)??"";const label=g&&g!==c.name?g+" → "+c.name:c.name;const income=window.TransactionLookups.incomeCategory(next.category);return (label===next.category||(income&&window.TransactionLookups.incomeCategory(label)===income))&&!c.deleted;});if(matches.length!==1)invalidLabel=next.category;else category=matches[0].entity_id??matches[0].id;}
+const status=q("SELECT DISTINCT cleared FROM transactions").map(r=>r.cleared).find(v=>String(v).toLowerCase()===(next.cleared?"cleared":"uncleared"));if(status===undefined)throw Error("Unrecognized clearing status.");
+const d={account_id:acct.entity_id,payee_id:p.entity_id,category_id:category,amount_milliunits:Math.round(next.amount*100)/100,txn_date:next.date,cleared:row&&/reconciled/i.test(row.cleared||"")?row.cleared:status,accepted:Number(next.approved)};
+const txId=row?old.id:id("transactions");if(row){const keys=Object.keys(d);db.run("UPDATE transactions SET "+keys.map(k=>k+"=?").join(",")+" WHERE entity_id=?",[...keys.map(k=>d[k]),old.id]);}else insert("transactions",{...d,entity_id:txId,deleted:0,target_account_id:null});
+if(invalidLabel){db.run("CREATE TABLE IF NOT EXISTS mfp_invalid_categories (transaction_id PRIMARY KEY,label TEXT NOT NULL)");db.run("INSERT OR REPLACE INTO mfp_invalid_categories VALUES (?,?)",[txId,invalidLabel]);}else if(q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_invalid_categories'").length)db.run("DELETE FROM mfp_invalid_categories WHERE transaction_id=?",[txId]);
+saveNotes(txId);if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");
+},(remove?"Delete transaction: ":old?"Edit transaction: ":"Add transaction: ")+(next?.payee||old?.payee||""),context(),null,false,{kind:"transaction",baseline:old?old._occ:baseline,ids:old?[old.id]:[],accountNames:[next?.account,next?.transferTo,...(next?.splits||[]).map(s=>s.transferTo)].filter(Boolean),categoryNames:[next?.category,next?.transferCategory,...(next?.splits||[]).map(s=>s.category)].filter(Boolean)});}
+function changeSelectedTransactionCategory(ids,category,baseline){
+ if(!Array.isArray(ids)||!ids.length)throw Error("Select transactions first.");
+ return commitWorkingCopy(db=>{
+ const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
+ const cats=q("SELECT c.entity_id,c.name,g.name AS groupName FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(c.deleted,0)=0");
+ const matches=cats.filter(c=>(c.groupName&&c.groupName!==c.name?c.groupName+" → "+c.name:c.name)===category);
+ if(matches.length!==1)throw Error("Select an existing full category and subcategory.");
+ for(const id of new Set(ids)){
+  const t=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[id])[0];
+  if(!t)throw Error("Transaction not found: "+id);
+  if(t.target_account_id||t.transfer_transaction_id)throw Error("Transfer categories cannot be changed.");
+  if(q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[id]).length)throw Error("Split categories must be edited in the transaction editor.");
+  db.run("UPDATE transactions SET category_id=? WHERE entity_id=?",[matches[0].entity_id,id]);
+ }
+ },"Change category for "+ids.length+" transaction(s)",null,null,false,{kind:"transaction",baseline,ids,categoryNames:[category]});
+}
+function moveSelectedTransactions(ids,destination,baseline){
+ if(!Array.isArray(ids)||!ids.length)throw Error("Select transactions first.");
+ return commitWorkingCopy(db=>{
+ const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
+ const target=q("SELECT entity_id FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[destination])[0];
+ if(!target)throw Error("Destination account not found.");
+ for(const id of new Set(ids)){
+  const t=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[id])[0];
+  if(!t)throw Error("Transaction not found: "+id);
+  if(t.target_account_id||t.transfer_transaction_id||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[id]).length)throw Error("Transfers and splits must be moved in the transaction editor.");
+  db.run("UPDATE transactions SET account_id=? WHERE entity_id=?",[target.entity_id,id]);
+ }
+ },"Move "+ids.length+" transaction(s) to "+destination,null,null,false,{kind:"transaction",baseline,ids,accountNames:[destination]});
+}
+function setSelectedTransactionStatus(ids,field,value,baseline){
+ if(!Array.isArray(ids)||!ids.length)throw Error("Select at least one transaction.");
+ const bank={uncleared:"Uncleared",cleared:"Cleared",reconciled:"Reconciled"};
+ if(!((field==="bank"&&Object.hasOwn(bank,value))||(field==="approval"&&["approved","unapproved"].includes(value))))throw Error("Invalid status.");
+ return commitWorkingCopy(db=>{const q=db.prepare("SELECT entity_id FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0");try{for(const id of new Set(ids)){q.bind([id]);if(!q.step())throw Error("Selected transaction no longer exists: "+id);q.reset();if(field==="bank")db.run("UPDATE transactions SET cleared=? WHERE entity_id=?",[bank[value],id]);else db.run("UPDATE transactions SET accepted=? WHERE entity_id=?",[Number(value==="approved"),id]);}}finally{q.free();}}, "Set "+ids.length+" transaction(s) "+value,context(),null,false,{kind:"transaction",baseline,ids});
+}
+function deleteSelectedTransactions(ids,baseline){return commitWorkingCopy(db=>{
+const protectedReconciled=row=>/reconciled/i.test(row.cleared||"")&&(row.amount_milliunits==null||Number(row.amount_milliunits)!==0);
+if(!Array.isArray(ids)||!ids.length)throw Error("Select at least one transaction.");
+const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
+const pending=new Set(ids.map(String)),checked=new Set(),adjustments=new Map(),removedSplits=new Set();
+const hasSplitLinks=q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_split_transfers'").length>0;
+const rows=new Map();
+if(hasSplitLinks){for(const id of [...pending]){const linked=q("SELECT s.parent_transaction_id AS parentId FROM mfp_split_transfers m JOIN transaction_splits s ON s.entity_id=m.split_id WHERE m.counterpart_id=?",[id])[0];if(linked){pending.delete(id);pending.add(String(linked.parentId));}}}
+for(const id of pending){const row=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[id])[0];if(!row)throw Error("Selected transaction no longer exists: "+id);rows.set(id,row);}
+for(const [id,row] of rows){
+ if(protectedReconciled(row))throw Error("Non-zero reconciled transactions cannot be deleted.");
+ const splitCounterpart=hasSplitLinks?q("SELECT m.*,s.parent_transaction_id,s.amount_milliunits AS split_amount FROM mfp_split_transfers m JOIN transaction_splits s ON s.entity_id=m.split_id WHERE m.counterpart_id=?",[id])[0]:null;
+ if(splitCounterpart){
+  const parent=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[splitCounterpart.parent_transaction_id])[0];
+  if(!parent)throw Error("Original split transaction is missing.");
+  if(pending.has(String(parent.entity_id))){checked.add(id);continue;}
+  if(/reconciled/i.test(parent.cleared||""))throw Error("Original split is reconciled; cannot adjust it.");
+  if(row.account_id!==splitCounterpart.target_account_id||Math.round((Number(row.amount_milliunits)+Number(splitCounterpart.split_amount))*100)!==0)throw Error("Split transfer link is inconsistent.");
+  const all=q("SELECT * FROM transaction_splits WHERE parent_transaction_id=?",[parent.entity_id]);
+  const sum=all.reduce((n,line)=>n+Math.round(Number(line.amount_milliunits)*100),0);
+  if(sum!==Math.round(Number(parent.amount_milliunits)*100))throw Error("Original split total is inconsistent.");
+  if(removedSplits.has(splitCounterpart.split_id))throw Error("Duplicate split transfer.");
+  removedSplits.add(splitCounterpart.split_id);
+  adjustments.set(String(parent.entity_id),(adjustments.get(String(parent.entity_id))||0)+Math.round(Number(splitCounterpart.split_amount)*100));
+  checked.add(id);continue;
+ }
+ const splitLines=q("SELECT * FROM transaction_splits WHERE parent_transaction_id=?",[id]);
+ if(splitLines.length){
+  const sum=splitLines.reduce((n,line)=>n+Math.round(Number(line.amount_milliunits)*100),0);
+  if(sum!==Math.round(Number(row.amount_milliunits)*100))throw Error("Split total does not match parent.");
+  for(const line of splitLines){
+   if(!hasSplitLinks)continue;
+   const links=q("SELECT * FROM mfp_split_transfers WHERE split_id=?",[line.entity_id]);
+   for(const link of links){
+    const other=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[link.counterpart_id])[0];
+    if(!other||other.account_id!==link.target_account_id||Math.round((Number(other.amount_milliunits)+Number(line.amount_milliunits))*100)!==0)throw Error("Split transfer counterpart is inconsistent.");
+    if(protectedReconciled(other))throw Error("Linked split transfer is reconciled and non-zero.");
+    checked.add(String(other.entity_id));
+   }
+  }
+ }
+ if(row.target_account_id||row.transfer_transaction_id){
+  const pair=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[row.transfer_transaction_id])[0];
+  if(!pair||pair.transfer_transaction_id!==row.entity_id||pair.account_id!==row.target_account_id||pair.target_account_id!==row.account_id||Math.round((Number(pair.amount_milliunits)+Number(row.amount_milliunits))*100)!==0)throw Error("Transfer linkage validation failed.");
+  if(protectedReconciled(pair)||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[pair.entity_id]).length)throw Error("Linked transfer is non-zero and reconciled, or split.");
+  checked.add(String(pair.entity_id));
+ }
+ checked.add(id);
+}
+for(const [parentId,delta] of adjustments){
+ if(checked.has(parentId))continue;
+ const parent=q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[parentId])[0];
+ if(!parent)throw Error("Original split missing.");
+ const remaining=Math.round(Number(parent.amount_milliunits)*100)-delta;
+ const lines=q("SELECT * FROM transaction_splits WHERE parent_transaction_id=?",[parentId]).filter(line=>!removedSplits.has(String(line.entity_id)));
+ const remainingSum=lines.reduce((n,line)=>n+Math.round(Number(line.amount_milliunits)*100),0);
+ if(remaining!==remainingSum)throw Error("Adjusted split total mismatch.");
+ db.run("UPDATE transactions SET amount_milliunits=? WHERE entity_id=?",[remaining/100,parentId]);
+}
+for(const splitId of removedSplits){db.run("DELETE FROM mfp_split_transfers WHERE split_id=?",[splitId]);db.run("DELETE FROM transaction_splits WHERE entity_id=?",[splitId]);}
+for(const id of checked){db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[id]);if(q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[id]).length){if(hasSplitLinks)db.run("DELETE FROM mfp_split_transfers WHERE split_id IN (SELECT entity_id FROM transaction_splits WHERE parent_transaction_id=?)",[id]);db.run("DELETE FROM transaction_splits WHERE parent_transaction_id=?",[id]);}}
+if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");
+},"Delete "+ids.length+" selected transaction(s)",null,null,false,{kind:"transaction",baseline,ids});}
+async function getTransactionForEdit(id){
+ const found=await queryGridBlock({id,limit:1});const row=found.rows[0];if(!row)throw Error("Transaction no longer exists.");
+ if(row.splitCounterpart&&row.splitParentId){const parent=await queryGridBlock({id:row.splitParentId,limit:1});if(!parent.rows.length)throw Error("Original split transaction no longer exists.");return parent.rows[0];}
+ return row;
+}
+function saveAccount(account,values,baseline){return commitWorkingCopy(db=>{const name=values.name.trim();if(!name)throw Error("Account name is required");const query=(sql,args)=>{const st=db.prepare(sql);try{st.bind(args);const rows=[];while(st.step())rows.push(st.getAsObject());return rows;}finally{st.free();}};if(query("SELECT entity_id FROM accounts WHERE lower(name)=lower(?) AND COALESCE(deleted,0)=0",[name]).some(r=>r.entity_id!==account?.id))throw Error("Another account already has that name.");let noteColumn=["note","notes","memo"].find(n=>query("PRAGMA table_info(accounts)",[]).some(c=>c.name===n));if(!noteColumn){db.run("ALTER TABLE accounts ADD COLUMN note TEXT");noteColumn="note";}if(account){const current=query("SELECT * FROM accounts WHERE entity_id=? AND COALESCE(deleted,0)=0",[account.id])[0];if(!current)throw Error("Account no longer exists");
+db.run("CREATE TABLE IF NOT EXISTS mfp_closed_accounts (account_id TEXT PRIMARY KEY)");
+const wasClosed=query("SELECT 1 FROM mfp_closed_accounts WHERE account_id=?",[account.id]).length>0||!!current.hidden;
+if(values.closed&&!wasClosed){const balance=query("SELECT COALESCE(SUM(amount_milliunits),0) AS balance FROM transactions WHERE account_id=? AND COALESCE(deleted,0)=0",[account.id])[0].balance;if(Math.round(Number(balance)*100)!==0)throw Error("An account can only be closed when its balance is exactly $0.00.");db.run("INSERT INTO mfp_closed_accounts(account_id) VALUES (?)",[account.id]);}
+if(!values.closed&&wasClosed){db.run("DELETE FROM mfp_closed_accounts WHERE account_id=?",[account.id]);db.run("UPDATE accounts SET hidden=0 WHERE entity_id=?",[account.id]);}if((!!current.on_budget!==values.onBudget||String(current.account_type||"other").toLowerCase()!==values.type)&&query("SELECT 1 FROM transactions WHERE COALESCE(deleted,0)=0 AND (account_id=? OR target_account_id=?) LIMIT 1",[account.id,account.id]).length)throw Error("Account type and budget status cannot be changed for an account with transactions.");db.run("UPDATE accounts SET name=?,account_type=?,on_budget=? WHERE entity_id=?",[name,String(current.account_type||"other").toLowerCase()===values.type?current.account_type:values.type,Number(values.onBudget),account.id]);db.run("UPDATE accounts SET "+noteColumn+"=? WHERE entity_id=?",[values.note||"",account.id]);}else{if(values.closed)throw Error("Create the account first, then close it.");if(values.balance!==0)throw Error("Use a zero beginning balance for now; opening balance transactions will be enabled with transaction maintenance.");const columns=query("PRAGMA table_info(accounts)",[]);const idColumn=columns.find(c=>c.name==="entity_id");const id=/INT/i.test(idColumn?.type||"")?query("SELECT COALESCE(MAX(entity_id),0)+1 AS id FROM accounts",[])[0].id:crypto.randomUUID();const data={entity_id:id,name,account_type:values.type,on_budget:Number(values.onBudget),deleted:0,hidden:0,[noteColumn]:values.note||""};const keys=Object.keys(data).filter(k=>columns.some(c=>c.name===k));db.run("INSERT INTO accounts ("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>data[k]));}const check=query("PRAGMA foreign_key_check",[]);if(check.length)throw Error("Foreign key validation failed; no changes saved.");},account?"Edit account: "+account.name:"Add account: "+values.name,{...context(),screen:"Accounts"},null,false,{kind:"account",baseline:account?account._occ:baseline,ids:account?[account.id]:[],name:values.name});}
+async function loadCategoryCatalog(){
+ const bytes=revision;if(!bytes)return null;
+ const db=await getBlockReader();
+ try{
+  const read=(statement,args=[])=>{const st=db.prepare(statement),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
+  const tables=new Set(read("SELECT name FROM sqlite_master WHERE type='table'").map(r=>r.name));
+  const groupsTable=["category_groups","master_categories","category_group"].find(t=>tables.has(t));
+  const groups=groupsTable?read('SELECT * FROM "'+groupsTable+'"').filter(g=>!Number(g.deleted||0)).map((g,i)=>({id:String(g.entity_id??g.id),name:String(g.name||""),hidden:!!Number(g.hidden||0)||String(g.entity_id??g.id)==="MasterCategory/__Hidden__",position:i})):[];
+  const groupNames=new Map(groups.map(g=>[g.id,g.name]));
+  const categoryRows=read("SELECT * FROM categories");
+  const categoryNames=new Map(categoryRows.map(r=>[String(r.entity_id??r.id),r.name]));
+  const counts=new Map(read("SELECT category_id,COUNT(*) AS n FROM transactions WHERE COALESCE(deleted,0)=0 AND category_id IS NOT NULL GROUP BY category_id").map(r=>[String(r.category_id),Number(r.n)]));
+  if(tables.has("transaction_splits"))for(const r of read("SELECT category_id,COUNT(*) AS n FROM transaction_splits WHERE category_id IS NOT NULL GROUP BY category_id"))counts.set(String(r.category_id),(counts.get(String(r.category_id))||0)+Number(r.n));
+  const categories=categoryRows.filter(r=>!Number(r.deleted||0)).map((r,index)=>{
+    const id=String(r.entity_id??r.id),parent=r.group_id??r.parent_category_id??r.parent_id??r.master_category_id??r.category_group_id;
+    const groupId=parent==null?"":String(parent);
+    const group=String(r.group_name??r.master_category_name??r.category_group_name??groupNames.get(groupId)??categoryNames.get(groupId)??"Uncategorized");
+    const hidden=!!Number(r.hidden||0)||groups.some(g=>g.id===groupId&&g.hidden)||/^hidden(?:\\s+categories)?$/i.test(group);
+    return {id,name:String(r.name||""),group,groupId,hidden,ownHidden:!!Number(r.hidden||0),transactionCount:counts.get(id)||0,position:index};
+  });
+  const order=tables.has("mfp_category_order")?new Map(read("SELECT entity_id,position FROM mfp_category_order").map(r=>[String(r.entity_id),Number(r.position)])):new Map();
+  const income=x=>/^(income|inflow)/i.test(x.name||"");
+  groups.sort((a,b)=>Number(!income(a))-Number(!income(b))||(order.get(a.id)??a.position)-(order.get(b.id)??b.position));
+  categories.sort((a,b)=>(order.get(a.id)??a.position)-(order.get(b.id)??b.position));
+  return {groups,categories,_occ:occToken(bytes)};
+ }finally{db.close();}
+}
+async function loadBudgetWindow(months){
+ const bytes=revision;if(!bytes)return {monthMaps:months.map(()=>new Map()),summaries:new Map()};
+ const db=await getBlockReader();
+ try{
+ 
+ const read=(q,args)=>{const st=db.prepare(q),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
+ const args=months.map(m=>m+"-01"),marks=args.map(()=>"?").join(",");
+ const maps=new Map(months.map(m=>[m,new Map()]));
+ for(const row of read("SELECT month,category_id,beginning,budgeted,activity,ending,handling FROM mfp_monthly_balances WHERE month IN ("+marks+")",args))maps.get(row.month.slice(0,7)).set(String(row.category_id),row);
+ const summaries=new Map(read("SELECT * FROM mfp_monthly_summary WHERE month IN ("+marks+")",args).map(row=>[row.month.slice(0,7),row]));
+ return {monthMaps:months.map(m=>maps.get(m)),summaries,invalidActivity:readInvalidBudgetActivity(db,months),_occ:occToken(bytes)};
+ }finally{db.close();}
+}
+async function loadBudgetMonth(month){
+ if(!/^\d{4}-\d{2}$/.test(month))throw Error("Invalid budget month");
+ const bytes=revision;if(!bytes)return null;
+ const db=await getBlockReader();
+ try{
+  const query=(q,a=[])=>{const st=db.prepare(q),out=[];try{st.bind(a);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
+  const rows=query("SELECT category_id,beginning,budgeted,activity,ending FROM mfp_monthly_balances WHERE month=?",[month+"-01"]);
+  return new Map(rows.map(r=>[String(r.category_id),r]));
+ }finally{db.close();}
+}
+async function loadBudgetSummary(months){
+ const bytes=revision;if(!bytes)return new Map();
+ const db=await getBlockReader();
+ try{const st=db.prepare("SELECT month,carryover,immediate,deferred_released,budgeted,previous_overspending,available FROM mfp_monthly_summary WHERE month IN ("+months.map(()=>"?").join(",")+")");try{st.bind(months.map(m=>m+"-01"));const out=new Map();while(st.step()){const x=st.getAsObject();out.set(String(x.month).slice(0,7),x);}return out;}finally{st.free();}}finally{db.close();}
+}
+async function loadBudgetActivityTransactions(month,categoryIds=null,income=false){
+ if(!/^\d{4}-\d{2}$/.test(month))throw Error("Invalid budget month");
+ const db=await getBlockReader();if(!db)return [];
+ const query=(sql,args=[])=>{const st=db.prepare(sql),rows=[];try{st.bind(args);while(st.step())rows.push(st.getAsObject());return rows;}finally{st.free();}};
+ const ids=Array.isArray(categoryIds)?categoryIds.map(String):[];
+ if(!income&&!ids.length)return [];
+ const conditions=[],args=[];
+ if(income){
+  conditions.push("((l.month=? AND l.category_id='Category/__ImmediateIncome__') OR (l.month=date(?,'-1 month') AND l.category_id='Category/__DeferredIncome__'))");
+  args.push(month+"-01",month+"-01");
+ }else{
+  conditions.push("l.month=?","l.category_id IN ("+ids.map(()=>"?").join(",")+")");args.push(month+"-01",...ids);
+ }
+ const sql="SELECT l.transaction_id AS id,t.txn_date AS date,a.name AS account,COALESCE(p.name,'') AS payee,COALESCE(c.name,l.category_id,'') AS category,l.cents AS cents,l.month AS activity_month FROM mfp_budget_lines l JOIN transactions t ON t.entity_id=l.transaction_id JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=l.category_id WHERE "+conditions.join(" AND ")+" ORDER BY t.txn_date ASC,t.entity_id ASC";
+ return query(sql,args);
+}
+async function saveOverspendingHandling(month,categoryId,handling,baseline,expected,originalHandling){
+ if(!/^\d{4}-\d{2}$/.test(month)||!["AffectsBuffer","Carryover"].includes(handling))throw Error("Invalid overspending choice");
+ return commitWorkingCopy(db=>{
+  const q=(sql,args=[])=>{const st=db.prepare(sql),out=[];try{st.bind(args);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
+  if(!q("SELECT entity_id FROM categories WHERE entity_id=? AND COALESCE(deleted,0)=0",[categoryId]).length)throw Error("Category not found");
+  let budget=q("SELECT entity_id FROM monthly_budgets WHERE substr(month,1,7)=? LIMIT 1",[month])[0]?.entity_id;
+  if(!budget){budget=crypto.randomUUID();db.run("INSERT INTO monthly_budgets(entity_id,month) VALUES (?,?)",[budget,month+"-01"]);}
+  const existing=q("SELECT entity_id FROM monthly_allocations WHERE monthly_budget_id=? AND category_id=?",[budget,categoryId])[0];
+  if(existing)db.run("UPDATE monthly_allocations SET overspending_handling=? WHERE entity_id=?",[handling,existing.entity_id]);
+  else db.run("INSERT INTO monthly_allocations(entity_id,monthly_budget_id,category_id,budgeted_milliunits,overspending_handling) VALUES (?,?,?,?,?)",[crypto.randomUUID(),budget,categoryId,0,handling]);
+ },"Overspending "+month+" "+categoryId+" "+handling,null,null,false,{kind:"budget",baseline,month,categoryId,expected,handling:originalHandling});
+}
+async function saveBudgetOrder(groups,categories,baseline){
+ return commitWorkingCopy(db=>{
+  db.run("CREATE TABLE IF NOT EXISTS mfp_category_order (entity_id TEXT PRIMARY KEY, position INTEGER NOT NULL)");
+  groups.forEach((g,i)=>db.run("INSERT OR REPLACE INTO mfp_category_order(entity_id,position) VALUES (?,?)",[String(g.id),i]));
+  const cols=db.exec("PRAGMA table_info(categories)")[0]?.values.map(v=>v[1])||[];
+  const parent=["group_id","parent_category_id","parent_id","master_category_id","category_group_id"].find(c=>cols.includes(c));
+  const idCol=cols.includes("entity_id")?"entity_id":"id";
+  categories.forEach((c,i)=>{
+   db.run("INSERT OR REPLACE INTO mfp_category_order(entity_id,position) VALUES (?,?)",[String(c.id),i]);
+   if(parent)db.run("UPDATE categories SET "+parent+"=?, hidden=CASE WHEN EXISTS(SELECT 1 FROM category_groups g WHERE g.entity_id=? AND (COALESCE(g.hidden,0)=1 OR g.entity_id='MasterCategory/__Hidden__')) THEN 1 ELSE 0 END WHERE "+idCol+"=? AND COALESCE("+parent+",'')<>?",[String(c.groupId),String(c.groupId),String(c.id),String(c.groupId)]);
+  });
+ },"Reorder budget categories",null,null,true,{kind:"catalog",baseline});
+}
+async function saveBudgetCategory(action,values,baseline){
+ return commitWorkingCopy(db=>{
+  const read=(q,a=[])=>{const st=db.prepare(q),out=[];try{st.bind(a);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;};
+  const table=action.endsWith("Group")?"category_groups":"categories";
+  const columns=read("PRAGMA table_info("+table+")");
+  if(!columns.length)throw Error("Category table unavailable");
+  const idCol=columns.some(c=>c.name==="entity_id")?"entity_id":"id";
+  const name=String(values.name||"").trim();
+  const current=values.id==null?null:read("SELECT * FROM "+table+" WHERE "+idCol+"=?",[values.id])[0];
+  const qid=values.id;
+  if(action==="addCategory"||action==="addGroup"){
+    if(!name)throw Error("Name is required");
+    const id=crypto.randomUUID();
+    const data={[idCol]:id,name};
+    if(columns.some(c=>c.name==="deleted"))data.deleted=0;
+    if(columns.some(c=>c.name==="hidden"))data.hidden=values.hidden?1:0;
+    if(action==="addCategory"){
+      const col=["group_id","parent_category_id","category_group_id","parent_id"].find(k=>columns.some(c=>c.name===k));
+      if(!col)throw Error("Category grouping column unavailable");
+      if(!read("SELECT entity_id FROM category_groups WHERE entity_id=? AND COALESCE(deleted,0)=0",[values.groupId]).length)throw Error("Choose a valid category group");
+      data[col]=values.groupId;
+      if(values.groupId==="MasterCategory/__Hidden__")data.hidden=1;
+    }
+    const keys=Object.keys(data);
+    db.run("INSERT INTO "+table+" ("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>data[k]));
+  }else{
+    if(!current)throw Error("Category not found");
+    if(action==="editCategory"||action==="editGroup"){
+      if(!name)throw Error("Name is required");
+      if(action==="editGroup"){
+       if(qid==="MasterCategory/__Hidden__")throw Error("The built-in Hidden Categories group cannot be edited");
+       db.run("UPDATE category_groups SET name=?,hidden=? WHERE entity_id=?",[name,values.hidden?1:0,qid]);
+      }else{
+       const dest=read("SELECT entity_id,hidden FROM category_groups WHERE entity_id=? AND COALESCE(deleted,0)=0",[values.groupId])[0];
+       if(!dest)throw Error("Choose a valid destination group");
+       db.run("UPDATE categories SET name=?,group_id=?,hidden=? WHERE entity_id=?",[name,dest.entity_id,(values.hidden||dest.entity_id==="MasterCategory/__Hidden__")?1:0,qid]);
+      }
+    }else if(action==="renameCategory"||action==="renameGroup"){if(!name)throw Error("Name is required");db.run("UPDATE "+table+" SET name=? WHERE "+idCol+"=?",[name,qid]);}
+    else if(action==="moveCategory"){
+      const col=["group_id","parent_category_id","category_group_id","parent_id"].find(k=>columns.some(c=>c.name===k));
+      if(!col)throw Error("Category grouping column unavailable");
+      const dest=read("SELECT entity_id,hidden FROM category_groups WHERE entity_id=? AND COALESCE(deleted,0)=0",[values.groupId])[0];if(!dest)throw Error("Choose a valid destination group");
+      db.run("UPDATE categories SET "+col+"=?,hidden=? WHERE "+idCol+"=?",[dest.entity_id,(dest.hidden||dest.entity_id==="MasterCategory/__Hidden__")?1:0,qid]);
+    }else if(action==="hideCategory"||action==="hideGroup"){
+      const col=columns.some(c=>c.name==="hidden")?"hidden":"deleted";
+      if(!columns.some(c=>c.name===col))throw Error("Category hide flag unavailable");
+      db.run("UPDATE "+table+" SET "+col+"=? WHERE "+idCol+"=?",[values.hidden?1:0,qid]);
+    }else if(action==="deleteCategory"||action==="deleteGroup"){
+      if(action==="deleteGroup"&&read("SELECT 1 FROM categories WHERE group_id=? LIMIT 1",[qid]).length)throw Error("Move or delete subcategories before deleting their group");
+      if(action==="deleteGroup"&&qid==="MasterCategory/__Hidden__")throw Error("The built-in Hidden Categories group cannot be deleted");
+      if(action==="deleteCategory"&&(read("SELECT 1 FROM transactions WHERE category_id=? LIMIT 1",[qid]).length||read("SELECT 1 FROM transaction_splits WHERE category_id=? LIMIT 1",[qid]).length||read("SELECT 1 FROM monthly_allocations WHERE category_id=? LIMIT 1",[qid]).length))throw Error("Category has transaction or budget history; hide it instead");
+      db.run("DELETE FROM "+table+" WHERE "+idCol+"=?",[qid]);
+    }else throw Error("Unknown category operation");
+  }
+ },action+" "+(values.name||values.id||""),null,null,false,{kind:"category",baseline,action,values});
+}
+
+const operations={initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveAccount,saveBudgetOrder,saveBudgetCategory,saveOverspendingHandling};
+self.onmessage=e=>{const {id,method,args=[]}=e.data;queue=queue.catch(()=>{}).then(async()=>{const start=performance.now();try{if(!Object.prototype.hasOwnProperty.call(operations,method))throw Error("Unsupported database operation: "+method);const value=await operations[method](...args);postMessage({id,ok:true,value,ms:performance.now()-start});}catch(e){postMessage({id,ok:false,error:e.message||String(e),code:e.code,ms:performance.now()-start});}});};
