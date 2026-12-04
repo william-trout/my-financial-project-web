@@ -1,7 +1,7 @@
-/* v266: device-local Empower CSV import, preview, configuration and journaled commit. */
+/* v267: device-local Empower CSV import, preview, configuration and journaled commit. */
 (function(){
 "use strict";
-const SOURCE="Empower", api=()=>window.MFPInstalledDatabase;let observedCsvTypes=[];
+const SOURCE="Empower", api=()=>window.MFPInstalledDatabase;
 const norm=x=>String(x??"").trim().replace(/\s+/g," ").toLowerCase();
 const key=(a,d,p,c)=>JSON.stringify([String(a),d,norm(p),c]);
 const fingerprint=(a,d,p,c)=>"empower:v1:"+key(a,d,p,c);
@@ -21,8 +21,8 @@ function dateValue(s){s=String(s).trim();let m=s.match(/^(\d{4})-(\d{1,2})-(\d{1
  const iso=y+"-"+mo.padStart(2,"0")+"-"+d.padStart(2,"0");const t=new Date(iso+"T00:00:00Z");if(!Number.isFinite(t.getTime())||t.toISOString().slice(0,10)!==iso)throw Error("Invalid date: "+s);return iso;}
 function centsValue(s){s=String(s).trim();let neg=false;if(/^\(.*\)$/.test(s)){neg=true;s=s.slice(1,-1);}s=s.replace(/^\$/,"").replace(/^-[$]/,"-");if(!/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(s))throw Error("Invalid amount: "+s);const n=Math.round(Number(s.replace(/,/g,""))*100)*(neg?-1:1);if(!Number.isSafeInteger(n))throw Error("Amount out of range");return n;}
 function parse(text){const r=csv(text);if(!r.length)throw Error("Empty CSV");const h=r.shift().map(norm),required=["date","account","description","category","amount"];for(const k of required)if(h.filter(x=>x===k).length!==1)throw Error("Missing or duplicate CSV column: "+k);
- return r.map((v,i)=>{try{if(v.length!==h.length)throw Error("Wrong column count");const get=k=>v[h.indexOf(k)]??"";const account=get("account").trim(),accountType=(get("account type")||get("account_type")||get("accounttype")).trim();if(!account)throw Error("Missing account");return {id:String(i+1),date:dateValue(get("date")),account,accountType,description:get("description").trim(),category:get("category").trim(),cents:centsValue(get("amount"))};}catch(e){throw Error("CSV data row "+(i+1)+": "+e.message);}});}
-function config(db){const r=rows(db,"SELECT config_json FROM mfp_import_configuration WHERE source=?",[SOURCE])[0];const x=r?JSON.parse(r.config_json):{};return {accounts:Array.isArray(x.accounts)?x.accounts:[],rules:Array.isArray(x.rules)?x.rules:[],csvAccountTypes:Array.isArray(x.csvAccountTypes)?x.csvAccountTypes:[],matchTransfers:x.matchTransfers!==false};}
+ return r.map((v,i)=>{try{if(v.length!==h.length)throw Error("Wrong column count");const get=k=>v[h.indexOf(k)]??"";const account=get("account").trim(),accountType=(get("account type")||get("account_type")||get("accounttype")).trim();if(!account)throw Error("Missing account");return {id:String(i+1),date:dateValue(get("date")),account,accountType,description:get("description").trim(),category:get("category").trim(),tags:get("tags").trim(),cents:centsValue(get("amount"))};}catch(e){throw Error("CSV data row "+(i+1)+": "+e.message);}});}
+function config(db){const r=rows(db,"SELECT config_json FROM mfp_import_configuration WHERE source=?",[SOURCE])[0];const x=r?JSON.parse(r.config_json):{};return {accounts:Array.isArray(x.accounts)?x.accounts:[],rules:Array.isArray(x.rules)?x.rules:[],matchTransfers:x.matchTransfers!==false};}
 function load(db){const closed=new Set(table(db,"mfp_closed_accounts")?rows(db,"SELECT account_id FROM mfp_closed_accounts").map(x=>String(x.account_id)):[]);
  const active=rows(db,"SELECT entity_id id,name,account_type AS type,on_budget,hidden FROM accounts WHERE COALESCE(deleted,0)=0").filter(a=>!closed.has(String(a.id))&&!a.hidden);
  const accounts=window.MFPAccountsInDisplayOrder(active);
@@ -30,23 +30,35 @@ function load(db){const closed=new Set(table(db,"mfp_closed_accounts")?rows(db,"
  return {accounts,tx,config:config(db)};}
 // A source account is resolved only by a valid saved mapping or an explicit skip mode.
 function unmatchedAccounts(raw,data){
- const names=[...new Set(raw.map(x=>x.account))].sort((a,b)=>a.localeCompare(b));
+ const names=[...new Set(raw.filter(x=>!sourceExclusion(x,data.config)).map(x=>x.account))].sort((a,b)=>a.localeCompare(b));
  const mappings=new Map(data.config.accounts.map(x=>[x.source,x]));
  const destinations=new Set(data.accounts.map(x=>String(x.id)));
  return names.filter(name=>{const m=mappings.get(name);return !m||(!["ignore","balance"].includes(m.mode)&&(!["all","external"].includes(m.mode)||!destinations.has(String(m.target))));});
 }
-function csvTypes(raw){return [...new Map(raw.filter(x=>norm(x.accountType)).map(x=>[norm(x.accountType),x.accountType])).values()].sort((a,b)=>a.localeCompare(b));}
-function ruleTypeMatches(rule,sourceRow,destination){return !rule.accountType||(rule.accountTypeSource==="csv"?!!norm(sourceRow.accountType)&&norm(rule.accountType)===norm(sourceRow.accountType):norm(rule.accountType)===norm(destination.type||"other"));}
-function missingCsvTypes(raw,config){return config.rules.some(r=>r.accountType&&r.accountTypeSource==="csv")&&raw.some(x=>!norm(x.accountType));}
+function legacyRule(r){return !!r.accountId||!!(norm(r.accountType)&&r.accountTypeSource!=="csv");}
+function hasRuleCondition(r){return !!(norm(r.accountType)||norm(r.account)||r.accountId||norm(r.category)||norm(r.tags)||norm(r.description));}
+function ruleMatches(r,x,a=null){
+ if(!hasRuleCondition(r))return false;
+ if(legacyRule(r)&&!a)return false;
+ const eq=(wanted,actual)=>!norm(wanted)||norm(wanted)===norm(actual);
+ const tags=String(x.tags??"").split(/[,;|]/).map(norm);
+ return eq(r.accountType,r.accountTypeSource==="csv"?x.accountType:a?.type||"other")
+  &&eq(r.account,x.account)&&(!r.accountId||String(r.accountId)===String(a?.id))
+  &&eq(r.category,x.category)&&(!norm(r.tags)||norm(r.tags)===norm(x.tags)||tags.includes(norm(r.tags)))
+  &&(!norm(r.description)||norm(x.description).includes(norm(r.description)));
+}
+function sourceExclusion(x,c){return c.rules.find(r=>!legacyRule(r)&&ruleMatches(r,x));}
+function missingCsvTypes(raw,config){return config.rules.some(r=>norm(r.accountType)&&r.accountTypeSource==="csv")&&raw.some(x=>!norm(x.accountType)&&!sourceExclusion(x,config));}
+function ruleReason(r,a=null){return "Rule: "+[r.accountType,r.account,r.accountId?"Database account: "+(a?.name||r.accountId):"",r.category,r.tags?"Tag: "+r.tags:"",r.description].filter(Boolean).join(" / ");}
 function classify(raw,data){const c=data.config,accountMap=new Map(c.accounts.map(x=>[x.source,x])),accounts=new Map(data.accounts.map(x=>[String(x.id),x]));
  const ids=new Map(),exact=new Map(),near=new Set(),seen=new Set(),claimed=new Set();for(const t of data.tx){const cents=Math.round(Number(t.amount)*100),a=String(t.account);if(t.import_id)ids.set(t.import_id,t);const k=key(a,t.date,t.payee,cents);if(!exact.has(k))exact.set(k,[]);exact.get(k).push(t);near.add(shortKey(a,t.date,cents));}
  return raw.map(x=>{const r={...x,status:"Ready",reason:"",selected:true,target:"",categoryId:null};const done=(status,reason)=>Object.assign(r,{status,reason,selected:false});
- const m=accountMap.get(x.account);if(!m)return done("Unmapped","Configure account");
- const a=accounts.get(String(m.target));if(a){r.accountId=String(a.id);r.target=a.name;}
+ const m=accountMap.get(x.account),a=accounts.get(String(m?.target));if(a){r.accountId=String(a.id);r.target=a.name;}
+ const sourceRule=sourceExclusion(x,c);if(sourceRule)return done("Excluded",ruleReason(sourceRule));
+ if(!m)return done("Unmapped","Configure account");
  if(m.mode==="ignore"||m.mode==="balance")return done("Excluded",m.mode==="ignore"?"Account ignored":"Balance only");
  if(!a||!["all","external"].includes(m.mode))return done("Unmapped","Choose an open destination account");
- const rule=c.rules.find(q=>ruleTypeMatches(q,x,a)&&(!q.accountId||String(q.accountId)===String(a.id))&&(!q.account||q.account===x.account)&&(!norm(q.category)||norm(q.category)===norm(x.category))&&(!norm(q.description)||norm(x.description).includes(norm(q.description)))&&(q.accountType||q.accountId||q.account||norm(q.category)||norm(q.description)));
- if(rule)return done("Excluded","Rule: "+[rule.accountType,rule.accountId?a.name:rule.account,rule.category,rule.description].filter(Boolean).join(" / "));
+ const rule=c.rules.find(q=>legacyRule(q)&&ruleMatches(q,x,a));if(rule)return done("Excluded",ruleReason(rule,a));
  if(m.mode==="external"&&(/^(investment income|securities trades)$/i.test(x.category)||/\b(purchase into core account|redemption from core account|reinvestment)\b/i.test(x.description)))return done("Excluded","Internal investment activity");
  r.importId=fingerprint(r.accountId,x.date,x.description,x.cents);const k=key(r.accountId,x.date,x.description,x.cents);
  if(seen.has(k))return done("Duplicates","Repeated row in CSV");seen.add(k);
@@ -105,7 +117,7 @@ function resolveAccounts(raw,data,names,isCurrent=()=>true){return new Promise(r
      if(!["ignore","balance"].includes(m.mode)&&!active.has(m.target))throw Error("A destination account is no longer available. Cancel and select the file again.");
      newMappings.set(m.source,m);
     }
-    const next={...current.config,accounts:[...newMappings.values()],csvAccountTypes:[...new Map([...current.config.csvAccountTypes,...csvTypes(raw)].map(x=>[norm(x),x])).values()]};
+    const next={...current.config,accounts:[...newMappings.values()]};
     db.run("INSERT OR REPLACE INTO mfp_import_configuration(source,config_json) VALUES (?,?)",[SOURCE,JSON.stringify(next)]);
    },"Save Empower account mappings",null,null,true);
    finish(true);d.close();
@@ -120,9 +132,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportData(load).then(d
  let busy=false,activeTab="accounts";
  d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
  const status=el("p");status.setAttribute("role","status");const body=el("div");body.className="mfp-config-body";
- const accountNames=[...new Set([...c.accounts.map(x=>x.source),...raw.map(x=>x.account)])].sort((a,b)=>a.localeCompare(b));
- const typeNames=[...new Map([...data.config.csvAccountTypes,...observedCsvTypes,...csvTypes(raw)].map(x=>[norm(x),x])).values()].sort((a,b)=>a.localeCompare(b));c.csvAccountTypes=typeNames;
- const knownCategories=[...new Set([...raw.map(x=>x.category),...c.rules.map(x=>x.category)].filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+ const accountNames=[...new Set([...c.accounts.map(x=>x.source),...raw.filter(x=>!sourceExclusion(x,c)).map(x=>x.account)])].sort((a,b)=>a.localeCompare(b));
  const accountsById=new Map(data.accounts.map(a=>[String(a.id),a]));
  const accountItems=window.MFPDropdown.accountItems(data.accounts);
  const titleCase=x=>String(x??"").replace(/[_-]/g," ").replace(/^./,c=>c.toUpperCase());
@@ -154,30 +164,25 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportData(load).then(d
   const matchLabel=el("label");matchLabel.className="mfp-config-check";matchLabel.append(match,el("span","Match unambiguous same-date opposite transfers"));body.append(matchLabel);
  }
  function ruleSummary(r){
-  const scope=[r.accountType?(r.accountTypeSource==="csv"?r.accountType:"Database type: "+titleCase(r.accountType)):"",r.accountId?(accountsById.get(String(r.accountId))?.name||"Unavailable account ("+r.accountId+")"):r.account?"Empower: "+r.account:""].filter(Boolean).join(" · ")||"Any account";
-  const conditions=[norm(r.category)?'Category: '+r.category:"",norm(r.description)?'Description contains: '+r.description:""].filter(Boolean).join(" · ")||"All transactions in this scope";
+  const scope=[r.accountType?"Type: "+r.accountType:"",r.account?"Account: "+r.account:"",r.accountId?"Database account: "+(accountsById.get(String(r.accountId))?.name||r.accountId):""].filter(Boolean).join(" · ")||"Any account";
+  const conditions=[r.category?"Category: "+r.category:"",r.tags?"Tags: "+r.tags:"",r.description?"Description contains: "+r.description:"",legacyRule(r)?"Legacy database-based rule — edit to replace":""].filter(Boolean).join(" · ")||"All transactions in this scope";
   return {scope,conditions};
  }
  function editRule(index){
-  const existing=index==null?{}:c.rules[index],r=structuredClone(existing);const ed=modal(index==null?"Add Exclusion Rule":"Edit Exclusion Rule");ed.classList.add("mfp-rule-editor");
-  const csvChoices=[...new Map([...typeNames,...(r.accountType&&r.accountTypeSource==="csv"?[r.accountType]:[])].map(x=>[norm(x),x])).values()];
-  const legacyType=r.accountType&&r.accountTypeSource!=="csv"?"db:"+r.accountType:"";
-  const typeItems=[["","Any account type"],...csvChoices.map(x=>["csv:"+x,x]),...(legacyType?[[legacyType,"Database type (existing rule): "+r.accountType]]:[])];
-  const type=options(typeItems,r.accountType?(legacyType||"csv:"+r.accountType):"","CSV account type");
-  const account=options([["","Any account"],...accountItems,...(r.accountId&&!accountsById.has(String(r.accountId))?[[String(r.accountId),"Unavailable account ("+r.accountId+")"]]:[]),...(r.account?[["legacy:"+r.account,"Empower: "+r.account]]:[])],r.accountId||(r.account?"legacy:"+r.account:""),"Specific account");
-  const cat=el("input");cat.value=r.category||"";cat.placeholder="Any category";const desc=el("input");desc.value=r.description||"";desc.placeholder="Any description";
+  const r=index==null?{}:c.rules[index],ed=modal(index==null?"Add Exclusion Rule":"Edit Exclusion Rule");ed.classList.add("mfp-rule-editor");
+  const input=(value,placeholder)=>{const e=el("input");e.type="text";e.value=value||"";e.placeholder=placeholder;return e;};
+  const type=input(r.accountTypeSource==="csv"?r.accountType:"","Any account type"),account=input(r.account,"Any account"),cat=input(r.category,"Any category"),tags=input(r.tags,"Any tag"),desc=input(r.description,"Any description");
   const fields=el("div");fields.className="mfp-rule-fields";
-  fields.append(field("CSV account type",type));if(!csvChoices.length)fields.append(el("p","No Account Type column values found in the CSV. Use a specific mapped account or Empower category instead."));fields.append(field("Specific account (optional)",account),field("Exact Empower category",cat));
-  if(knownCategories.length){const pick=options([["","Choose category…"],...knownCategories.map(x=>[x,x])],"","Choose Empower category");pick.onchange=()=>{if(pick.value)cat.value=pick.value;pick.value="";};fields.append(pick);}
-  fields.append(field("Description contains",desc));
-  const note=el("p","All filled conditions must match. Leave a field blank to match any value.");const error=el("p");error.setAttribute("role","status");
+  fields.append(field("Empower account type",type),field("Empower account",account),field("Empower category",cat),field("Empower tags",tags),field("Description contains",desc));
+  const note=el("p","Enter values as they appear in the CSV. Blank means any. All filled conditions must match. Account, type and category use exact matches; tags match a whole tag or the full Tags field. Description uses contains. Matches ignore case and extra whitespace.");
+  const error=el("p");error.setAttribute("role","status");
+  if(legacyRule(r)){const previous=el("p","Existing database-based condition: "+ruleSummary(r).scope+". Re-enter the equivalent Empower conditions before saving.");previous.className="mfp-legacy-rule-note";ed.append(previous);}
   const cancel=button("Cancel",()=>ed.close());cancel.className="editor-secondary";
   const save=button("Save Rule",()=>{
-   const rule={accountType:type.value?type.value.slice(type.value.indexOf(":")+1):"",accountTypeSource:type.value.startsWith("db:")?"database":"csv",accountId:account.value.startsWith("legacy:")?"":account.value,category:cat.value.trim(),description:desc.value.trim()};
-   if(account.value.startsWith("legacy:"))rule.account=account.value.slice(7);
-   if(!rule.accountType&&!rule.accountId&&!rule.account&&!rule.category&&!rule.description){error.textContent="Specify at least one condition.";return;}
+   const rule={accountType:type.value.trim(),accountTypeSource:"csv",account:account.value.trim(),category:cat.value.trim(),tags:tags.value.trim(),description:desc.value.trim()};
+   if(!hasRuleCondition(rule)){error.textContent="Specify at least one condition.";return;}
+   if(legacyRule(r)&&((r.accountId&&!rule.account)||(r.accountType&&r.accountTypeSource!=="csv"&&!rule.accountType))&&!confirm("Replace the existing database-based condition with these CSV conditions? The rule may match different transactions."))return;
    if(index==null)c.rules.push(rule);else c.rules[index]=rule;
-   if(rule.category&&!knownCategories.includes(rule.category)){knownCategories.push(rule.category);knownCategories.sort((a,b)=>a.localeCompare(b));}
    ed.close();draw();
   });save.className="editor-primary";
   const actions=el("div");actions.className="mfp-import-dialog-actions";actions.append(cancel,save);ed.append(note,fields,error,actions);
@@ -196,13 +201,13 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportData(load).then(d
   const legacy=c.accounts.filter(a=>a.mode==="external");
   for(const a of legacy)row(accountsById.get(String(a.target))?.name||a.source,"Internal investment activity (existing external-only setting)",null,()=>{a.mode="all";draw();});
   if(!c.rules.length&&!legacy.length)list.append(el("p","No transaction exclusion rules."));
-  body.append(el("p","New account-type rules use CSV Account Type values, when provided. Existing database-type rules retain their original meaning. Categories are not imported."));
+  body.append(el("p","Rules match the original Empower data before account matching. Blank fields match any value. Categories and tags are not imported."));
  }
  draw();
  const save=button("Save Configuration",async()=>{
   if(busy)return;
-  if(c.rules.some(r=>!r.accountType&&!r.accountId&&!r.account&&!norm(r.category)&&!norm(r.description))){switchTab("rules");status.textContent="Each exclusion rule needs at least one condition.";return;}
-  if(c.accounts.some(a=>!["ignore","balance"].includes(a.mode)&&!accountsById.has(String(a.target)))){switchTab("accounts");status.textContent="Map or explicitly skip every listed source account.";return;}
+  if(c.rules.some(r=>!hasRuleCondition(r))){switchTab("rules");status.textContent="Each exclusion rule needs at least one condition.";return;}
+  // Unresolved accounts are prompted for only if their rows survive the exclusions.
   try{busy=true;save.disabled=cancel.disabled=true;await api().commitWorkingCopy(db=>{
     if(JSON.stringify(config(db))!==JSON.stringify(data.config))throw Error("Configuration changed. Reopen it before saving.");
     db.run("INSERT OR REPLACE INTO mfp_import_configuration(source,config_json) VALUES (?,?)",[SOURCE,JSON.stringify(c)]);
@@ -258,11 +263,11 @@ function render(host){
    if(results.some(x=>x.status==="Unmapped"))throw Error("Unresolved account mapping. Select the file again.");
    preview=results;missingTypes=missingCsvTypes(raw,data.config);expectedConfig=JSON.stringify(data.config);matchTransfers=data.config.matchTransfers;
    preview.filter(x=>x.status==="Ready").forEach(x=>selected.add(x.id));view="Ready";tabs.value=view;previewReady=true;
-   status.textContent=filename+" — preview only"+(missingTypes?" — Import blocked: CSV account types missing for account-type rules.":!csvTypes(raw).length?" — No Account Type column values in this file.":"");update();draw();
+   status.textContent=filename+" — preview only"+(missingTypes?" — Import blocked: CSV account types missing for account-type rules.":!raw.some(x=>norm(x.accountType))?" — No Account Type column values in this file.":"");update();draw();
   }catch(e){if(current()){clearPreview();status.textContent=e.message;}}
  }
  file.onchange=async()=>{const f=file.files?.[0];if(!f||working)return;
-  try{working=true;raw=[];filename=f.name;pickerText.textContent="Choose Another File";clearPreview();status.textContent="Scanning "+filename+"…";update();raw=parse(await f.text());observedCsvTypes=csvTypes(raw);if(!raw.length){resetFile("The selected CSV contains no transactions.");return;}await reprocess();}
+  try{working=true;raw=[];filename=f.name;pickerText.textContent="Choose Another File";clearPreview();status.textContent="Scanning "+filename+"…";update();raw=parse(await f.text());if(!raw.length){resetFile("The selected CSV contains no transactions.");return;}await reprocess();}
   catch(e){resetFile(e.message);}finally{working=false;update();file.value="";}
  };
  // Prevent interaction during any reprocess, including configuration-triggered runs.
@@ -270,5 +275,5 @@ function render(host){
  reprocess=async function(){const wasWorking=working;working=true;update();try{await reprocessCore();}finally{working=wasWorking;update();}};
  const observer=new MutationObserver(()=>{if(!gridHost.isConnected){grid?.destroy();observer.disconnect();generation++;}});observer.observe(document.getElementById("detail"),{childList:true,subtree:true});update();
 }
-window.MFPEmpowerImport={render,settings,parse,classify,pairs,unmatchedAccounts,csvTypes,missingCsvTypes};
+window.MFPEmpowerImport={render,settings,parse,classify,pairs,unmatchedAccounts,ruleMatches,missingCsvTypes};
 })();

@@ -1,4 +1,4 @@
-/* Budget grid v266: AG Grid Community with application-owned category grouping. */
+/* Budget grid v267: AG Grid Community with application-owned category grouping. */
 (function(){
 const MONTH_KEY="mfp-budget-first-month",VIEW_MONTH_KEY="mfp-budget-visible-month";let visibleMonth=null,monthNavigationBusy=false,currentMonth=null,showHidden=false,collapsed=new Set(JSON.parse(localStorage.getItem("mfp-budget-collapsed")||'["MasterCategory/__Hidden__"]')),api=null,serial=0,pendingMonthFocus=null,pendingHeaderMonth=null,orderTimer=null,orderPending=null,orderSaving=Promise.resolve();
 let budgetReturnView=null,copyBudgetBusy=false;
@@ -198,6 +198,7 @@ window.MFPRenderBudget=async function(){
    const input=cell.querySelector("input");const el=input||cell;
    if(!input)cell.setAttribute("tabindex","-1");
    el.focus({preventScroll:true});
+   if(col==="category"&&m){scrollMonth(m);requestAnimationFrame(()=>{if(valid()&&visibleMonth===m)scrollMonth(m);});}
   };
   requestAnimationFrame(()=>place());
  };
@@ -224,7 +225,7 @@ window.MFPRenderBudget=async function(){
    if(run!==serial||monthNavigationBusy)return;
    const plan=planMonthNavigation(months,month,direction);if(!plan)return;
    const saved=monthTarget(plan.target);saved.scrollOnly=scrollOnly;
-   if(!plan.reload){if(scrollOnly){api.clearFocusedCell?.();scrollMonth(plan.target);}else focusTarget(saved,plan.target);return;}
+   if(!plan.reload){if(scrollOnly){api.clearFocusedCell?.();scrollMonth(plan.target);}else if(saved.col==="category"){scrollMonth(plan.target);}else focusTarget(saved,plan.target);return;}
    pendingMonthFocus=saved;pendingHeaderMonth=null;go(plan.first,plan.target);
  };
  const showHeaderMonth=(month,direction)=>navigateMonth(month,direction,true);
