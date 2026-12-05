@@ -10,7 +10,7 @@ function completeDraft(key,id){finishedDrafts.add(id);const cached=draftMemory.g
 const {UNASSIGNED_MAPPING,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,applyCategoryOverrides,historicalCategories,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets}=globalThis.MFPEmpowerPreviewCore;
 const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 const button=(text,fn)=>{const b=el("button",text);b.type="button";b.onclick=fn;return b;};
-function options(list,value,label="Choose option"){return window.MFPDropdown.create(list,value,{label,minWidth:320});}
+function options(list,value,label="Choose option",gridNavigation=false){return window.MFPDropdown.create(list,value,{label,minWidth:320,gridNavigation});}
 const field=(label,control)=>{const l=el("div");l.style.cssText="display:grid;gap:3px;min-width:0";control.setAttribute("aria-label",label);l.append(el("span",label),control);return l;};
 function modal(title,wide=false){const d=el("dialog");d.className="mfp-import-dialog";d.style.cssText="width:min(94vw,780px);max-height:90dvh;overflow:auto;border:1px solid #91a8bd;border-radius:10px;padding:12px;box-sizing:border-box;color:#173852;background:white";if(wide){d.style.width="calc(100vw - 8px)";d.style.maxWidth="calc(100vw - 8px)";d.style.padding="6px";d.style.margin="auto";}d.append(el("h3",title));document.body.append(d);d.addEventListener("close",()=>d.remove(),{once:true});d.showModal();return d;}
 // This is deliberately a focused mapping dialog, not the full settings editor.
@@ -73,14 +73,14 @@ function editExclusionRule(r,editing,onSave){
   const actions=el("div");actions.className="mfp-import-dialog-actions";actions.append(cancel,save);ed.append(note,fields,error,actions);return ed;
 }
 
-function categoryAutocomplete(choices,current,label,onChange,{placeholder="Unassigned",compact=false,required=false}={}){
+function categoryAutocomplete(choices,current,label,onChange,{placeholder="Unassigned",compact=false,required=false,gridNavigation=compact}={}){
  const wrap=el("div");wrap.className="mfp-import-category-autocomplete";const input=el("input");input.type="text";input.setAttribute("aria-label",label);input.placeholder=placeholder;input.spellcheck=false;wrap.append(input);
  const items=choices.filter(c=>c[0]).map(([id,name,group])=>({id:String(id),key:String(name),name:String(name),group:group||""}));
  let value=String(current||""),shown=items.find(c=>c.id===value)?.key||"";
  input.value=shown;input.title=shown;input.style.cssText=compact?"width:100%;max-width:100%;min-width:0;height:28px;font-size:12px;padding:1px 5px;box-sizing:border-box;text-overflow:ellipsis;border:1px solid #b9cbd8;border-radius:4px":"width:100%;max-width:100%;min-width:0;box-sizing:border-box";
  const search=q=>{const text=norm(q),words=text.split(" ").filter(Boolean);return items.filter(c=>!text||norm(c.key).includes(text)||norm(c.key.replace(/\s*[:→]\s*/g," ")).includes(text)||words.every(w=>norm(c.key).includes(w)));};
  function commit(id,picked=false){id=String(id||"");if(id===value){input.value=shown;if(picked&&compact)onChange(id,{picked,unchanged:true});return;}value=id;shown=items.find(c=>c.id===id)?.key||"";input.value=shown;input.title=shown;onChange(id,{picked});}
- window.TransactionEditor.attachAutocomplete(input,"import",[],()=>"",item=>commit(item.id,true),{search,floating:true,gridNavigation:compact});
+ window.TransactionEditor.attachAutocomplete(input,"import",[],()=>"",item=>commit(item.id,true),{search,floating:true,gridNavigation});
  input.addEventListener("focus",()=>input.select());
  input.addEventListener("blur",()=>{const typed=norm(input.value),matches=items.filter(c=>norm(c.key)===typed);if(!typed)commit("");else if(matches.length===1)commit(matches[0].id);else input.value=shown;});
  if(required&&!value){input.style.color="#a02828";input.style.fontWeight="600";}
@@ -103,8 +103,40 @@ function editCategoryMapping(initial,choices,onSave){
 function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().then(data=>{
  const d=modal("Transaction Import Configuration",true),c=structuredClone(data.config);d.classList.add("mfp-import-config");
  let busy=false,activeTab="accounts",selectedRule=null;c.categoryMappings=(Array.isArray(c.categoryMappings)?c.categoryMappings:[]).map(categoryMapping);
- d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
+ // Compare actual editable configuration, not generated empty suggestion rows.
+ function configSnapshot(config){return JSON.stringify({...config,accounts:config.accounts.filter(a=>a.target||a.mode!=="all"),categoryMappings:config.categoryMappings.map(categoryMapping).filter(m=>m.target)});}
+ const original=configSnapshot(c);
+ function requestClose(){
+  if(busy)return false;
+  const focused=document.activeElement;
+  // Commit any typed, exact autocomplete value before testing for changes.
+  if(d.contains(focused)&&focused.matches("input[role=combobox]"))focused.blur();
+  if(configSnapshot(c)!==original&&!confirm("Abandon unsaved import configuration changes?")){
+   if(focused?.isConnected)focused.focus({preventScroll:true});
+   return false;
+  }
+  d.close();return true;
+ }
+ d.addEventListener("cancel",e=>{e.preventDefault();e.stopPropagation();requestClose();});
+ d._mfpRequestClose=requestClose;
  const status=el("p");status.setAttribute("role","status");const body=el("div");body.className="mfp-config-body";
+ // Navigate editable table cells rather than reopening closed dropdowns.
+ body.addEventListener("keydown",e=>{
+  if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;
+  const target=e.target,cell=target.closest(".mfp-mapping-table td"),row=cell?.parentElement;
+  if(!cell||!row||target.getAttribute("aria-expanded")==="true")return;
+  const editable=td=>[...td.querySelectorAll("input:not([type=hidden]),select,button.mfp-shared-dropdown")].find(x=>!x.disabled&&x.getClientRects().length);
+  const cells=[...row.cells],index=cells.indexOf(cell),rows=[...row.parentElement.rows],ri=rows.indexOf(row);
+  let next;
+  if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
+   const delta=e.key==="ArrowLeft"?-1:1;
+   for(let j=index+delta;j>=0&&j<cells.length;j+=delta){next=editable(cells[j]);if(next)break;}
+  }else{
+   const delta=e.key==="ArrowUp"?-1:1;
+   for(let j=ri+delta;j>=0&&j<rows.length;j+=delta){const td=rows[j].cells[index];if(td&&(next=editable(td)))break;}
+  }
+  if(next){e.preventDefault();e.stopPropagation();next.focus();next.scrollIntoView({block:"nearest",inline:"nearest"});}
+ });
  const accountNames=[...new Set([...c.accounts.map(x=>x.source),...raw.filter(x=>!sourceExclusion(x,c)).map(x=>x.account)])].sort((a,b)=>a.localeCompare(b));
  const accountsById=new Map(data.accounts.map(a=>[String(a.id),a]));
  const accountItems=window.MFPDropdown.accountItems(data.accounts),categoryItems=categoryChoices(data);
@@ -112,7 +144,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
  const tabs=el("div");tabs.className="mfp-config-tabs";tabs.setAttribute("role","tablist");
  const accountTab=button("Account Matching",()=>switchTab("accounts")),categoryTab=button("Category Matching",()=>switchTab("categories")),ruleTab=button("Transaction Exclusions",()=>switchTab("rules"));
  for(const t of [accountTab,categoryTab,ruleTab])t.setAttribute("role","tab");tabs.append(accountTab,categoryTab,ruleTab);
- d.append(tabs,body,status);
+ d.append(tabs,body,el("p","Arrow keys move between fields and rows. Enter opens a dropdown; Escape closes it or asks before discarding changes."),status);
  function switchTab(tab){if(busy)return;activeTab=tab;status.textContent="";draw();}
  tabs.addEventListener("keydown",e=>{if(!["ArrowLeft","ArrowRight"].includes(e.key))return;e.preventDefault();const keys=["accounts","categories","rules"],buttons=[accountTab,categoryTab,ruleTab],i=(keys.indexOf(activeTab)+(e.key==="ArrowLeft"?2:1))%3;switchTab(keys[i]);buttons[i].focus();});
  function draw(){
@@ -127,7 +159,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
    const target=String(a.target??"");const missing=target&&!accountsById.has(target);
    const destinations=[["","Select account"],...accountItems,...(missing?[[target,"Unavailable account ("+target+")"]]:[]),["__mfp_ignore__","Ignore account","Other Options"],["__mfp_balance__","Balance only","Other Options"]];
    const value=a.mode==="ignore"?"__mfp_ignore__":a.mode==="balance"?"__mfp_balance__":target;
-   const dest=options(destinations,value,"Database account for "+name);
+   const dest=options(destinations,value,"Database account for "+name,true);
    dest.onchange=()=>{if(dest.value==="__mfp_ignore__"||dest.value==="__mfp_balance__"){a.mode=dest.value==="__mfp_ignore__"?"ignore":"balance";}else{a.target=dest.value;if(a.mode!=="external")a.mode="all";}};
    const tr=el("tr"),left=el("td",name),right=el("td");right.append(dest);tr.append(left,right);tb.append(tr);
   }
@@ -171,7 +203,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
     const td=el("td"),input=el("input");input.type="text";input.value=m[k];input.placeholder="Any";input.dataset.mappingField=k;input.setAttribute("aria-label",label);input.style.cssText="width:100%;min-width:0;box-sizing:border-box";input.oninput=()=>{m[k]=input.value;};input.addEventListener("blur",sizeMappingColumns);td.append(input);tr.append(td);
    }
    const target=m.target,list=target&&!choices.some(x=>x[0]===target)?[...choices,[target,"Unavailable category — choose another"]]:choices;
-   const dest=categoryAutocomplete(list,target,"MFP Category",id=>{m.target=id;sizeMappingColumns();},{placeholder:"No mapping"});
+   const dest=categoryAutocomplete(list,target,"MFP Category",id=>{m.target=id;sizeMappingColumns();},{placeholder:"No mapping",gridNavigation:true});
    const right=el("td");right.append(dest);tr.append(right);
    const remove=button("×",()=>{c.categoryMappings=c.categoryMappings.filter(x=>x!==m);tr.remove();sizeMappingColumns();});remove.title="Remove mapping";remove.setAttribute("aria-label","Remove mapping");remove.className="editor-secondary";const action=el("td");action.append(remove);tr.append(action);tb.append(tr);
   }
@@ -221,10 +253,11 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
   c.categoryMappings=mappings;
   // Unresolved accounts are prompted for only if their rows survive the exclusions.
   try{busy=true;save.disabled=cancel.disabled=true;await api().saveImportConfiguration(c,data._occ);d.close();await onSave();}
-  catch(e){if(e.code==="MFP_OCC"){alert(e.message);d.close();await configUI(raw,onSave);}else status.textContent=e.message;}finally{busy=false;save.disabled=cancel.disabled=false;}
+  catch(e){status.textContent=e.code==="MFP_OCC"?"Configuration changed elsewhere. Your edits are still here; copy or review them before reopening. "+e.message:e.message;}finally{busy=false;save.disabled=cancel.disabled=false;}
  });save.className="editor-primary";
- const cancel=button("Cancel",()=>d.close());cancel.className="editor-secondary";
+ const cancel=button("Cancel",requestClose);cancel.className="editor-secondary";
  const actions=el("div");actions.className="mfp-import-dialog-actions";actions.append(cancel,save);d.append(actions);
+ d.addEventListener("keydown",e=>{if(e.defaultPrevented||e.isComposing||e.repeat)return;if(e.key==="Escape"){e.preventDefault();e.stopPropagation();requestClose();}else if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();e.stopPropagation();save.click();}});
  }).catch(e=>alert(e.message));}
 function settings(host){if(!host||host.querySelector("#empower-import-settings"))return;const s=el("section");s.id="empower-import-settings";s.className="panel";const configure=button("Configure Empower Import",()=>configUI());configure.className="mfp-settings-action";s.append(el("h3","Transaction Import Configuration"),configure);host.append(s);}
 function render(host){

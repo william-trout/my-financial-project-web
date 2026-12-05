@@ -48,7 +48,7 @@ function create(items,initial="",settings={}){
   (active||(closedPanel&&choices.some(c=>c[0]===value&&c[2]==="Closed Accounts")?closedToggle:null)||list.querySelector("button")||d).focus({preventScroll:true});active?.scrollIntoView({block:"nearest"});
  }
  trigger.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();open();});
- trigger.addEventListener("keydown",e=>{if(["ArrowDown","ArrowUp"].includes(e.key)&&!popup){e.preventDefault();e.stopPropagation();open();}});
+ trigger.addEventListener("keydown",e=>{if(!settings.gridNavigation&&["ArrowDown","ArrowUp"].includes(e.key)&&!popup){e.preventDefault();e.stopPropagation();open();}});
  return trigger;
 }
 function accountItems(accounts,valueOf=a=>String(a.id)){const groups=[accounts.filter(a=>!a.closed&&(a.onBudget??a.on_budget)),accounts.filter(a=>!a.closed&&!(a.onBudget??a.on_budget)),accounts.filter(a=>a.closed)];return groups.flatMap((items,i)=>items.map(a=>[valueOf(a),a.name,["On-Budget Accounts","Off-Budget Accounts","Closed Accounts"][i]]));}
