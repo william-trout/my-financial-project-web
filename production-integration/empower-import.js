@@ -140,22 +140,39 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
   const add=button("+ Add Mapping",()=>{const m=categoryMapping({});c.categoryMappings.unshift(m);draw();body.querySelector("input[data-mapping-field]")?.focus();});add.className="editor-primary";toolbar.append(add);body.append(toolbar);
   body.append(el("p","Blank source fields match anything. Most populated fields win (3, 2, 1, 0); ties use the first saved rule. Matching ignores case and extra spaces. Saved mappings take priority over payee history; a manual preview choice takes priority over all mappings."));
   const wrapper=el("div");wrapper.style.cssText="overflow-x:auto;min-width:0;width:100%";
-  const t=el("table");t.className="mfp-mapping-table";t.style.cssText="width:100%;min-width:620px;table-layout:fixed";
-  const cols=el("colgroup");for(const width of ["22%","25%","20%","28%","5%"]){const col=el("col");col.style.width=width;cols.append(col);}t.append(cols);
-  const h=el("thead"),hr=el("tr");for(const label of ["Empower Account","Empower Description","Empower Category","MFP Category",""]){const th=el("th",label);th.scope="col";hr.append(th);}h.append(hr);t.append(h);
+  const t=el("table");t.className="mfp-mapping-table";t.style.cssText="min-width:0;max-width:none;table-layout:fixed";
+  const cols=el("colgroup");for(let i=0;i<5;i++)cols.append(el("col"));t.append(cols);
+  const measure=document.createElement("canvas").getContext("2d");
+  function widthFor(node,value){
+   const style=getComputedStyle(node);measure.font=style.font||[style.fontWeight,style.fontSize,style.fontFamily].join(" ");
+   return Math.ceil(measure.measureText(String(value||"")).width)+8+(parseFloat(style.paddingLeft)||0)+(parseFloat(style.paddingRight)||0)+(parseFloat(style.borderLeftWidth)||0)+(parseFloat(style.borderRightWidth)||0);
+  }
+  function sizeMappingColumns(){
+   if(!t.isConnected||!measure)return;
+   const headers=[...t.querySelectorAll("thead th")],widths=headers.map(h=>widthFor(h,h.textContent));
+   for(const row of t.querySelectorAll("tbody tr"))[...row.cells].forEach((cell,i)=>{
+    const input=cell.querySelector("input"),button=cell.querySelector("button"),style=getComputedStyle(cell);
+    const content=input?widthFor(input,input.value||input.placeholder):button?widthFor(button,button.textContent):0;
+    widths[i]=Math.max(widths[i],content+(parseFloat(style.paddingLeft)||0)+(parseFloat(style.paddingRight)||0)+4);
+   });
+   const actual=widths.map((n,i)=>Math.max(i===4?38:90,n));
+   [...cols.children].forEach((col,i)=>col.style.width=actual[i]+"px");
+   t.style.width=actual.reduce((sum,n)=>sum+n,0)+"px";
+  }
+  const h=el("thead"),hr=el("tr");for(const label of ["Empower Account","Empower Description","Empower Category","MFP Category",""]){const th=el("th",label);th.scope="col";th.style.width="auto";th.style.whiteSpace="nowrap";hr.append(th);}h.append(hr);t.append(h);
   const tb=el("tbody");t.append(tb);
   const choices=[["","Unassigned"],...categoryItems.map(x=>[x.id,x.label,x.group])];
   for(const m of c.categoryMappings){
    const tr=el("tr");
    for(const [k,label] of [["account","Empower account"],["description","Empower description"],["category","Empower category"]]){
-    const td=el("td"),input=el("input");input.type="text";input.value=m[k];input.placeholder="Any";input.dataset.mappingField=k;input.setAttribute("aria-label",label);input.style.cssText="width:100%;min-width:0;box-sizing:border-box";input.oninput=()=>{m[k]=input.value;};td.append(input);tr.append(td);
+    const td=el("td"),input=el("input");input.type="text";input.value=m[k];input.placeholder="Any";input.dataset.mappingField=k;input.setAttribute("aria-label",label);input.style.cssText="width:100%;min-width:0;box-sizing:border-box";input.oninput=()=>{m[k]=input.value;};input.addEventListener("blur",sizeMappingColumns);td.append(input);tr.append(td);
    }
    const target=m.target,list=target&&!categoryItems.some(x=>x.id===target)?[...choices,[target,"Unavailable category — choose another"]]:choices;
-   const dest=categoryAutocomplete(list,target,"MFP Category",id=>{m.target=id;});
+   const dest=categoryAutocomplete(list,target,"MFP Category",id=>{m.target=id;sizeMappingColumns();});
    const right=el("td");right.append(dest);tr.append(right);
-   const remove=button("×",()=>{c.categoryMappings=c.categoryMappings.filter(x=>x!==m);tr.remove();});remove.title="Remove mapping";remove.setAttribute("aria-label","Remove mapping");remove.className="editor-secondary";const action=el("td");action.append(remove);tr.append(action);tb.append(tr);
+   const remove=button("×",()=>{c.categoryMappings=c.categoryMappings.filter(x=>x!==m);tr.remove();sizeMappingColumns();});remove.title="Remove mapping";remove.setAttribute("aria-label","Remove mapping");remove.className="editor-secondary";const action=el("td");action.append(remove);tr.append(action);tb.append(tr);
   }
-  wrapper.append(t);body.append(wrapper);
+  wrapper.append(t);body.append(wrapper);sizeMappingColumns();
   body.append(el("p","Rows without an MFP category are not saved. Transfers continue to use account destinations."));
  }
  function editRule(index){editExclusionRule(index==null?{}:c.rules[index],index!=null,rule=>{if(index==null)c.rules.push(rule);else c.rules[index]=rule;selectedRule=rule;draw();});}
@@ -349,7 +366,8 @@ function render(host){
  configure.disabled=working||!draftId;run.disabled=working||!raw.length;file.disabled=working||!!draftId||!draftKey;picker.setAttribute("aria-disabled",String(working));tabs.disabled=working||!previewReady;}
  function clearPreview(){activeColumnId=null;reviewRules=false;previewReady=false;preview=[];expectedConfig="";previewBaseline=null;selected.clear();if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();update();}
  function resetFile(message){manualTargets.clear();manualCategories.clear();raw=[];filename="";file.value="";pickerText.textContent="Choose File";clearPreview();status.textContent=message;}
- function draw(){if(!previewReady)return;activeColumnId=null;restoringGrid=true;if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();const data=preview.filter(x=>view==="Preview"||x.status===view||(view==="Needs category"&&x.status==="Ready"&&(!isTransfer(x)?!x.categoryId:!x.transferTargetId)));const resolveCategories=()=>{applyCategoryOverrides(preview,manualTargets,manualCategories);resolveTransferTargets(preview,selected,accounts,manualTargets,matchTransfers);assignOrdinaryCategories(preview,accounts,categories,categoryMappings,manualCategories,payeeHistory);};resolveCategories();
+ function needsCategory(x){return x.status==="Ready"&&(isTransfer(x)?!x.transferTargetId:!x.categoryId);}
+ function draw(){if(!previewReady)return;activeColumnId=null;restoringGrid=true;if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();const resolveCategories=()=>{applyCategoryOverrides(preview,manualTargets,manualCategories);resolveTransferTargets(preview,selected,accounts,manualTargets,matchTransfers);assignOrdinaryCategories(preview,accounts,categories,categoryMappings,manualCategories,payeeHistory);};resolveCategories();const data=preview.filter(x=>view==="Preview"||x.status===view||(view==="Needs category"&&x.status==="Ready"));
  if(!window.agGrid?.createGrid){restoringGrid=false;gridHost.append(el("p","AG Grid unavailable. Reload before importing."));update();return;}
  const col=(field,headerName,width)=>({field,headerName,width,minWidth:25,filter:true,sortable:true,resizable:true,cellClass:"mfp-preview-text",tooltipValueGetter:p=>p.value==null?"":field==="cents"?(p.value/100).toFixed(2):String(p.value)});
  function activatePreviewControl(p,selector){
@@ -378,7 +396,21 @@ function render(host){
   return b;
  }};
 
- const refreshTransfers=()=>{resolveCategories();saveDraft();grid?.refreshCells({columns:["transferPreview","reviewReason"],force:true});update();};
+ const refreshTransfers=()=>{
+  const a=grid;if(!a)return;
+  capturePosition();const saved=position;
+  resolveCategories();
+  if(view==="Needs category"){
+   restoringGrid=true;
+   try{a.onFilterChanged();}finally{restoringGrid=false;}
+   if(saved?.rowId&&!preview.some(x=>x.id===saved.rowId&&needsCategory(x))){
+    // The edited row is no longer in this view. Keep the same visible index.
+    restoringGrid=true;
+    requestAnimationFrame(()=>{if(disposed||grid!==a)return;try{restoreGridFocus(a,saved);}finally{restoringGrid=false;queuePosition();}});
+   }
+  }
+  saveDraft();a.refreshCells({columns:["transferPreview","reviewReason","categoryMappingRule"],force:true});update();
+ };
  function focusCategoryRow(id,api,attempt=0){
   if(disposed||grid!==api||!gridHost.isConnected||working)return;
   const node=api.getRowNode(String(id)),index=node?.rowIndex;
@@ -431,7 +463,7 @@ function render(host){
 
  layoutReady=false;
  function initialLayout(api){let saved=null;try{saved=JSON.parse(localStorage.getItem(layoutKey)||"null");}catch{}const state=Array.isArray(saved)?saved.filter(c=>c&&typeof c.colId==="string"&&Number.isFinite(c.width)&&c.width>0&&api.getColumn(c.colId)).map(c=>{const column=api.getColumn(c.colId),def=column.getColDef();return {colId:c.colId,width:boundedWidth(column,c.width)};}):[];if(state.length){if(!state.some(c=>c.colId==="categoryMappingRule")){const i=state.findIndex(c=>c.colId==="transferPreview");state.splice(i<0?state.length:i+1,0,{colId:"categoryMappingRule",width:38});}api.applyColumnState({state,applyOrder:true});}else defaultLayout(api);layoutReady=true;saveLayout(api);}
- grid=window.agGrid.createGrid(gridHost,{theme:"legacy",rowData:data,suppressColumnVirtualisation:true,enableCellTextSelection:true,ensureDomOrder:true,onCellFocused:p=>{if(p.column?.getColDef()?.resizable!==false&&p.column)activeColumnId=p.column.getColId();updateResizeButtons();queuePosition();if(restoringGrid||p.column?.getColId()!=="transferPreview"||p.rowIndex==null)return;const active=document.activeElement;if(!active?.matches?.(".ag-cell")||!gridHost.contains(active))return;active.querySelector("input[role=combobox]")?.focus({preventScroll:true});},getRowId:p=>p.data.id,getRowClass:p=>p.data.status==="Excluded"?"mfp-preview-excluded":p.data.status==="Duplicates"?"mfp-preview-duplicate":undefined,defaultColDef:{sortable:true,filter:true,resizable:true},columnDefs:[ruleCol,{headerName:"✓",colId:"include",width:48,minWidth:48,maxWidth:48,resizable:false,sortable:false,filter:false,suppressKeyboardEvent:p=>activatePreviewControl(p,"input[type=checkbox]"),cellRenderer:p=>{const c=el("input");c.type="checkbox";const ready=p.data.status==="Ready";c.disabled=!ready;c.checked=ready&&selected.has(p.data.id);c.setAttribute("aria-label",ready?"Include transaction":p.data.status==="Excluded"?"Excluded — skipped":"Duplicate — skipped");c.onchange=()=>{if(!ready)return;if(c.checked)selected.add(p.data.id);else selected.delete(p.data.id);selectionSnapshot=[...selected];refreshTransfers();};return c;}},col("date","Date",105),col("target","MFP Account",145),col("description","Description",200),{...col("cents","Amount",100),valueFormatter:p=>(p.value/100).toFixed(2)},col("category","Empower Category",150),col("reviewReason","Review / reason",220),transferCol,mappingCol,col("account","Empower Account",155),col("tags","Tags",125)],rowHeight:32,headerHeight:32,onFirstDataRendered:p=>{initialLayout(p.api);const a=p.api,saved=position;if(filterState)a.setFilterModel(filterState);if(sortState?.length)a.applyColumnState({state:sortState,defaultState:{sort:null},applyOrder:false});requestAnimationFrame(()=>requestAnimationFrame(()=>{if(disposed||grid!==a)return;if(restorePosition&&saved)restoreGridFocus(a,saved);restorePosition=false;restoringGrid=false;queuePosition();}));},onBodyScrollEnd:queuePosition,onFilterChanged:queuePosition,onSortChanged:queuePosition,onColumnResized:p=>{if(layoutReady&&p.finished)saveLayout(p.api);updateResizeButtons();},onColumnMoved:p=>{if(layoutReady&&p.finished!==false)saveLayout(p.api);}});update();}
+ grid=window.agGrid.createGrid(gridHost,{theme:"legacy",rowData:data,isExternalFilterPresent:()=>view==="Needs category",doesExternalFilterPass:p=>needsCategory(p.data),suppressColumnVirtualisation:true,enableCellTextSelection:true,ensureDomOrder:true,onCellFocused:p=>{if(p.column?.getColDef()?.resizable!==false&&p.column)activeColumnId=p.column.getColId();updateResizeButtons();queuePosition();if(restoringGrid||p.column?.getColId()!=="transferPreview"||p.rowIndex==null)return;const active=document.activeElement;if(!active?.matches?.(".ag-cell")||!gridHost.contains(active))return;active.querySelector("input[role=combobox]")?.focus({preventScroll:true});},getRowId:p=>p.data.id,getRowClass:p=>p.data.status==="Excluded"?"mfp-preview-excluded":p.data.status==="Duplicates"?"mfp-preview-duplicate":undefined,defaultColDef:{sortable:true,filter:true,resizable:true},columnDefs:[ruleCol,{headerName:"✓",colId:"include",width:48,minWidth:48,maxWidth:48,resizable:false,sortable:false,filter:false,suppressKeyboardEvent:p=>activatePreviewControl(p,"input[type=checkbox]"),cellRenderer:p=>{const c=el("input");c.type="checkbox";const ready=p.data.status==="Ready";c.disabled=!ready;c.checked=ready&&selected.has(p.data.id);c.setAttribute("aria-label",ready?"Include transaction":p.data.status==="Excluded"?"Excluded — skipped":"Duplicate — skipped");c.onchange=()=>{if(!ready)return;if(c.checked)selected.add(p.data.id);else selected.delete(p.data.id);selectionSnapshot=[...selected];refreshTransfers();};return c;}},col("date","Date",105),col("target","MFP Account",145),col("description","Description",200),{...col("cents","Amount",100),valueFormatter:p=>(p.value/100).toFixed(2)},col("category","Empower Category",150),col("reviewReason","Review / reason",220),transferCol,mappingCol,col("account","Empower Account",155),col("tags","Tags",125)],rowHeight:32,headerHeight:32,onFirstDataRendered:p=>{initialLayout(p.api);const a=p.api,saved=position;if(filterState)a.setFilterModel(filterState);if(sortState?.length)a.applyColumnState({state:sortState,defaultState:{sort:null},applyOrder:false});requestAnimationFrame(()=>requestAnimationFrame(()=>{if(disposed||grid!==a)return;if(restorePosition&&saved)restoreGridFocus(a,saved);restorePosition=false;restoringGrid=false;queuePosition();}));},onBodyScrollEnd:queuePosition,onFilterChanged:queuePosition,onSortChanged:queuePosition,onColumnResized:p=>{if(layoutReady&&p.finished)saveLayout(p.api);updateResizeButtons();},onColumnMoved:p=>{if(layoutReady&&p.finished!==false)saveLayout(p.api);}});update();}
   function transferReviewCount(){const byId=new Map(accounts.map(a=>[String(a.id),a]));return preview.filter(x=>selected.has(x.id)&&isTransfer(x)&&(!x.transferTargetId||!x.transferPairId||!selected.has(x.transferPairId)||Boolean(byId.get(String(x.accountId))?.onBudget??byId.get(String(x.accountId))?.on_budget)!==Boolean(byId.get(String(x.transferTargetId))?.onBudget??byId.get(String(x.transferTargetId))?.on_budget))).length;}
  async function commitSelected(){
   if(working||!previewReady||!selected.size||reviewRules||!previewBaseline)return;
