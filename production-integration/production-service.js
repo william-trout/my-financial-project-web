@@ -1,14 +1,15 @@
-import {DatabaseClient} from "./client.js?v=20261204-295";
-import {LocalCheckout} from "./checkout.js?v=20261204-295";
-import {AutoSync} from "./auto-sync.js?v=20261204-295";
+import {DatabaseClient} from "./client.js?v=20261204-296";
+import {LocalCheckout} from "./checkout.js?v=20261204-296";
+import {AutoSync} from "./auto-sync.js?v=20261204-296";
+import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261204-296";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient("./worker.js?v=20261204-295&slot=checkout");
-let queue=Promise.resolve(),busy=0,guards=0,active=false,ready=null,error="",progress="";
+const client=new DatabaseClient("./worker.js?v=20261204-296&slot=checkout");
+let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,active=false,ready=null,error="",progress="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
 async function rpc(method,...args){const {value,ms}=await client.request(method,...args);log(method+" · "+ms.toFixed(1)+" ms");return value;}
-const provider=new LocalCheckout(rpc,log);
+const background=new SnapshotSyncClient(log),provider=new LocalCheckout(rpc,log,background);
 function paintGuard(){const e=$("mfp-storage-guard");if(e){e.hidden=!guards;e.style.display=guards?"flex":"none";e.querySelector("strong").textContent=progress||"Checking database…";}}
 export function holdStorageGuard(){guards++;paintGuard();let done=false;return ()=>{if(!done){done=true;guards--;paintGuard();}};}
 for(const type of ["pointerdown","click","keydown","beforeinput","submit"])window.addEventListener(type,e=>{if(guards){e.preventDefault();e.stopImmediatePropagation();}},true);
@@ -16,11 +17,18 @@ function exclusive(fn,{guard=false}={}){
  busy++;const release=guard?holdStorageGuard():()=>{};const work=queue.then(fn);
  queue=work.catch(()=>{});return work.finally(()=>{busy--;release();render();sync.wake();});
 }
-const sync=new AutoSync({provider,revision:()=>client.revision,canRun:()=>active&&!busy&&!document.querySelector("dialog[open],.editor-overlay,.amount-calculator-overlay"),execute:fn=>exclusive(fn,{guard:true})});
+// The storage gate protects provider/journal transitions only. It never holds
+// the database request queue during a background check-in.
+async function storageTask(fn){
+ if(storageBusy)throw Error("A storage operation is already running.");
+ storageBusy=true;render();
+ try{return await fn();}finally{storageBusy=false;render();sync.wake();}
+}
+const sync=new AutoSync({provider,revision:()=>client.revision,canRun:()=>active&&!storageBusy&&!guards,execute:fn=>storageTask(async()=>{log("Automatic check-in started (background worker)");try{await fn();}catch(e){log("ERROR "+e.message);throw e;}})});
 client.addEventListener("progress",e=>{progress=e.detail.stage;log(progress);paintGuard();});
 client.addEventListener("log",e=>log(e.detail.message));
 client.addEventListener("revision",()=>sync.revisionChanged());
-client.addEventListener("closed",e=>{active=false;window.MFPRealData=false;error=e.detail;sync.close();render();});
+client.addEventListener("closed",e=>{active=false;window.MFPRealData=false;error=e.detail;sync.close();background.close(e.detail);render();});
 sync.addEventListener("state",render);
 window.addEventListener("online",()=>sync.wake({verify:true,retry:true}));
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)sync.wake({verify:true,retry:true});});
@@ -33,7 +41,7 @@ function render(){
  const diagnostics=$("integration-diagnostics");if(diagnostics)diagnostics.textContent=logs.join("\n");
  const st=provider.status(client.revision);
  for(const [id,disabled] of Object.entries({"integration-open":busy||active||st.hasJournal||!st.available,"integration-authorize":busy||!st.bound,"integration-checkin":busy||!st.bound||st.recovery,"integration-export":busy||!active,"integration-recover":busy||!st.bound,"integration-attach":busy||!st.recovery||!st.available,"integration-clear":busy||active||!st.hasJournal,"integration-verify":busy||!active})){
-  if($(id))$(id).disabled=!!disabled;
+  if($(id))$(id).disabled=!!disabled||storageBusy||sync.running;
  }
  if($("integration-attach"))$("integration-attach").hidden=!st.recovery;
  if($("integration-recovery-name"))$("integration-recovery-name").textContent=st.recovery?"Select "+st.recoveryName+" from Downloads before editing further.":"";
@@ -53,24 +61,24 @@ async function write(method,args,{refresh=true}={}){
 function download(bytes,name){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([bytes],{type:"application/vnd.sqlite3"}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);}
 function action(fn){return ()=>{error="";Promise.resolve().then(fn).catch(report).finally(render);};}
 function choose(recovery=false){return ()=>{
- if(busy)return;error="";
+ if(busy||storageBusy||sync.running)return;error="";
  let selected;try{selected=provider.pick();}catch(e){report(e);return;}
- exclusive(async()=>{const [handle]=await selected;if(!handle)return;if(recovery){if(await provider.attachRecovery(handle)){sync.manualSuccess();sync.setEnabled(true);}}else{const result=await provider.begin(handle);if(result){active=true;sync.contextChanged();sync.setEnabled(true);changed();}}},{guard:true}).catch(report);
+ storageTask(()=>exclusive(async()=>{const [handle]=await selected;if(!handle)return;if(recovery){if(await provider.attachRecovery(handle)){sync.manualSuccess();sync.setEnabled(true);}}else{const result=await provider.begin(handle);if(result){active=true;sync.contextChanged();sync.setEnabled(true);changed();}}},{guard:true})).catch(report);
 };}
 export function installPanel(){
  const host=$("accountContent");if(!host||$("pageTitle")?.textContent!=="Settings")return;
  if($("mfp-database-storage")){render();return;}
- const section=document.createElement("section");section.id="mfp-database-storage";section.className="panel";section.innerHTML='<h3>Database Storage</h3><p><strong>Integration v295 — test copy only.</strong> Select a separate exported schema 6 SQLite file. Do not select a file in use by the old test workspace or another device. Your production v278 database is not opened or migrated here.</p><p id="integration-storage-status"></p><div style="display:flex;flex-wrap:wrap;gap:8px"><button id="integration-open">Open test database</button><button id="integration-authorize">Grant write permission</button><button id="integration-checkin">Check in now</button><button id="integration-export">Export working copy</button><button id="integration-recover">Recover to new file — download</button><button id="integration-attach" hidden>Connect recovered file</button><button id="integration-clear">Clear failed open journal</button><button id="integration-verify">Verify database</button></div><p id="integration-recovery-name"></p><p>Automatic saving is enabled for connected test files. Keep the application open until saved. Conflicts stop external writes. OneDrive, encrypted backups and imports are not enabled in this build.</p><details><summary>Database diagnostics</summary><button id="integration-copy-log">Copy diagnostics</button><pre id="integration-diagnostics" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto"></pre></details>';
+ const section=document.createElement("section");section.id="mfp-database-storage";section.className="panel";section.innerHTML='<h3>Database Storage</h3><p><strong>Integration v296 — test copy only.</strong> Select a separate exported schema 6 SQLite file. Do not select a file in use by the old test workspace or another device. Your production v278 database is not opened or migrated here.</p><p id="integration-storage-status"></p><div style="display:flex;flex-wrap:wrap;gap:8px"><button id="integration-open">Open test database</button><button id="integration-authorize">Grant write permission</button><button id="integration-checkin">Check in now</button><button id="integration-export">Export working copy</button><button id="integration-recover">Recover to new file — download</button><button id="integration-attach" hidden>Connect recovered file</button><button id="integration-clear">Clear failed open journal</button><button id="integration-verify">Verify database</button></div><p id="integration-recovery-name"></p><p>Automatic saving is enabled for connected test files. Continue editing during saves; a separate worker verifies and writes the captured revision. Keep the application open until saved. Conflicts stop external writes. OneDrive, encrypted backups and imports are not enabled in this build.</p><details><summary>Database diagnostics</summary><button id="integration-copy-log">Copy diagnostics</button><pre id="integration-diagnostics" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto"></pre></details>';
  host.prepend(section);
  $("integration-open").onclick=choose();
  $("integration-attach").onclick=choose(true);
- $("integration-authorize").onclick=()=>{error="";provider.authorize().then(()=>{log("External write permission granted.");sync.wake({verify:true,retry:true});}).catch(report).finally(render);};
- $("integration-checkin").onclick=action(()=>exclusive(async()=>{try{await provider.checkIn();sync.manualSuccess();}catch(e){sync.manualFailure(e);throw e;}},{guard:true}));
+ $("integration-authorize").onclick=()=>{if(storageBusy||sync.running)return;error="";storageTask(()=>provider.authorize()).then(()=>{log("External write permission granted.");sync.wake({verify:true,retry:true});}).catch(report).finally(render);};
+ $("integration-checkin").onclick=action(()=>sync.runNow());
  $("integration-export").onclick=action(()=>exclusive(async()=>download(await rpc("exportCopy"),"MFP-integration-working-"+crypto.randomUUID().slice(0,8)+".sqlite"),{guard:true}));
- $("integration-recover").onclick=action(()=>exclusive(async()=>{const out=await provider.prepareRecovery();sync.setEnabled(false);download(out.bytes,out.name);},{guard:true}));
- $("integration-clear").onclick=action(()=>exclusive(()=>provider.clearFailedJournal(),{guard:true}));
+ $("integration-recover").onclick=action(()=>storageTask(()=>exclusive(async()=>{const out=await provider.prepareRecovery();sync.setEnabled(false);download(out.bytes,out.name);},{guard:true})));
+ $("integration-clear").onclick=action(()=>storageTask(()=>exclusive(()=>provider.clearFailedJournal(),{guard:true})));
  $("integration-verify").onclick=action(()=>exclusive(async()=>{const v=await rpc("verifyBudget"),links=await rpc("verifyTransactionLinks");log("Verification "+JSON.stringify({checks:v.checks,links}));alert(Object.values(v.checks).concat(Object.values(links)).every(x=>x===0)?"Database verification passed.":"Database verification failed. See diagnostics.");},{guard:true}));
- $("integration-copy-log").onclick=action(()=>navigator.clipboard.writeText("MFP integration v295\n"+logs.join("\n")));
+ $("integration-copy-log").onclick=action(()=>navigator.clipboard.writeText("MFP integration v296\n"+logs.join("\n")));
  render();
 }
 const reads=["loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];

@@ -2,7 +2,7 @@
  * must implement this contract, not expose arbitrary SQL to the UI. */
 export const SERVICE_VERSION=1;
 export const groups=Object.freeze({
- lifecycle:Object.freeze(["initializeStorage","importCopy","exportCopy","discardCopy","validateCheckoutFile","checkoutIdentity","checkoutImport","checkoutExport","checkoutRelease","simulatedExternalBytes"]),
+ lifecycle:Object.freeze(["initializeStorage","importCopy","exportCopy","discardCopy","validateCheckoutFile","checkoutIdentity","checkoutImport","checkoutExport","checkoutSnapshot","checkoutRelease","simulatedExternalBytes"]),
  read:Object.freeze(["loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","getTransactionForEdit","fullEditorRecord","loadCategoryCatalog","loadBudgetWindow","loadBudgetMonth","loadBudgetSummary","loadBudgetActivityTransactions","budgetTestWindow","captureConcurrency","historyInfo","historyList","historyDetails","verifyBudget","verifyTransactionLinks"]),
  write:Object.freeze(["maintainAccount","saveAccountOrder","reorderAccount","saveBudgetAssignment","saveBudgetOrder","saveBudgetCategory","clearHistory","copyBudgetForward","saveBudgetAllocation","maintainCatalog","reorderCatalog","saveFullTransaction","removeFullTransaction","changeTestStatus","editTestTransaction","ordinaryTransaction","deleteSelectedTransactions","changeSelectedTransactionCategory","moveSelectedTransactions","setSelectedTransactionStatus","saveOverspendingHandling","undo","redo"])
 });

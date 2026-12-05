@@ -2,7 +2,7 @@
  * Nothing relies on unload completing. OPFS commits are durable independently. */
 export class AutoSync extends EventTarget{
  constructor({provider,revision,canRun,execute,clock=()=>Date.now(),delay=4000,maxDelay=15000}){
-  super();Object.assign(this,{provider,revision,canRun,execute,clock,delay,maxDelay});this.enabled=false;this.running=false;this.timer=null;this.firstDirty=null;this.error=null;this.verified=false;this.closed=false;this.checkRequested=false;
+  super();Object.assign(this,{provider,revision,canRun,execute,clock,delay,maxDelay});this.enabled=false;this.running=false;this.timer=null;this.firstDirty=null;this.error=null;this.verified=false;this.closed=false;this.checkRequested=false;this.verifyGeneration=0;
  }
  state(){
   const s=this.provider.status(this.revision());
@@ -24,7 +24,7 @@ export class AutoSync extends EventTarget{
  close(){this.closed=true;this.cancel();}
  revisionChanged(){this.verified=false;this.notify();this.wake();}
  wake({verify=false,retry=false}={}){
-  if(this.closed)return;const s=this.provider.status(this.revision());if(verify){this.verified=false;this.checkRequested=true;}
+  if(this.closed)return;const s=this.provider.status(this.revision());if(verify){this.verified=false;this.checkRequested=true;this.verifyGeneration++;}
   if(retry)this.error=null;
   this.notify();if(!this.enabled||!s.bound||s.recovery||s.simulation||s.conflict||this.error||this.running)return;
   if(s.clean&&!this.checkRequested){this.firstDirty=null;return;}
@@ -33,14 +33,29 @@ export class AutoSync extends EventTarget{
   this.timer=setTimeout(()=>{this.timer=null;this.tick();},wait);
  }
  async tick(){
-  if(this.closed||!this.enabled||this.running||this.error)return;const s=this.provider.status(this.revision());
+  if(this.closed||!this.enabled||this.running||this.error)return;
+  const s=this.provider.status(this.revision());
   if(!s.bound||s.recovery||s.simulation||s.conflict||s.clean&&!this.checkRequested)return;
   if(!this.canRun()){this.timer=setTimeout(()=>{this.timer=null;this.tick();},1000);return;}
-  this.running=true;this.notify();try{
-   await this.execute(()=>this.provider.checkIn());this.verified=true;this.error=null;this.checkRequested=false;this.firstDirty=null;
-  }catch(e){this.error=e;this.verified=false;}
-  finally{this.running=false;this.notify();}
-  if(!this.error&&!this.provider.status(this.revision()).clean)this.wake();
+  try{await this.runSave();}catch{}
+ }
+ async runNow(){
+  if(this.closed||this.running||!this.canRun())throw Error("Database storage busy; try again.");
+  const s=this.provider.status(this.revision());
+  if(!s.bound||s.recovery)throw Error("Complete database connection or recovery first.");
+  this.error=null;this.cancel();return this.runSave();
+ }
+ async runSave(){
+  this.running=true;this.cancel();const generation=this.verifyGeneration;this.notify();
+  try{
+   await this.execute(()=>this.provider.checkIn());
+   this.error=null;this.checkRequested=this.verifyGeneration!==generation;
+   this.verified=!this.checkRequested;this.firstDirty=null;
+  }catch(e){this.error=e;this.verified=false;throw e;}
+  finally{
+   this.running=false;this.notify();
+   if(!this.error&&(!this.provider.status(this.revision()).clean||this.checkRequested))this.wake();
+  }
  }
  manualSuccess(){this.error=null;this.verified=true;this.checkRequested=false;this.firstDirty=null;this.cancel();this.notify();if(!this.provider.status(this.revision()).clean)this.wake();}
  manualFailure(e){this.error=e;this.verified=false;this.cancel();this.notify();}

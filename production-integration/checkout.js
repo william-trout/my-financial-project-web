@@ -29,7 +29,7 @@ async function replaceExternal(handle,bytes,expected){
 }
 async function permission(handle,request=false){const opts={mode:"readwrite"};if(await handle.queryPermission(opts)==="granted")return true;return request&&await handle.requestPermission(opts)==="granted";}
 export class LocalCheckout{
- constructor(rpc,log){this.rpc=rpc;this.log=log;this.record=null;this.identity={connected:false};this.available=typeof window.showOpenFilePicker==="function";}
+ constructor(rpc,log,background){this.rpc=rpc;this.log=log;this.background=background;this.record=null;this.identity={connected:false};this.available=typeof window.showOpenFilePicker==="function";}
  async load(){this.record=await store(null,true);this.identity=await this.rpc("checkoutIdentity");if(this.record&&!this.identity.connected&&this.record.phase==="releasing"){await store(null);this.record=null;}return this.status();}
  status(currentRevision){
   const r=this.record,i=this.identity,valid=!!(i.connected&&r&&r.id===i.id);
@@ -66,7 +66,7 @@ export class LocalCheckout{
  }
  async reconcile(){
   const r=this.record;if(!r||!this.identity.connected||this.identity.id!==r.id)throw Error("Checkout journal and working copy do not match. Export the working copy for recovery.");
-  const external=await snapshot(r.handle),disposition=pendingDisposition(r,external.fingerprint);
+  const external={fingerprint:this.background?await this.background.externalFingerprint(r.handle):(await snapshot(r.handle)).fingerprint},disposition=pendingDisposition(r,external.fingerprint);
   if(disposition==="conflict"){if(!r.conflict)await this.save({...r,conflict:true});throw externalConflict();}
   if(r.simulation)throw Error("A conflict test is awaiting restoration. Use Restore test file before check-in.");
   if(disposition==="completed"){
@@ -80,25 +80,27 @@ export class LocalCheckout{
   this.identity=await this.rpc("checkoutIdentity");
   await this.reconcile();
   let r=this.record;
+  if(r.recovery)throw Error("Complete recovery before saving.");
   if(r.lastCheckedRevision===this.identity.revision&&!r.pending){this.log("Already checked in; external hash verified.");return;}
-  const result=await this.rpc("checkoutExport",r.id,this.identity.revision),finger=await fingerprint(result.bytes);
-  // Save intended hash durably before touching the external file.
-  r={...r,pending:{fingerprint:finger,revision:result.revision},phase:"writing"};await this.save(r);
-  let writer;
+  if(!this.background)throw Error("Synchronization worker unavailable.");
+  let prepared;
   try{
-   if(!matches((await snapshot(r.handle)).fingerprint,r.baseline))throw externalConflict();
-   // Exclusive writable stream when supported; browsers may ignore this option.
-   writer=await r.handle.createWritable({keepExistingData:false,mode:"exclusive"});
-   await writer.write(result.bytes);
-   // The API stages writes until close. Recheck original file immediately
-   // before committing the staged bytes. No cross-process atomic CAS exists.
-   if(!matches((await snapshot(r.handle)).fingerprint,r.baseline))throw externalConflict();
-   await writer.close();writer=null;
-   const written=(await snapshot(r.handle)).fingerprint;
-   if(!matches(written,finger))throw Error("External read-back verification failed. OPFS working copy retained.");
+   // Capture whichever committed revision is current when the database worker
+   // reaches this request. Newer edits are permitted as soon as it responds.
+   const result=await this.rpc("checkoutSnapshot",r.id);
+   this.log("Snapshot captured · revision "+result.revision+"; editing may continue.");
+   prepared=await this.background.prepare(result.bytes,result.revision,r.id);
+   const finger=prepared.fingerprint;
+   // Durable intent precedes every external write. Do not label later edits saved.
+   r={...r,pending:{fingerprint:finger,revision:result.revision},phase:"writing"};await this.save(r);
+   const written=await this.background.write(r.handle,prepared.token,r.baseline,finger);
+   if(!matches(written,finger))throw Error("External read-back verification failed. Working copy retained.");
    await this.save({...r,baseline:finger,lastCheckedRevision:result.revision,pending:null,phase:"active",conflict:false});
-   this.log("Check-in verified by SHA-256 · "+finger.size+" bytes · "+finger.hash.slice(0,16)+"…");
-  }catch(e){if(writer)try{await writer.abort();}catch{}throw e;}
+   this.log("Check-in verified by SHA-256 · "+finger.size+" bytes · "+finger.hash.slice(0,16)+"… · revision "+result.revision);
+  }catch(e){
+   if(e.code==="MFP_EXTERNAL_CONFLICT"&&this.record&&!this.record.conflict)await this.save({...this.record,conflict:true});
+   throw e;
+  }finally{if(prepared)try{await this.background.discard(prepared.token);}catch{}}
  }
  async prepareRecovery(){
   const r=this.record;this.identity=await this.rpc("checkoutIdentity");
