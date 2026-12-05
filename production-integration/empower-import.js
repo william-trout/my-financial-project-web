@@ -232,34 +232,6 @@ function render(host){
  }
  // Capture before AG Grid and the autocomplete text input can handle word navigation.
  window.addEventListener("keydown",resizeFocusedColumn,true);
- function moveEditableRow(event){
-  if(event.defaultPrevented||working||!grid||event.ctrlKey||event.altKey||event.metaKey||event.shiftKey||event.isComposing||!["ArrowUp","ArrowDown"].includes(event.key))return;
-  const target=event.composedPath?.()[0]||event.target;
-  if(!gridHost.contains(target)||target?.getAttribute?.("aria-expanded")==="true")return;
-  const cell=target?.closest?.(".ag-cell[col-id]"),row=cell?.closest(".ag-row[row-index]");
-  if(!row)return;
-  const current=Number(row.getAttribute("row-index")),step=event.key==="ArrowDown"?1:-1;
-  if(!Number.isInteger(current))return;
-  let next=current+step;
-  for(;next>=0&&next<grid.getDisplayedRowCount();next+=step){if(grid.getDisplayedRowAtIndex(next)?.data?.status==="Ready")break;}
-  event.preventDefault();event.stopImmediatePropagation();
-  if(next<0||next>=grid.getDisplayedRowCount())return;
-  const id=grid.getDisplayedRowAtIndex(next)?.data?.id,api=grid;
-  if(target.matches?.("input[type=text]"))target.blur();
-  if(grid!==api||!gridHost.isConnected)return;
-  function focusNext(attempt=0){
-   if(grid!==api||!gridHost.isConnected||working)return;
-   const node=api.getRowNode(String(id)),index=node?.rowIndex;
-   if(index==null)return;
-   api.ensureColumnVisible("transferPreview");api.ensureIndexVisible(index);
-   const rowEl=[...gridHost.querySelectorAll(".ag-row[row-index]")].find(el=>Number(el.getAttribute("row-index"))===index&&el.querySelector('[col-id="transferPreview"] input'));
-   const input=rowEl?.querySelector('[col-id="transferPreview"] input');
-   if(input){api.setFocusedCell(index,"transferPreview");input.focus({preventScroll:true});}
-   else if(attempt<3)requestAnimationFrame(()=>focusNext(attempt+1));
-  }
-  focusNext();
- }
- window.addEventListener("keydown",moveEditableRow,true);
  gridHost.addEventListener("focusin",rememberColumn,true);
  gridHost.addEventListener("pointerdown",rememberColumn,true);
  const narrow=button("−",()=>adjustColumn(grid?.getColumn(activeColumnId),-12)),widen=button("+",()=>adjustColumn(grid?.getColumn(activeColumnId),12));
@@ -346,7 +318,7 @@ function render(host){
  // Prevent interaction during any reprocess, including configuration-triggered runs.
  const reprocessCore=reprocess;
  reprocess=async function(){const wasWorking=working;working=true;update();try{await reprocessCore();}finally{working=wasWorking;update();}};
- const observer=new MutationObserver(()=>{if(!gridHost.isConnected){grid?.destroy();observer.disconnect();resizeObserver?.disconnect();window.removeEventListener("keydown",resizeFocusedColumn,true);window.removeEventListener("keydown",moveEditableRow,true);window.removeEventListener("resize",scheduleGridHeight);window.visualViewport?.removeEventListener("resize",scheduleGridHeight);if(layoutFrame)cancelAnimationFrame(layoutFrame);generation++;}});observer.observe(document.getElementById("detail"),{childList:true,subtree:true});update();
+ const observer=new MutationObserver(()=>{if(!gridHost.isConnected){grid?.destroy();observer.disconnect();resizeObserver?.disconnect();window.removeEventListener("keydown",resizeFocusedColumn,true);window.removeEventListener("resize",scheduleGridHeight);window.visualViewport?.removeEventListener("resize",scheduleGridHeight);if(layoutFrame)cancelAnimationFrame(layoutFrame);generation++;}});observer.observe(document.getElementById("detail"),{childList:true,subtree:true});update();
 }
 window.MFPEmpowerImport={render,settings,parse,classify,pairs,resolveTransferTargets,categoryChoices,assignOrdinaryCategories,unmatchedAccounts,ruleMatches,needsRuleReview};
 })();
