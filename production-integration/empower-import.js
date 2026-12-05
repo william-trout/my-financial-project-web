@@ -187,20 +187,15 @@ function render(host){
  const status=el("p","Choose the Empower CSV export. No transactions are changed during preview.");status.setAttribute("role","status");
  const summary=el("p"),actions=el("div"),toolbar=el("div");summary.className="mfp-import-summary";actions.className="mfp-import-actions";toolbar.className="mfp-import-grid-tools";
  const stage=el("div");stage.className="mfp-import-preview-stage";stage.hidden=true;
- const tabs=options([["Preview","Preview — all rows"],["Ready","Ready only"],["Excluded","Excluded"],["Duplicates","Duplicates"]],view,"Preview status");tabs.onchange=()=>{view=tabs.value;draw();};
- const gridHost=el("div");gridHost.className="financial-grid ag-theme-quartz mfp-import-preview-grid";gridHost.style.height="max(180px,70dvh)";gridHost.setAttribute("aria-label","Import preview. Control Left or Right Arrow resizes the focused column.");
+ const tabs=options([["Preview","Preview"],["Ready","Ready only"],["Excluded","Excluded"],["Duplicates","Duplicates"]],view,"Preview status");tabs.onchange=()=>{view=tabs.value;draw();};
+ const gridHost=el("div");gridHost.className="financial-grid ag-theme-quartz mfp-import-preview-grid";gridHost.style.height="max(160px,75dvh)";gridHost.setAttribute("aria-label","Import preview. Control Left or Right Arrow resizes the focused column.");
  const configure=button("Configure",()=>configUI(raw,reprocess)),run=button("Reprocess",()=>reprocess()),doImport=button("Import 0",()=>commitSelected());
  doImport.title="Import selected ready transactions as one undo operation.";
- let copyValue=null;
- async function copyCell(value){if(value===null||working)return;try{await navigator.clipboard.writeText(value);status.textContent="Cell copied to clipboard.";}catch(err){status.textContent="Could not copy: "+err.message;}}
- const copy=button("Copy Cell",()=>copyCell(copyValue));
- copy.disabled=true;
  doImport.className="editor-primary";
- const all=button("Select all ready",()=>{preview.filter(x=>x.status==="Ready").forEach(x=>selected.add(x.id));draw();}),none=button("Deselect all",()=>{selected.clear();draw();});
  const layoutKey="mfp-empower-preview-column-layout-v1";
  let layoutReady=false,layoutFrame=0,activeColumnId=null;
  const maxPreviewWidth=250;
- function minimumWidth(column){return column.getColDef().minWidth??84;}
+ function minimumWidth(column){return column.getColDef().minWidth??25;}
  function boundedWidth(column,width){const def=column.getColDef();return def.resizable===false?def.width:Math.max(minimumWidth(column),Math.min(maxPreviewWidth,def.maxWidth??maxPreviewWidth,width));}
  function saveLayout(api){if(!layoutReady)return;try{localStorage.setItem(layoutKey,JSON.stringify(api.getColumnState().map(c=>({colId:c.colId,width:c.width}))));}catch{}}
  function defaultLayout(api){api.resetColumnState();api.autoSizeColumns?.((api.getColumns()||[]).filter(c=>c.getColDef().resizable!==false&&c.getColDef().field).map(c=>c.getColId()),false);}
@@ -237,6 +232,34 @@ function render(host){
  }
  // Capture before AG Grid and the autocomplete text input can handle word navigation.
  window.addEventListener("keydown",resizeFocusedColumn,true);
+ function moveEditableRow(event){
+  if(event.defaultPrevented||working||!grid||event.ctrlKey||event.altKey||event.metaKey||event.shiftKey||event.isComposing||!["ArrowUp","ArrowDown"].includes(event.key))return;
+  const target=event.composedPath?.()[0]||event.target;
+  if(!gridHost.contains(target)||target?.getAttribute?.("aria-expanded")==="true")return;
+  const cell=target?.closest?.(".ag-cell[col-id]"),row=cell?.closest(".ag-row[row-index]");
+  if(!row)return;
+  const current=Number(row.getAttribute("row-index")),step=event.key==="ArrowDown"?1:-1;
+  if(!Number.isInteger(current))return;
+  let next=current+step;
+  for(;next>=0&&next<grid.getDisplayedRowCount();next+=step){if(grid.getDisplayedRowAtIndex(next)?.data?.status==="Ready")break;}
+  event.preventDefault();event.stopImmediatePropagation();
+  if(next<0||next>=grid.getDisplayedRowCount())return;
+  const id=grid.getDisplayedRowAtIndex(next)?.data?.id,api=grid;
+  if(target.matches?.("input[type=text]"))target.blur();
+  if(grid!==api||!gridHost.isConnected)return;
+  function focusNext(attempt=0){
+   if(grid!==api||!gridHost.isConnected||working)return;
+   const node=api.getRowNode(String(id)),index=node?.rowIndex;
+   if(index==null)return;
+   api.ensureColumnVisible("transferPreview");api.ensureIndexVisible(index);
+   const rowEl=[...gridHost.querySelectorAll(".ag-row[row-index]")].find(el=>Number(el.getAttribute("row-index"))===index&&el.querySelector('[col-id="transferPreview"] input'));
+   const input=rowEl?.querySelector('[col-id="transferPreview"] input');
+   if(input){api.setFocusedCell(index,"transferPreview");input.focus({preventScroll:true});}
+   else if(attempt<3)requestAnimationFrame(()=>focusNext(attempt+1));
+  }
+  focusNext();
+ }
+ window.addEventListener("keydown",moveEditableRow,true);
  gridHost.addEventListener("focusin",rememberColumn,true);
  gridHost.addEventListener("pointerdown",rememberColumn,true);
  const narrow=button("−",()=>adjustColumn(grid?.getColumn(activeColumnId),-12)),widen=button("+",()=>adjustColumn(grid?.getColumn(activeColumnId),12));
@@ -249,19 +272,19 @@ function render(host){
   narrow.disabled=disabled||column.getActualWidth()<=minimumWidth(column);
   widen.disabled=disabled||column.getActualWidth()>=maxPreviewWidth;
  }
- function scheduleGridHeight(){if(layoutFrame)return;layoutFrame=requestAnimationFrame(()=>{layoutFrame=0;if(!gridHost.isConnected||!previewReady)return;const main=host.closest("main");const bottom=Math.min(window.innerHeight,window.visualViewport?.height??window.innerHeight,main?.getBoundingClientRect().bottom??window.innerHeight);const top=gridHost.getBoundingClientRect().top;const height=Math.max(180,Math.floor(bottom-top-10));const next=height+"px";if(gridHost.style.height!==next)gridHost.style.height=next;});}
+ function scheduleGridHeight(){if(layoutFrame)return;layoutFrame=requestAnimationFrame(()=>{layoutFrame=0;if(!gridHost.isConnected||!previewReady)return;const main=host.closest("main"),available=main?.clientHeight||window.innerHeight;const toolbarHeight=toolbar.getBoundingClientRect().height;const style=main?getComputedStyle(main):null;const inset=(parseFloat(style?.paddingTop)||0)+(parseFloat(style?.paddingBottom)||0)+6;const height=Math.max(160,Math.floor(available-toolbarHeight-inset));const next=height+"px";if(gridHost.style.height!==next)gridHost.style.height=next;});}
  const resizeObserver=typeof ResizeObserver==="function"?new ResizeObserver(scheduleGridHeight):null;
- resizeObserver?.observe(actions);resizeObserver?.observe(toolbar);resizeObserver?.observe(status);resizeObserver?.observe(summary);window.addEventListener("resize",scheduleGridHeight);window.visualViewport?.addEventListener("resize",scheduleGridHeight);
- actions.append(configure,run,doImport);toolbar.append(tabs,all,none,copy,narrow,widen,reset);stage.append(summary,actions,toolbar,gridHost);host.append(picker,status,stage);
+ resizeObserver?.observe(actions);resizeObserver?.observe(toolbar);resizeObserver?.observe(status);resizeObserver?.observe(summary);const main=host.closest("main");if(main)resizeObserver?.observe(main);window.addEventListener("resize",scheduleGridHeight);window.visualViewport?.addEventListener("resize",scheduleGridHeight);
+ actions.append(configure,run,doImport);toolbar.append(tabs,narrow,widen,reset);stage.append(summary,actions,toolbar,gridHost);host.append(picker,status,stage);
  function update(){const counts={};for(const x of preview)counts[x.status]=(counts[x.status]||0)+1;
  stage.hidden=!previewReady;summary.textContent="Read "+raw.length+" | Ready "+(counts.Ready||0)+" | Excluded "+(counts.Excluded||0)+" | Duplicates "+(counts.Duplicates||0)+" | Missing transfer targets "+preview.filter(x=>selected.has(x.id)&&isTransfer(x)&&!x.transferTargetId).length;
- const blocked=hasBlockedTransfers();if(blocked)summary.textContent+=" | Deselect unresolved or cross-budget transfers to import";doImport.title=blocked?"Deselect unresolved or cross-budget transfers before importing.":"Import selected ready transactions as one undo operation.";doImport.textContent="Import "+selected.size;doImport.disabled=working||!previewReady||!selected.size||reviewRules||blocked;copy.disabled=working||copyValue===null;reset.disabled=working||!grid;updateResizeButtons();scheduleGridHeight();
- configure.disabled=working||!previewReady;run.disabled=working||!previewReady;file.disabled=working;picker.setAttribute("aria-disabled",String(working));all.disabled=none.disabled=working||!counts.Ready;}
- function clearPreview(){activeColumnId=null;copyValue=null;reviewRules=false;previewReady=false;preview=[];expectedConfig="";previewBaseline=null;selected.clear();if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();update();}
+ const blocked=hasBlockedTransfers();if(blocked)summary.textContent+=" | Deselect unresolved or cross-budget transfers to import";doImport.title=blocked?"Deselect unresolved or cross-budget transfers before importing.":"Import selected ready transactions as one undo operation.";doImport.textContent="Import "+selected.size;doImport.disabled=working||!previewReady||!selected.size||reviewRules||blocked;reset.disabled=working||!grid;updateResizeButtons();scheduleGridHeight();
+ configure.disabled=working||!previewReady;run.disabled=working||!previewReady;file.disabled=working;picker.setAttribute("aria-disabled",String(working));tabs.disabled=working||!previewReady;}
+ function clearPreview(){activeColumnId=null;reviewRules=false;previewReady=false;preview=[];expectedConfig="";previewBaseline=null;selected.clear();if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();update();}
  function resetFile(message){manualTargets.clear();manualCategories.clear();raw=[];filename="";file.value="";pickerText.textContent="Choose File";clearPreview();status.textContent=message;}
- function draw(){if(!previewReady)return;activeColumnId=null;copyValue=null;if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();const data=preview.filter(x=>view==="Preview"||x.status===view);const resolveCategories=()=>{resolveTransferTargets(preview,selected,accounts,manualTargets,matchTransfers);assignOrdinaryCategories(preview,accounts,categories,categoryMappings,manualCategories);};resolveCategories();
+ function draw(){if(!previewReady)return;activeColumnId=null;if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();const data=preview.filter(x=>view==="Preview"||x.status===view);const resolveCategories=()=>{resolveTransferTargets(preview,selected,accounts,manualTargets,matchTransfers);assignOrdinaryCategories(preview,accounts,categories,categoryMappings,manualCategories);};resolveCategories();
  if(!window.agGrid?.createGrid){gridHost.append(el("p","AG Grid unavailable. Reload before importing."));update();return;}
- const col=(field,headerName,width)=>({field,headerName,width,minWidth:({date:100,cents:84,transferPreview:120,category:110,target:100,account:100,reviewReason:100,description:100,tags:84})[field]??84,maxWidth:maxPreviewWidth,filter:true,sortable:true,resizable:true,cellClass:"mfp-preview-text",tooltipValueGetter:p=>p.value==null?"":field==="cents"?(p.value/100).toFixed(2):String(p.value)});
+ const col=(field,headerName,width)=>({field,headerName,width,minWidth:25,maxWidth:maxPreviewWidth,filter:true,sortable:true,resizable:true,cellClass:"mfp-preview-text",tooltipValueGetter:p=>p.value==null?"":field==="cents"?(p.value/100).toFixed(2):String(p.value)});
  const ruleCol={headerName:"",colId:"excludeRule",width:38,minWidth:38,maxWidth:38,sortable:false,filter:false,resizable:false,cellRenderer:p=>{
   const x=p.data,b=button("",()=>{if(working||document.querySelector("dialog[open]"))return;
    editExclusionRule({account:x.account,description:x.description,category:x.category,tags:x.tags},false,async rule=>{
@@ -286,7 +309,7 @@ function render(host){
 
  layoutReady=false;
  function initialLayout(api){let saved=null;try{saved=JSON.parse(localStorage.getItem(layoutKey)||"null");}catch{}const state=Array.isArray(saved)?saved.filter(c=>c&&typeof c.colId==="string"&&Number.isFinite(c.width)&&c.width>0&&api.getColumn(c.colId)).map(c=>{const column=api.getColumn(c.colId),def=column.getColDef();return {colId:c.colId,width:boundedWidth(column,c.width)};}):[];if(state.length)api.applyColumnState({state,applyOrder:true});else defaultLayout(api);layoutReady=true;saveLayout(api);}
- grid=window.agGrid.createGrid(gridHost,{theme:"legacy",rowData:data,suppressColumnVirtualisation:true,enableCellTextSelection:true,ensureDomOrder:true,onCellFocused:p=>{if(p.column?.getColDef()?.resizable!==false&&p.column)activeColumnId=p.column.getColId();const field=p.column?.getColDef()?.field,row=p.rowIndex==null?null:p.api.getDisplayedRowAtIndex(p.rowIndex)?.data;copyValue=field&&row?String(field==="cents"?(row.cents/100).toFixed(2):row[field]??""):null;update();},onCellClicked:p=>{const field=p.colDef.field;if(p.event?.target?.closest?.("button,input,select"))return;copyValue=field?String(field==="cents"?(p.data.cents/100).toFixed(2):p.data[field]??""):null;update();void copyCell(copyValue);},getRowId:p=>p.data.id,getRowClass:p=>p.data.status==="Excluded"?"mfp-preview-excluded":p.data.status==="Duplicates"?"mfp-preview-duplicate":undefined,defaultColDef:{sortable:true,filter:true,resizable:true},columnDefs:[ruleCol,{headerName:"✓",colId:"include",width:48,minWidth:48,maxWidth:48,resizable:false,sortable:false,filter:false,cellRenderer:p=>{const c=el("input");c.type="checkbox";const ready=p.data.status==="Ready";c.disabled=!ready;c.checked=ready&&selected.has(p.data.id);c.setAttribute("aria-label",ready?"Include transaction":p.data.status==="Excluded"?"Excluded — skipped":"Duplicate — skipped");c.onchange=()=>{if(!ready)return;if(c.checked)selected.add(p.data.id);else selected.delete(p.data.id);refreshTransfers();};return c;}},col("date","Date",105),col("target","MFP Account",145),col("description","Description",200),{...col("cents","Amount",100),valueFormatter:p=>(p.value/100).toFixed(2)},col("category","Empower Category",150),col("reviewReason","Review / reason",220),transferCol,col("account","Empower Account",155),col("tags","Tags",125)],rowHeight:32,headerHeight:32,onFirstDataRendered:p=>initialLayout(p.api),onColumnResized:p=>{if(layoutReady&&p.finished)saveLayout(p.api);updateResizeButtons();},onColumnMoved:p=>{if(layoutReady&&p.finished!==false)saveLayout(p.api);}});update();}
+ grid=window.agGrid.createGrid(gridHost,{theme:"legacy",rowData:data,suppressColumnVirtualisation:true,enableCellTextSelection:true,ensureDomOrder:true,onCellFocused:p=>{if(p.column?.getColDef()?.resizable!==false&&p.column)activeColumnId=p.column.getColId();updateResizeButtons();},getRowId:p=>p.data.id,getRowClass:p=>p.data.status==="Excluded"?"mfp-preview-excluded":p.data.status==="Duplicates"?"mfp-preview-duplicate":undefined,defaultColDef:{sortable:true,filter:true,resizable:true},columnDefs:[ruleCol,{headerName:"✓",colId:"include",width:48,minWidth:48,maxWidth:48,resizable:false,sortable:false,filter:false,cellRenderer:p=>{const c=el("input");c.type="checkbox";const ready=p.data.status==="Ready";c.disabled=!ready;c.checked=ready&&selected.has(p.data.id);c.setAttribute("aria-label",ready?"Include transaction":p.data.status==="Excluded"?"Excluded — skipped":"Duplicate — skipped");c.onchange=()=>{if(!ready)return;if(c.checked)selected.add(p.data.id);else selected.delete(p.data.id);refreshTransfers();};return c;}},col("date","Date",105),col("target","MFP Account",145),col("description","Description",200),{...col("cents","Amount",100),valueFormatter:p=>(p.value/100).toFixed(2)},col("category","Empower Category",150),col("reviewReason","Review / reason",220),transferCol,col("account","Empower Account",155),col("tags","Tags",125)],rowHeight:32,headerHeight:32,onFirstDataRendered:p=>initialLayout(p.api),onColumnResized:p=>{if(layoutReady&&p.finished)saveLayout(p.api);updateResizeButtons();},onColumnMoved:p=>{if(layoutReady&&p.finished!==false)saveLayout(p.api);}});update();}
   function hasBlockedTransfers(){const byId=new Map(accounts.map(a=>[String(a.id),a]));return preview.some(x=>selected.has(x.id)&&isTransfer(x)&&(!x.transferTargetId||!x.transferPairId||!selected.has(x.transferPairId)||Boolean(byId.get(String(x.accountId))?.onBudget??byId.get(String(x.accountId))?.on_budget)!==Boolean(byId.get(String(x.transferTargetId))?.onBudget??byId.get(String(x.transferTargetId))?.on_budget)));}
  async function commitSelected(){
   if(working||!previewReady||!selected.size||reviewRules||hasBlockedTransfers()||!previewBaseline)return;
@@ -312,7 +335,7 @@ function render(host){
    const results=classify(raw,data);
    if(results.some(x=>x.status==="Unmapped"))throw Error("Unresolved account mapping. Select the file again.");
    accounts=data.accounts;categories=categoryChoices(data);categoryMappings=data.config.categoryMappings||[];preview=results;reviewRules=needsRuleReview(data.config);expectedConfig=JSON.stringify(data.config);previewBaseline=data._occ;matchTransfers=data.config.matchTransfers;
-   preview.filter(x=>x.status==="Ready").forEach(x=>selected.add(x.id));view="Preview";tabs.value=view;previewReady=true;
+   selected.clear();preview.filter(x=>x.status==="Ready").forEach(x=>selected.add(x.id));view="Preview";tabs.value=view;previewReady=true;
    status.textContent=filename+" — review and select transactions to import"+(reviewRules?" — Import blocked: edit or remove obsolete exclusion rules in Configure.":"");update();draw();
   }catch(e){if(current()){clearPreview();status.textContent=e.message;}}
  }
@@ -323,7 +346,7 @@ function render(host){
  // Prevent interaction during any reprocess, including configuration-triggered runs.
  const reprocessCore=reprocess;
  reprocess=async function(){const wasWorking=working;working=true;update();try{await reprocessCore();}finally{working=wasWorking;update();}};
- const observer=new MutationObserver(()=>{if(!gridHost.isConnected){grid?.destroy();observer.disconnect();resizeObserver?.disconnect();window.removeEventListener("keydown",resizeFocusedColumn,true);window.removeEventListener("resize",scheduleGridHeight);window.visualViewport?.removeEventListener("resize",scheduleGridHeight);if(layoutFrame)cancelAnimationFrame(layoutFrame);generation++;}});observer.observe(document.getElementById("detail"),{childList:true,subtree:true});update();
+ const observer=new MutationObserver(()=>{if(!gridHost.isConnected){grid?.destroy();observer.disconnect();resizeObserver?.disconnect();window.removeEventListener("keydown",resizeFocusedColumn,true);window.removeEventListener("keydown",moveEditableRow,true);window.removeEventListener("resize",scheduleGridHeight);window.visualViewport?.removeEventListener("resize",scheduleGridHeight);if(layoutFrame)cancelAnimationFrame(layoutFrame);generation++;}});observer.observe(document.getElementById("detail"),{childList:true,subtree:true});update();
 }
 window.MFPEmpowerImport={render,settings,parse,classify,pairs,resolveTransferTargets,categoryChoices,assignOrdinaryCategories,unmatchedAccounts,ruleMatches,needsRuleReview};
 })();

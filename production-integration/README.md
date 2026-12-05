@@ -113,3 +113,8 @@ Ctrl+Left/Right Arrow on a focused preview cell or header shrinks/grows its data
 ## v316 — reliable preview column width controls
 
 Capture Ctrl+Left/Right at window level before the grid or category input consumes the shortcut; explicitly identify the editable category column and use single-column state updates without reordering or changing focus. Width changes are exactly 12 pixels except at the existing minimum or the new 250-pixel maximum. The cap applies to drag, automatic sizing, reset and persisted layouts. Added −/+ grid buttons for touch resizing the last selected data column. No import or database changes.
+
+
+## v317 — compact import workspace and title collapse
+
+All resizable preview data columns now have a 25-pixel minimum and a 250-pixel maximum; the rule and checkbox columns keep fixed touch targets. Removed Copy Cell (including automatic clipboard writes), Select all ready and Deselect all. Every reprocess resets checked rows to Ready; duplicates and excluded rows stay unchecked, and individual toggles remain. Preview, minus, plus, Reset Grid are the only grid toolbar controls. The preview grid is sized to the main viewport minus the toolbar, so the outer page can scroll the file/import controls away; the toolbar is sticky. Up/Down navigates to the editable category of the previous/next displayed Ready row, skipping excluded/duplicates; open autocomplete suggestions retain arrow navigation. The application title and context bars can be collapsed using the header chevron and restored with a small fixed chevron. No database changes.
