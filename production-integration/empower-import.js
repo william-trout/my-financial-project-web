@@ -101,7 +101,7 @@ const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.
 const button=(text,fn)=>{const b=el("button",text);b.type="button";b.onclick=fn;return b;};
 function options(list,value,label="Choose option"){return window.MFPDropdown.create(list,value,{label,minWidth:320});}
 const field=(label,control)=>{const l=el("div");l.style.cssText="display:grid;gap:3px;min-width:0";control.setAttribute("aria-label",label);l.append(el("span",label),control);return l;};
-function modal(title){const d=el("dialog");d.className="mfp-import-dialog";d.style.cssText="width:min(94vw,780px);max-height:90dvh;overflow:auto;border:1px solid #91a8bd;border-radius:10px;padding:12px;box-sizing:border-box;color:#173852;background:white";d.append(el("h3",title));document.body.append(d);d.addEventListener("close",()=>d.remove(),{once:true});d.showModal();return d;}
+function modal(title,wide=false){const d=el("dialog");d.className="mfp-import-dialog";d.style.cssText="width:min(94vw,780px);max-height:90dvh;overflow:auto;border:1px solid #91a8bd;border-radius:10px;padding:12px;box-sizing:border-box;color:#173852;background:white";if(wide){d.style.width="calc(100vw - 8px)";d.style.maxWidth="calc(100vw - 8px)";d.style.padding="6px";d.style.margin="auto";}d.append(el("h3",title));document.body.append(d);d.addEventListener("close",()=>d.remove(),{once:true});d.showModal();return d;}
 // This is deliberately a focused mapping dialog, not the full settings editor.
 function resolveAccounts(raw,data,names,isCurrent=()=>true){return new Promise(resolve=>{
  const d=modal("Match Empower Accounts");d.classList.add("mfp-account-match-dialog");
@@ -162,8 +162,21 @@ function editExclusionRule(r,editing,onSave){
   const actions=el("div");actions.className="mfp-import-dialog-actions";actions.append(cancel,save);ed.append(note,fields,error,actions);return ed;
 }
 
+function categoryAutocomplete(choices,current,label,onChange,{placeholder="Unassigned",compact=false,required=false}={}){
+ const wrap=el("div");wrap.className="mfp-import-category-autocomplete";const input=el("input");input.type="text";input.setAttribute("aria-label",label);input.placeholder=placeholder;input.spellcheck=false;wrap.append(input);
+ const items=choices.filter(c=>c[0]).map(([id,name,group])=>({id:String(id),key:String(name),name:String(name),group:group||""}));
+ let value=String(current||""),shown=items.find(c=>c.id===value)?.key||"";
+ input.value=shown;input.title=shown;input.style.cssText=compact?"width:100%;max-width:100%;min-width:0;height:28px;font-size:12px;padding:1px 5px;box-sizing:border-box;text-overflow:ellipsis;border:1px solid #b9cbd8;border-radius:4px":"width:100%;max-width:100%;min-width:0;box-sizing:border-box";
+ const search=q=>{const text=norm(q);return items.filter(c=>!text||norm(c.key).includes(text)||norm(c.key.replace(/\s*[:→]\s*/g," ")).includes(text));};
+ function commit(id){id=String(id||"");if(id===value){input.value=shown;return;}value=id;shown=items.find(c=>c.id===id)?.key||"";input.value=shown;input.title=shown;onChange(id);}
+ window.TransactionEditor.attachAutocomplete(input,"import",[],()=>"",item=>commit(item.id),{search,floating:true});
+ input.addEventListener("focus",()=>input.select());
+ input.addEventListener("blur",()=>{const typed=norm(input.value),matches=items.filter(c=>norm(c.key)===typed);if(!typed)commit("");else if(matches.length===1)commit(matches[0].id);else input.value=shown;});
+ if(required&&!value){input.style.color="#a02828";input.style.fontWeight="600";}
+ return wrap;
+}
 function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().then(data=>{
- const d=modal("Transaction Import Configuration"),c=structuredClone(data.config);d.classList.add("mfp-import-config");
+ const d=modal("Transaction Import Configuration",true),c=structuredClone(data.config);d.classList.add("mfp-import-config");
  let busy=false,activeTab="accounts",selectedRule=null;c.categoryMappings=Array.isArray(c.categoryMappings)?c.categoryMappings:[];
  d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
  const status=el("p");status.setAttribute("role","status");const body=el("div");body.className="mfp-config-body";
@@ -207,8 +220,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
   for(const name of [...names.values()].sort((a,b)=>a.localeCompare(b))){
    const m=c.categoryMappings.find(x=>norm(x.source)===norm(name));const target=String(m?.target||"");
    const list=target&&!categoryItems.some(x=>x.id===target)?[...choices,[target,"Unavailable category — choose another"]]:choices;
-   const dest=options(list,target,"MFP Category for "+name);
-   dest.onchange=()=>{c.categoryMappings=c.categoryMappings.filter(x=>norm(x.source)!==norm(name));if(dest.value)c.categoryMappings.push({source:name,target:dest.value});};
+   const dest=categoryAutocomplete(list,target,"MFP Category for "+name,id=>{c.categoryMappings=c.categoryMappings.filter(x=>norm(x.source)!==norm(name));if(id)c.categoryMappings.push({source:name,target:id});});
    const tr=el("tr"),right=el("td");right.append(dest);tr.append(el("td",name),right);tb.append(tr);
   }
   body.append(el("p","Mappings are optional defaults. Leave a category unassigned to review it transaction by transaction. Transfers use account destinations, not category mappings."));
@@ -305,15 +317,10 @@ function render(host){
  }};
 
  const refreshTransfers=()=>{resolveCategories();grid?.refreshCells({columns:["transferPreview","reviewReason"],force:true});update();};
- const transferCol={...col("transferPreview","MFP Category",215),cellClass:"mfp-preview-transfer",cellRenderer:p=>{
+ const transferCol={...col("transferPreview","MFP Category",215),cellClass:"mfp-preview-transfer",suppressKeyboardEvent:p=>!!p.event.target?.closest?.(".mfp-import-category-autocomplete")&&p.event.key!=="Tab",cellRenderer:p=>{
   if(p.data.status!=="Ready")return "";
   const x=p.data,transfer=isTransfer(x),choices=transfer?[["","Automatic / choose target"],...window.MFPDropdown.accountItems(accounts.filter(a=>String(a.id)!==String(x.accountId))).map(([id,name,group])=>[id,"Transfer : "+name,group])]:[["","Unassigned"],...categories.map(c=>[c.id,c.label,c.group])];
-  const pick=options(choices,(transfer?x.transferTargetId:x.categoryId)??"","MFP Category for "+x.description);
-  pick.style.cssText="width:100%;max-width:100%;height:28px;min-width:0;font-size:12px;padding:1px 5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box";
-  pick.title=x.transferPreview+(x.transferTargetManual?" — manually selected":"");
-  if(transfer?!x.transferTargetId:(!x.categoryId&&x.reviewReason.includes("Needs category"))){pick.style.color="#a02828";pick.style.fontWeight="600";}
-  pick.onchange=()=>{if(transfer){if(pick.value)manualTargets.set(x.id,{sourceId:String(x.accountId),targetId:pick.value});else manualTargets.delete(x.id);}else manualCategories.set(x.id,{accountId:String(x.accountId),source:norm(x.category),categoryId:pick.value});refreshTransfers();};
-  return pick;
+  return categoryAutocomplete(choices,(transfer?x.transferTargetId:x.categoryId)??"","MFP Category for "+x.description,id=>{if(transfer){if(id)manualTargets.set(x.id,{sourceId:String(x.accountId),targetId:id});else manualTargets.delete(x.id);}else manualCategories.set(x.id,{accountId:String(x.accountId),source:norm(x.category),categoryId:id});refreshTransfers();},{placeholder:transfer?"Choose target account":"Unassigned",compact:true,required:transfer?!x.transferTargetId:(!x.categoryId&&x.reviewReason.includes("Needs category"))});
  }};
 
  const layoutKey="mfp-empower-preview-column-layout-v1";let layoutReady=false;

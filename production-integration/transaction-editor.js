@@ -1,14 +1,16 @@
 /* Shared transaction editor: used by account registers and the all-accounts Transactions page.
    Transaction editing uses the installed local SQLite database when available. */
 window.TransactionEditor=(()=>{
-function attachAutocomplete(input,kind,accounts=[],sourceAccount=()=>"",onPick=()=>{}){
+function attachAutocomplete(input,kind,accounts=[],sourceAccount=()=>"",onPick=()=>{},settings={}){
  const lookup=window.TransactionLookups;
  const wrap=input.closest(".clearable-input")?.parentElement||input.parentElement;wrap.classList.add("autocomplete-field");
  input.setAttribute("autocomplete","off");input.setAttribute("role","combobox");input.setAttribute("aria-autocomplete","list");
  const list=document.createElement("div");list.className="autocomplete-results";list.setAttribute("role","listbox");list.hidden=true;wrap.append(list);
- let active=-1; const listId="tx-options-"+Math.random().toString(36).slice(2);list.id=listId;input.setAttribute("aria-controls",listId);function hide(){list.hidden=true;active=-1;input.setAttribute("aria-expanded","false");input.removeAttribute("aria-activedescendant");}function highlight(i){const options=[...list.children];if(!options.length)return;active=(i+options.length)%options.length;options.forEach((o,j)=>{o.setAttribute("aria-selected",String(j===active));o.style.background=j===active?"#d5e7fa":"";});input.setAttribute("aria-activedescendant",options[active].id);options[active].scrollIntoView({block:"nearest"});}
+ const floating=!!settings.floating;if(floating&&typeof list.showPopover==="function")list.setAttribute("popover","manual");
+ function placeList(){if(!floating)return;const r=input.getBoundingClientRect(),vv=window.visualViewport,w=vv?.width||window.innerWidth,h=vv?.height||window.innerHeight,x=vv?.offsetLeft||0,y=vv?.offsetTop||0;const width=Math.min(Math.max(r.width,280),Math.max(80,w-8)),below=y+h-r.bottom-4,above=r.top-y-4,down=below>=Math.min(180,above);list.style.cssText="position:fixed;inset:auto;margin:0;z-index:3000;box-sizing:border-box;left:"+Math.max(x+4,Math.min(r.left,x+w-width-4))+"px;width:"+width+"px;max-height:"+Math.max(60,Math.min(230,down?below:above))+"px;"+(down?"top:"+r.bottom+"px":"bottom:"+(window.innerHeight-r.top)+"px");if(list.hasAttribute("popover")&&!list.matches(":popover-open"))list.showPopover();}
+ let active=-1; const listId="tx-options-"+Math.random().toString(36).slice(2);list.id=listId;input.setAttribute("aria-controls",listId);function hide(){if(floating&&list.hasAttribute("popover")&&list.matches(":popover-open"))list.hidePopover();list.hidden=true;active=-1;input.setAttribute("aria-expanded","false");input.removeAttribute("aria-activedescendant");}function highlight(i){const options=[...list.children];if(!options.length)return;active=(i+options.length)%options.length;options.forEach((o,j)=>{o.setAttribute("aria-selected",String(j===active));o.style.background=j===active?"#d5e7fa":"";});input.setAttribute("aria-activedescendant",options[active].id);options[active].scrollIntoView({block:"nearest"});}
  let picked=kind==="category"?lookup.findCategory(input.value)?.name||"":input.value;
- function matches(){if(kind==="category")return lookup.categoryMatches(input.value);
+ function matches(){if(settings.search)return settings.search(input.value);if(kind==="category")return lookup.categoryMatches(input.value);
  if(kind==="split"){
  const q=input.value.trim().toLocaleLowerCase();
  return [...lookup.categoryMatches(input.value),...accounts.filter(a=>a.name!==sourceAccount()&&(!q||a.name.toLocaleLowerCase().includes(q))).map(a=>({name:a.name,account:true}))];
@@ -19,12 +21,12 @@ function attachAutocomplete(input,kind,accounts=[],sourceAccount=()=>"",onPick=(
  function update(){
    const results=matches();active=-1;input.removeAttribute("aria-activedescendant");list.replaceChildren();
    for(const item of results){const option=document.createElement("button");option.type="button";option.tabIndex=-1;option.id=listId+"-"+list.children.length;option.className="autocomplete-option";option.setAttribute("role","option");option.textContent=kind==="payee"?(typeof item==="string"?item:"Transfer → "+item.name):kind==="split"?(item.account?"Transfer → "+item.name:item.key):item.key;option.addEventListener("pointerdown",e=>e.preventDefault());option.onclick=()=>choose(item);list.append(option);}
-   list.hidden=!results.length;input.setAttribute("aria-expanded",String(!list.hidden));
+   if(!results.length){hide();return;}list.hidden=false;placeList();input.setAttribute("aria-expanded","true");
  }
  input.addEventListener("input",()=>{picked="";update();});
  
  input.addEventListener("blur",hide);
- input.addEventListener("keydown",e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(e.key==="Escape"&&!list.hidden){e.preventDefault();e.stopPropagation();hide();}else if(e.key==="ArrowDown"||e.key==="ArrowUp"){if(!list.hidden){e.preventDefault();e.stopPropagation();highlight(active<0?(e.key==="ArrowDown"?0:list.children.length-1):active+(e.key==="ArrowDown"?1:-1));}}else if(e.key==="Enter"&&list.hidden){update();if(!list.hidden){e.preventDefault();e.stopPropagation();highlight(0);}}else if(e.key==="Enter"&&!list.hidden&&active>=0){e.preventDefault();e.stopPropagation();list.children[active]?.click();}else if(e.key==="Tab")hide();});
+ input.addEventListener("keydown",e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(e.key==="Escape"&&!list.hidden){e.preventDefault();e.stopPropagation();hide();}else if(e.key==="ArrowDown"||e.key==="ArrowUp"){if(floating&&list.hidden)update();if(!list.hidden){e.preventDefault();e.stopPropagation();highlight(active<0?(e.key==="ArrowDown"?0:list.children.length-1):active+(e.key==="ArrowDown"?1:-1));}}else if(e.key==="Enter"&&list.hidden){update();if(!list.hidden){e.preventDefault();e.stopPropagation();highlight(0);}}else if(e.key==="Enter"&&!list.hidden&&(active>=0||floating)){e.preventDefault();e.stopPropagation();list.children[active>=0?active:0]?.click();}else if(e.key==="Tab")hide();});
  return {valid:()=>kind!=="category"||!!lookup.findCategory(input.value),selected:()=>picked};
 }
 function makeClearable(input){if(input.dataset.clearable)return;input.dataset.clearable="true";const parent=input.parentNode;const wrap=document.createElement("span");wrap.className="clearable-input";parent.insertBefore(wrap,input);wrap.append(input);const button=document.createElement("button");button.type="button";button.className="clear-input-button";button.tabIndex=-1;button.textContent="×";button.setAttribute("aria-label","Clear "+(input.getAttribute("aria-label")||input.placeholder||"field"));wrap.append(button);const update=()=>{button.hidden=!input.value;};button.addEventListener("pointerdown",e=>e.preventDefault());button.onclick=()=>{input.value="";input.focus();input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));update();};input.addEventListener("input",update);input.addEventListener("change",update);update();}
@@ -254,5 +256,5 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
  overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay,()=>{overlay.removeEventListener("keydown",onKey);restoreFocus();onCancel?.();});overlay.addEventListener("keydown",onKey);
  payee.focus();
 }
-return {open,openAmountCalculator,bindAmountCalculator,amountOperator,attachAmountCalculator(input){makeClearable(input);addAmountCalculator(input);}};
+return {open,openAmountCalculator,bindAmountCalculator,amountOperator,attachAutocomplete,attachAmountCalculator(input){makeClearable(input);addAmountCalculator(input);}};
 })();

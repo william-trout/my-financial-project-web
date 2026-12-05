@@ -83,3 +83,8 @@ The default preview displays all source rows, including exclusions. Duplicate ro
 ## v310 — persistent preview columns and category matching
 
 Empower category mappings are stored alongside account mappings and exclusion rules in the existing configuration JSON. The category-matching tab allows optional mappings; individual ready rows can override their suggested category without changing the saved mapping. The MFP Category column also displays existing transfer-destination selectors. Preview columns use stable IDs and browser-local saved widths/order, with initial autosizing only when no saved layout exists. No database schema changes or transaction writes.
+
+
+## v311 — shared category autocomplete and wide import configuration
+
+Preview and category matching use the same autocomplete engine as the transaction editor, with ID-backed category/account suggestions and viewport-positioned popovers so lists can escape clipped grid cells. Typed text is only committed when it identifies a valid choice or is cleared. The configuration dialog occupies the viewport width minus eight pixels, with six-pixel internal padding and full-width tabs and tables. No database or schema changes.
