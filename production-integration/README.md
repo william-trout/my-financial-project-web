@@ -33,3 +33,8 @@ The All Transactions SQL search uses a checkbox dropdown with On-Budget, Off-Bud
 ## v300 — instant account reorder
 
 Ctrl+Up/Down updates the existing account grid immediately, and drag reorder updates the in-memory account sequence too. Each reorder is queued as a worker transaction with its own undo history; the service notifies history without a full metadata refresh. The worker reads only accounts and saved ordering for this operation. External check-in remains asynchronous. Failed writes reload committed metadata after queued operations settle. No schema changes.
+
+
+## v301 — quiet saving and permission handling
+
+Split Add and Recalculate Total share a row. Normal local commits, pending external saves and successful check-ins no longer occupy the application header; detailed status remains in Database Storage. Existing file permissions are queried at startup; the file picker and first eligible user gesture request access when needed. Manual Check In requests access directly. A blocked dirty external save remains visible with an access button; local OPFS data is retained. Browser permission prompts cannot be bypassed. No database schema changes.

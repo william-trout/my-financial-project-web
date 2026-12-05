@@ -28,6 +28,7 @@ async function replaceExternal(handle,bytes,expected){
  try{await stream.write(bytes);if(!matches((await snapshot(handle)).fingerprint,expected))throw externalConflict();await stream.close();stream=null;}finally{if(stream)try{await stream.abort();}catch{}}
 }
 async function permission(handle,request=false){const opts={mode:"readwrite"};if(await handle.queryPermission(opts)==="granted")return true;return request&&await handle.requestPermission(opts)==="granted";}
+const permissionRequired=()=>Object.assign(Error("External file access required — allow read/write access to resume automatic saving."),{code:"MFP_EXTERNAL_PERMISSION"});
 export class LocalCheckout{
  constructor(rpc,log,background){this.rpc=rpc;this.log=log;this.background=background;this.record=null;this.identity={connected:false};this.available=typeof window.showOpenFilePicker==="function";}
  async load(){this.record=await store(null,true);this.identity=await this.rpc("checkoutIdentity");if(this.record&&!this.identity.connected&&this.record.phase==="releasing"){await store(null);this.record=null;}return this.status();}
@@ -58,7 +59,8 @@ export class LocalCheckout{
    throw e;
   }
  }
- async authorize(){const r=this.record;if(!r?.handle)throw Error("No external file handle is stored.");if(await r.handle.requestPermission({mode:"readwrite"})!=="granted")throw Error("Write permission was not granted. Working copy is safe.");return true;}
+ async permissionState(){return this.record?.handle?await this.record.handle.queryPermission({mode:"readwrite"}):"unbound";}
+ async authorize(){const r=this.record;if(!r?.handle)throw Error("No external file handle is stored.");if(await r.handle.requestPermission({mode:"readwrite"})!=="granted")throw permissionRequired();return true;}
  async reconnect(handle){
   const r=this.record;if(!r?.handle)throw Error("No checkout journal.");
   if(!await r.handle.isSameEntry(handle))throw Error("Select the exact same external test file. The selected file is different.");
@@ -76,7 +78,7 @@ export class LocalCheckout{
   return external.fingerprint;
  }
  async checkIn(){
-  if(!this.record?.handle||!await permission(this.record.handle))throw Error("Grant write permission before checking in.");
+  if(!this.record?.handle||!await permission(this.record.handle))throw permissionRequired();
   this.identity=await this.rpc("checkoutIdentity");
   await this.reconcile();
   let r=this.record;
@@ -99,6 +101,7 @@ export class LocalCheckout{
    this.log("Check-in verified by SHA-256 · "+finger.size+" bytes · "+finger.hash.slice(0,16)+"… · revision "+result.revision);
   }catch(e){
    if(e.code==="MFP_EXTERNAL_CONFLICT"&&this.record&&!this.record.conflict)await this.save({...this.record,conflict:true});
+   if(e.name==="NotAllowedError"||e.name==="SecurityError")throw permissionRequired();
    throw e;
   }finally{if(prepared)try{await this.background.discard(prepared.token);}catch{}}
  }

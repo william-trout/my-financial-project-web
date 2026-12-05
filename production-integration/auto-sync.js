@@ -13,6 +13,7 @@ export class AutoSync extends EventTarget{
   if(this.error?.code==="MFP_EXTERNAL_MISSING")return {kind:"warning",text:"External file missing — working database retained. Recover to new file."};
   if(s.simulation||s.conflict||this.error?.code==="MFP_EXTERNAL_CONFLICT")return {kind:"conflict",text:"Database conflict — both versions retained"};
   if(this.running)return {kind:"saving",text:"Saving to external database…"};
+  if(this.error?.code==="MFP_EXTERNAL_PERMISSION")return s.clean?{kind:"pending",text:"External verification awaiting file permission"}:{kind:"warning",text:"External save paused — allow file access. Changes retained locally."};
   if(this.error)return {kind:"warning",text:"Saved locally — "+this.error.message};
   if(s.clean&&this.verified)return {kind:"saved",text:"All changes saved to "+s.name};
   if(s.clean)return {kind:"pending",text:"Last check-in recorded — external verification pending"};
