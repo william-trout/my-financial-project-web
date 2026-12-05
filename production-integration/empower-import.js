@@ -43,11 +43,18 @@ function needsRuleReview(config){return config.rules.some(r=>legacyRule(r)||!has
 function ruleReason(r){return "Rule: "+[r.account,r.description,r.category,r.tags?"Tag: "+r.tags:""].filter(Boolean).join(" / ");}
 const isTransfer=x=>/^(transfers?|credit card payments?)$/i.test(String(x.category||"").trim());
 function categoryChoices(data){
- const groups=new Map((data.groups||[]).map(g=>[String(g.id),g]));
- return (data.categories||[]).filter(c=>{
-  if(["Category/__ImmediateIncome__","Category/__DeferredIncome__"].includes(String(c.id)))return true;
-  const g=groups.get(String(c.groupId));return !!g&&!c.hidden&&!g.hidden&&!/^(?:MasterCategory\/__(?:Internal|Hidden)__)$/.test(String(g.id))&&!/^__internal__$/i.test(g.name||"")&&String(c.id)!=="Category/__Split__";
- }).map(c=>{const g=groups.get(String(c.groupId)),income=String(c.id)==="Category/__ImmediateIncome__"?"Income Available This Month":String(c.id)==="Category/__DeferredIncome__"?"Income Available Next Month":null;return {id:String(c.id),name:income||c.name,group:income?"Income":g?.name||c.group||"",label:income||[g?.name||c.group,c.name].filter(Boolean).join(" → ")};});
+ // These are logical income buckets, not necessarily rows in the category catalog.
+ // Use the same canonical IDs and display names as the transaction editor/worker.
+ const income=[
+  {id:"Category/__ImmediateIncome__",name:"Income Available This Month",group:"Income",label:"Income Available This Month"},
+  {id:"Category/__DeferredIncome__",name:"Income Available Next Month",group:"Income",label:"Income Available Next Month"}
+ ];
+ const builtIn=new Set(income.map(c=>c.id)),groups=new Map((data.groups||[]).map(g=>[String(g.id),g]));
+ const ordinary=(data.categories||[]).filter(c=>{
+  const id=String(c.id),g=groups.get(String(c.groupId));
+  return !builtIn.has(id)&&!!g&&!c.hidden&&!g.hidden&&!/^(?:MasterCategory\/__(?:Internal|Hidden)__)$/.test(String(g.id))&&!/^__internal__$/i.test(g.name||"")&&id!=="Category/__Split__";
+ }).map(c=>{const g=groups.get(String(c.groupId));return {id:String(c.id),name:c.name,group:g?.name||c.group||"",label:[g?.name||c.group,c.name].filter(Boolean).join(" → ")};});
+ return [...income,...ordinary];
 }
 function assignOrdinaryCategories(rows,accounts,choices,mappings,overrides=new Map()){
  const byId=new Map(choices.map(c=>[c.id,c])),bySource=new Map((mappings||[]).map(m=>[norm(m.source),String(m.target)])),accountById=new Map(accounts.map(a=>[String(a.id),a]));
@@ -167,7 +174,7 @@ function categoryAutocomplete(choices,current,label,onChange,{placeholder="Unass
  const items=choices.filter(c=>c[0]).map(([id,name,group])=>({id:String(id),key:String(name),name:String(name),group:group||""}));
  let value=String(current||""),shown=items.find(c=>c.id===value)?.key||"";
  input.value=shown;input.title=shown;input.style.cssText=compact?"width:100%;max-width:100%;min-width:0;height:28px;font-size:12px;padding:1px 5px;box-sizing:border-box;text-overflow:ellipsis;border:1px solid #b9cbd8;border-radius:4px":"width:100%;max-width:100%;min-width:0;box-sizing:border-box";
- const search=q=>{const text=norm(q);return items.filter(c=>!text||norm(c.key).includes(text)||norm(c.key.replace(/\s*[:→]\s*/g," ")).includes(text));};
+ const search=q=>{const text=norm(q),words=text.split(" ").filter(Boolean);return items.filter(c=>!text||norm(c.key).includes(text)||norm(c.key.replace(/\s*[:→]\s*/g," ")).includes(text)||words.every(w=>norm(c.key).includes(w)));};
  function commit(id){id=String(id||"");if(id===value){input.value=shown;return;}value=id;shown=items.find(c=>c.id===id)?.key||"";input.value=shown;input.title=shown;onChange(id);}
  window.TransactionEditor.attachAutocomplete(input,"import",[],()=>"",item=>commit(item.id),{search,floating:true});
  input.addEventListener("focus",()=>input.select());

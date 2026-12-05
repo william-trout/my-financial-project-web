@@ -93,3 +93,8 @@ Preview and category matching use the same autocomplete engine as the transactio
 ## v312 — restore category handles and sequential bulk edit
 
 Force category cell refresh after catalog updates, including unhiding. Account registers and All Transactions share a Bulk Edit action for checked transactions; the queue is ordered by the current grid, with any selected out-of-filter IDs appended. Save/delete/skip advances to the next selected transaction; Ctrl+Escape or Stop Bulk Edit ends the queue, leaving unfinished selections checked. Each save retains its ordinary independent undo entry. Modal history and database refresh settle before the next editor opens. Conflicts stop the sequence rather than silently editing stale data. No schema changes.
+
+
+## v313 — income categories in Empower import
+
+Always include the two built-in income buckets in import category matching and preview autocomplete, even when they have no physical row in the category catalog. Use the canonical IDs Category/__ImmediateIncome__ and Category/__DeferredIncome__, suppress duplicate catalog entries for those IDs, and allow token matching such as 'income this month'. No transaction writes or schema changes.
