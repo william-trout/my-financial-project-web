@@ -1,11 +1,11 @@
-import {DatabaseClient} from "./client.js?v=20261205-321";
+import {DatabaseClient} from "./client.js?v=20261205-324";
 import {LocalCheckout} from "./checkout.js?v=20261204-302";
 import {AutoSync} from "./auto-sync.js?v=20261204-301";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261204-296";
 import {backupSettings} from "./backup-settings.js?v=20261204-304";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient("./worker.js?v=20261205-321&slot=checkout");
+const client=new DatabaseClient("./worker.js?v=20261205-324&slot=checkout");
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionAttempted=false,permissionBusy=false;
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}

@@ -97,7 +97,7 @@ function classify(raw,data){const c=data.config,accountMap=new Map(c.accounts.ma
  if(near.has(shortKey(r.accountId,x.date,x.cents)))return done("Duplicates","Existing account/date/amount (payee may differ)");
  if(!isTransfer(r)&&!r.categoryId&&(a.onBudget??a.on_budget))r.reason+=(r.reason?"; ":"")+"Needs category";
  return r;});const choices=categoryChoices(data);assignOrdinaryCategories(mapped,data.accounts,choices,c.categoryMappings,new Map(),historicalCategories(data,choices));return mapped;}
-function pairs(selected,enabled,manual=new Map()){const map=new Map();if(!enabled)return map;const t=selected.filter(isTransfer);const wanted=x=>manual.get(x.id)?.targetId;const matches=x=>t.filter(y=>x!==y&&x.accountId!==y.accountId&&x.date===y.date&&x.cents!==0&&x.cents===-y.cents&&(!wanted(x)||wanted(x)===String(y.accountId))&&(!wanted(y)||wanted(y)===String(x.accountId)));
+function pairs(selected,enabled,manual=new Map()){const map=new Map();const t=selected.filter(x=>isTransfer(x)&&(enabled||manual.has(x.id)));const wanted=x=>manual.get(x.id)?.targetId;const matches=x=>t.filter(y=>x!==y&&x.accountId!==y.accountId&&x.date===y.date&&x.cents!==0&&x.cents===-y.cents&&(!wanted(x)||wanted(x)===String(y.accountId))&&(!wanted(y)||wanted(y)===String(x.accountId)));
  for(const x of t){const m=matches(x);if(m.length===1&&matches(m[0]).length===1)map.set(x.id,m[0]);}return map;}
 function resolveTransferTargets(rows,selected,accounts,manual,enabled){
  const byId=new Map(accounts.map(a=>[String(a.id),a]));
@@ -112,8 +112,8 @@ function resolveTransferTargets(rows,selected,accounts,manual,enabled){
   x.transferPreview=target?"Transfer : "+target.name+(other?" (paired)":""):"Choose target account";
   const notes=[x.reason];
   if(!target)notes.push("Needs transfer target — import for review");
-  else if(!other)notes.push("No matching CSV counterpart — import for review");
-  if(other&&target&&source&&Boolean(source.onBudget??source.on_budget)!==Boolean(target.onBudget??target.on_budget))notes.push("Needs budget category — import for review");
+  else if(!other)notes.push("Link existing counterpart or create transfer side");
+  if(target&&source&&Boolean(source.onBudget??source.on_budget)!==Boolean(target.onBudget??target.on_budget))notes.push("Needs budget category — import for review");
   x.reviewReason=notes.filter(Boolean).join("; ");
  }
  return rows;
@@ -146,20 +146,37 @@ function validateEmpowerPlan(core,raw,data,selection){
  core.applyCategoryOverrides(fresh,manualTargets,manualCategories);
  core.resolveTransferTargets(fresh,selected,data.accounts,manualTargets,data.config.matchTransfers);
  core.assignOrdinaryCategories(fresh,data.accounts,choices,data.config.categoryMappings,manualCategories,core.historicalCategories(data,choices));
- const selectedRows=fresh.filter(r=>selected.has(r.id));
+ const selectedRows=fresh.filter(r=>selected.has(r.id)),claimedExisting=new Set(),claimedNew=new Set();
+ // Every explicit destination must become a real reciprocal transfer, even if
+ // the opposite posting was excluded, deduplicated, or not in this CSV.
  for(const r of selectedRows){
   if(!core.isTransfer(r))continue;
   const other=byId.get(r.transferPairId),a=accounts.get(String(r.accountId)),b=accounts.get(String(r.transferTargetId));
-  if(other){
-   if(!selected.has(other.id)||other.transferPairId!==r.id||!b||String(other.accountId)!==String(r.transferTargetId)||r.cents===0||r.cents!==-other.cents)throw Error("Transfer pair changed; reprocess the preview.");
-   if(Boolean(a.onBudget??a.on_budget)!==Boolean(b.onBudget??b.on_budget)&&(a.onBudget??a.on_budget))r.importReviewNote="Empower import: choose the budget category for this linked transfer to/from "+b.name+".";
-  }else{
-   // Preserve exactly the selected CSV row. Do not manufacture an opposite posting
-   // or edit an existing duplicate. The intended transfer remains visible for review.
-   r.pendingTransferLabel=b?"Transfer : "+b.name:"Transfer (destination not selected)";
-   r.importReviewNote="Empower import: "+r.pendingTransferLabel+". No matching selected counterpart was imported. Review the destination account before linking; do not create a duplicate posting.";
-   r.transferTargetId=null;r.transferPairId=null;r.categoryId=null;
+  if(!b){
+   // Empower called it a transfer but the user has not selected a destination.
+   r.pendingTransferLabel="Transfer (destination not selected)";
+   r.importReviewNote="Empower import: choose the transfer destination during review.";
+   r.transferTargetId=null;r.transferPairId=null;r.categoryId=null;continue;
   }
+  if(r.cents===0)throw Error("Zero-amount transfer: "+r.description+". Choose a regular category or deselect it.");
+  const cross=Boolean(a.onBudget??a.on_budget)!==Boolean(b.onBudget??b.on_budget);
+  if(other){
+   if(!selected.has(other.id)||other.transferPairId!==r.id||String(other.accountId)!==String(r.transferTargetId)||r.cents!==-other.cents)throw Error("Transfer pair changed; reprocess the preview.");
+  }else{
+   const candidates=selectedRows.filter(t=>t.id!==r.id&&String(t.accountId)===String(b.id)&&t.date===r.date&&t.cents===-r.cents);
+   if(candidates.length)throw Error("The selected opposite posting for "+r.description+" ("+b.name+") has a conflicting category or ambiguous transfer match. Choose reciprocal transfer categories before importing.");
+   const existing=(data.tx||[]).filter(t=>String(t.account)===String(b.id)&&t.date===r.date&&Math.round(Number(t.amount)*100)===-r.cents);
+   if(existing.length>1)throw Error("Multiple existing counterparts for "+r.description+" in "+b.name+". Resolve the ambiguity before importing.");
+   if(existing.length){
+    const t=existing[0],id=String(t.id);
+    if(t.target_account_id||t.transfer_transaction_id||t.is_split||t.is_split_counterpart||claimedExisting.has(id))throw Error("The existing counterpart for "+r.description+" in "+b.name+" is already linked, split or reserved. Review it before importing.");
+    claimedExisting.add(id);r.existingTransferId=id;r.existingTransferCategoryId=t.category_id??null;
+   }else{
+    const k=JSON.stringify([String(b.id),r.date,-r.cents]);if(claimedNew.has(k))throw Error("Ambiguous generated counterpart in "+b.name+". Review the transfer selections.");claimedNew.add(k);r.createTransferCounterpart=true;
+   }
+  }
+  if(cross&&(a.onBudget??a.on_budget))r.importReviewNote="Empower import: choose the budget category for this linked transfer to/from "+b.name+".";
+  if(cross&&!(a.onBudget??a.on_budget)&&(r.createTransferCounterpart||(r.existingTransferId&&!r.existingTransferCategoryId)))r.counterpartReviewNote="Empower import: choose the budget category for this linked transfer to/from "+a.name+".";
  }
  return selectedRows;
 }

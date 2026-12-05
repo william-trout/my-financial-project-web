@@ -1,6 +1,6 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261204-296";
 import {createDispatcher} from "./service-contract.js?v=20261205-319";
-import "./empower-preview-core.js?v=20261205-321";
+import "./empower-preview-core.js?v=20261205-324";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
@@ -817,11 +817,19 @@ const budgetCategory=()=>{
 };
 const categoryId=budgetCategory();
 const name=String(next.payee||"").trim();let transferPayee=q("SELECT entity_id FROM payees WHERE name=? COLLATE NOCASE",[name])[0]?.entity_id??null;if(name&&!transferPayee){transferPayee=id("payees");insert("payees",{entity_id:transferPayee,name});}
-const x=row?.entity_id||id("transactions"),y=linked?.entity_id||id("transactions");
 const amount=Math.round(next.amount*100)/100;
+const pending=row&&!linked&&row.import_id&&q("SELECT label FROM mfp_invalid_categories WHERE transaction_id=?",[row.entity_id])[0]?.label;
+let reused=null;
+if(pending&&/^Transfer(?:\s*:|\s*\()/i.test(pending)){
+ if(!amount)throw Error("A transfer requires a nonzero amount.");
+ const candidates=q("SELECT t.* FROM transactions t WHERE t.account_id=? AND t.txn_date=? AND ROUND(t.amount_milliunits*100)=? AND COALESCE(t.deleted,0)=0",[b.entity_id,next.date,-Math.round(amount*100)]);
+ if(candidates.length>1)throw Error("Multiple matching destination postings. Resolve them before saving this transfer.");
+ if(candidates.length){const t=candidates[0];if(t.target_account_id||t.transfer_transaction_id||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[t.entity_id]).length||q("SELECT 1 FROM mfp_split_transfers WHERE counterpart_id=?",[t.entity_id]).length)throw Error("Matching destination posting is already linked or split.");reused=t;}
+}
+const x=row?.entity_id||id("transactions"),y=linked?.entity_id||reused?.entity_id||id("transactions");
 const write=(key,d,existing)=>{if(existing){const keys=Object.keys(d);db.run("UPDATE transactions SET "+keys.map(k=>k+"=?").join(",")+" WHERE entity_id=?",[...keys.map(k=>d[k]),key]);}else insert("transactions",{...d,entity_id:key,deleted:0});};
 write(x,{account_id:a.entity_id,target_account_id:b.entity_id,transfer_transaction_id:y,payee_id:transferPayee,category_id:crossesBudget&&budgetAccount.entity_id===a.entity_id?categoryId:null,amount_milliunits:amount,txn_date:next.date,cleared:row&&/reconciled/i.test(row.cleared||"")?row.cleared:next.cleared?"Cleared":"Uncleared",accepted:Number(next.approved)},row);
-write(y,{account_id:b.entity_id,target_account_id:a.entity_id,transfer_transaction_id:x,payee_id:transferPayee,category_id:crossesBudget&&budgetAccount.entity_id===b.entity_id?categoryId:null,amount_milliunits:-amount,txn_date:linked&&row.txn_date===next.date?linked.txn_date:next.date,cleared:linked?.cleared||"Uncleared",accepted:linked?.accepted??Number(next.approved)},linked);
+if(reused)db.run("UPDATE transactions SET target_account_id=?,transfer_transaction_id=?,category_id=? WHERE entity_id=?",[a.entity_id,x,crossesBudget&&budgetAccount.entity_id===b.entity_id?categoryId:null,y]);else write(y,{account_id:b.entity_id,target_account_id:a.entity_id,transfer_transaction_id:x,payee_id:transferPayee,category_id:crossesBudget&&budgetAccount.entity_id===b.entity_id?categoryId:null,amount_milliunits:-amount,txn_date:linked&&row.txn_date===next.date?linked.txn_date:next.date,cleared:linked?.cleared||"Uncleared",accepted:linked?.accepted??Number(next.approved)},linked);
 db.run("DELETE FROM mfp_invalid_categories WHERE transaction_id IN (?,?)",[x,y]);
 const pair=q("SELECT * FROM transactions WHERE entity_id IN (?,?)",[x,y]);if(pair.length!==2||pair.some(t=>!pair.some(u=>u.entity_id===t.transfer_transaction_id&&u.transfer_transaction_id===t.entity_id&&u.account_id===t.target_account_id&&u.amount_milliunits===-t.amount_milliunits)))throw Error("Transfer validation failed.");
 saveNotes(x);if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");return;
@@ -1463,7 +1471,7 @@ async function saveBudgetAssignment(month,categoryId,amount,months,baseline){
 async function readImportConfiguration(){if(!native)throw Error("Load a budget first.");const data=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog();const raw=no("SELECT config_json FROM mfp_import_configuration WHERE source=?",["Empower"]);const x=raw?JSON.parse(raw.config_json):{};return {draftBudgetId:no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null,accounts:data.accounts.filter(a=>!a.closed),categories:catalog?.categories||[],groups:catalog?.groups||[],config:{accounts:Array.isArray(x.accounts)?x.accounts:[],categoryMappings:Array.isArray(x.categoryMappings)?x.categoryMappings:[],rules:Array.isArray(x.rules)?x.rules:[],matchTransfers:x.matchTransfers!==false},_occ:occToken(revision)};}
 async function readImportPreviewData(){
  const data=await readImportConfiguration();
- const tx=nr("SELECT t.entity_id id,t.account_id account,t.txn_date date,t.amount_milliunits amount,t.import_id,p.name payee FROM transactions t LEFT JOIN payees p ON p.entity_id=t.payee_id WHERE COALESCE(t.deleted,0)=0");
+ const tx=nr("SELECT t.entity_id id,t.account_id account,t.txn_date date,t.amount_milliunits amount,t.import_id,p.name payee,t.category_id,t.target_account_id,t.transfer_transaction_id,EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AS is_split,EXISTS(SELECT 1 FROM mfp_split_transfers s WHERE s.counterpart_id=t.entity_id) AS is_split_counterpart FROM transactions t LEFT JOIN payees p ON p.entity_id=t.payee_id WHERE COALESCE(t.deleted,0)=0");
  const payeeHistory=nr("SELECT t.entity_id id,t.txn_date date,t.amount_milliunits amount,t.category_id,p.name payee FROM transactions t JOIN payees p ON p.entity_id=t.payee_id JOIN accounts a ON a.entity_id=t.account_id WHERE COALESCE(t.deleted,0)=0 AND COALESCE(p.deleted,0)=0 AND COALESCE(t.accepted,0)=1 AND a.on_budget=1 AND t.category_id IS NOT NULL AND COALESCE(t.target_account_id,\'\')=\'\' AND COALESCE(t.transfer_transaction_id,\'\')=\'\' AND NOT EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers s WHERE s.counterpart_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_invalid_categories c WHERE c.transaction_id=t.entity_id)");
  return {...data,tx,payeeHistory};
 }
@@ -1484,7 +1492,7 @@ function commitEmpowerImport(raw,selection,baseline){
     return ()=>{if(!Number.isSafeInteger(next))throw Error("Import entity ID exhausted.");return next++;};
    };
    const txId=idFactory("transactions"),payeeId=idFactory("payees");
-   const newIds=new Map(selected.map(r=>[r.id,txId()]));
+   const newIds=new Map(selected.map(r=>[r.id,txId()])),existingIds=new Map(data.tx.map(t=>[String(t.id),t.id])),generatedIds=new Map(selected.filter(r=>r.createTransferCounterpart).map(r=>[r.id,txId()])),accountById=new Map(data.accounts.map(a=>[String(a.id),a]));
    const payees=new Map(nr("SELECT entity_id,name FROM payees WHERE COALESCE(deleted,0)=0 ORDER BY rowid").map(p=>[String(p.name),p.entity_id]));
    const payeeFor=name=>{if(!name)return null;if(!payees.has(name)){const id=payeeId();nx("INSERT INTO payees(entity_id,name,deleted,hidden) VALUES(?,?,0,0)",[id,name]);payees.set(name,id);}return payees.get(name);};
    for(const r of selected){
@@ -1493,13 +1501,30 @@ function commitEmpowerImport(raw,selection,baseline){
     if(r.pendingTransferLabel)nx("INSERT INTO mfp_invalid_categories(transaction_id,label) VALUES(?,?)",[id,r.pendingTransferLabel]);
     if(r.importReviewNote)nx("INSERT INTO mfp_transaction_notes(transaction_id,notes) VALUES(?,?)",[id,r.importReviewNote]);
    }
-   for(const r of selected)if(r.transferPairId)nx("UPDATE transactions SET target_account_id=?,transfer_transaction_id=? WHERE entity_id=?",[accountIds.get(String(r.transferTargetId)),newIds.get(r.transferPairId),newIds.get(r.id)]);
-   for(const r of selected)if(r.transferPairId){
-    const a=no("SELECT entity_id,account_id,target_account_id,transfer_transaction_id,amount_milliunits FROM transactions WHERE entity_id=?",[newIds.get(r.id)]),b=no("SELECT entity_id,account_id,target_account_id,transfer_transaction_id,amount_milliunits FROM transactions WHERE entity_id=?",[newIds.get(r.transferPairId)]);
+   for(const r of selected){
+    if(!r.transferTargetId)continue;
+    const sourceId=newIds.get(r.id),targetAccount=accountIds.get(String(r.transferTargetId)),sourceAccount=accountIds.get(String(r.accountId));
+    const otherId=r.transferPairId?newIds.get(r.transferPairId):r.existingTransferId?existingIds.get(r.existingTransferId):generatedIds.get(r.id);
+    if(otherId==null||targetAccount==null)throw Error("Missing transfer counterpart.");
+    if(r.createTransferCounterpart){
+     nx("INSERT INTO transactions(entity_id,account_id,payee_id,category_id,amount_milliunits,txn_date,cleared,accepted,deleted,target_account_id,transfer_transaction_id,import_id) VALUES(?,?,?,NULL,?,?,'Uncleared',0,0,?,?,NULL)",[otherId,targetAccount,payeeFor(r.description),-r.cents/100,r.date,sourceAccount,sourceId]);
+    }else if(r.existingTransferId){
+     const old=no("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[otherId]);
+     if(!old||old.account_id!==targetAccount||old.txn_date!==r.date||Math.round(Number(old.amount_milliunits)*100)!==-r.cents||old.target_account_id||old.transfer_transaction_id||no("SELECT 1 AS found FROM transaction_splits WHERE parent_transaction_id=?",[otherId])||no("SELECT 1 AS found FROM mfp_split_transfers WHERE counterpart_id=?",[otherId]))throw Error("Existing transfer counterpart changed.");
+     const a=accountById.get(String(r.accountId)),b=accountById.get(String(r.transferTargetId)),cross=Boolean(a.onBudget??a.on_budget)!==Boolean(b.onBudget??b.on_budget);
+     const keepCategory=cross&&(b.onBudget??b.on_budget)?old.category_id:null;
+     nx("UPDATE transactions SET target_account_id=?,transfer_transaction_id=?,category_id=? WHERE entity_id=?",[sourceAccount,sourceId,keepCategory,otherId]);
+     nx("DELETE FROM mfp_invalid_categories WHERE transaction_id=?",[otherId]);
+    }
+    if(r.counterpartReviewNote){const notes=no("SELECT notes FROM mfp_transaction_notes WHERE transaction_id=?",[otherId])?.notes||"";nx("INSERT OR REPLACE INTO mfp_transaction_notes(transaction_id,notes) VALUES(?,?)",[otherId,[notes,r.counterpartReviewNote].filter(Boolean).join("\n")]);}
+    nx("UPDATE transactions SET target_account_id=?,transfer_transaction_id=?,category_id=NULL WHERE entity_id=?",[targetAccount,otherId,sourceId]);
+   }
+   for(const r of selected)if(r.transferTargetId){
+    const a=no("SELECT entity_id,account_id,target_account_id,transfer_transaction_id,amount_milliunits FROM transactions WHERE entity_id=?",[newIds.get(r.id)]),b=a&&no("SELECT entity_id,account_id,target_account_id,transfer_transaction_id,amount_milliunits FROM transactions WHERE entity_id=?",[a.transfer_transaction_id]);
     if(!a||!b||a.transfer_transaction_id!==b.entity_id||b.transfer_transaction_id!==a.entity_id||a.target_account_id!==b.account_id||b.target_account_id!==a.account_id||Math.round((Number(a.amount_milliunits)+Number(b.amount_milliunits))*100)!==0)throw Error("Imported transfer verification failed.");
    }
   },"Empower import: "+selected.length+" transactions",null,null,false,{kind:"transaction",baseline});
-  return {...out,imported:selected.length,pendingTransfers:selected.filter(r=>r.pendingTransferLabel).length,needsTransferCategory:selected.filter(r=>r.transferPairId&&r.importReviewNote).length};
+  return {...out,imported:selected.length,createdCounterparts:selected.filter(r=>r.createTransferCounterpart).length,linkedExisting:selected.filter(r=>r.existingTransferId).length,pendingTransfers:selected.filter(r=>r.pendingTransferLabel).length,needsTransferCategory:selected.filter(r=>r.transferTargetId&&(r.importReviewNote||r.counterpartReviewNote)).length};
  });
 }
 function saveImportConfiguration(config,baseline){if(!config||!Array.isArray(config.accounts)||!Array.isArray(config.rules)||(config.categoryMappings!==undefined&&(!Array.isArray(config.categoryMappings)||config.categoryMappings.some(m=>!m||typeof m.source!=="string"||typeof m.target!=="string")))||typeof config.matchTransfers!=="boolean")throw Error("Invalid Empower configuration.");const json=JSON.stringify(config);return commitWorkingCopy(()=>nx("INSERT INTO mfp_import_configuration(source,config_json) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET config_json=excluded.config_json WHERE config_json<>excluded.config_json",["Empower",json]),"Save Empower import configuration",null,null,true,{kind:"catalog",baseline});}
