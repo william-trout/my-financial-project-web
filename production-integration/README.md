@@ -23,3 +23,8 @@ Save and Delete in the transaction editor restore the same displayed row index a
 ## v298 — preserve transaction register viewport
 
 Capture the original grid pixel offset and outer page position when opening the editor. After a successful edit, wait for the real SQLite row count, restore the original first visible row and pixel offset, restore cursor by displayed index, then correct any browser focus-induced scrolling. Clamp only at the end of a shortened register. The editor viewport restore is a one-time action, not reused for later filter or sort changes. No schema or synchronization changes.
+
+
+## v299 — consistent account selectors
+
+The All Transactions SQL search uses a checkbox dropdown with On-Budget, Off-Budget and expandable Closed Accounts sections in saved database order. The transaction editor uses an integration-specific version of the shared dropdown with the same grouping and collapsed closed accounts. Closed accounts on the Accounts page start collapsed. Bulk move retains its existing active-account-only restriction. No database schema changes.
