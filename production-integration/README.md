@@ -123,3 +123,8 @@ All resizable preview data columns now have a 25-pixel minimum and a 250-pixel m
 ## v318 — restore original preview arrow navigation
 
 Removed the v317 custom Up/Down row-navigation handler and its cleanup. AG Grid and the existing category autocomplete handle arrows as before. The 25–250 pixel column bounds, Ctrl+Left/Right and minus/plus resize controls, compact toolbar, full-height scrolling grid, automatic selections and title collapse/restore remain unchanged. No database changes.
+
+
+## v319 — unified Empower category selection
+
+One category autocomplete offers ordinary categories, both income categories, and destination accounts (except self). Explicit choices override source classification, and the same effective classification is checked by the worker. Prior approved ordinary on-budget transactions provide normalized exact-payee, same-sign, most-recent-on-or-before-date category suggestions before preview; Empower category mappings remain fallback. Manual selection takes precedence. No automatic payee renaming, fuzzy matching or new payee-default configuration. Added Needs category filter. Removed maximum preview column width. Category input focuses when AG Grid focuses its cell; closed autocomplete passes arrow navigation to the grid. Existing reciprocal-pair and cross-budget import restrictions remain unchanged. No schema change.
