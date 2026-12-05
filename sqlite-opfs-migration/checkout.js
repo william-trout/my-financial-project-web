@@ -44,7 +44,7 @@ export class LocalCheckout{
   this.log("Selected external test file: "+handle.name);
   await this.rpc("validateCheckoutFile",source.bytes);
   this.log("Validated schema 6 and migration test marker.");
-  if(!window.confirm("Check out this exported test database?\n\n"+handle.name+"\n\nOnly explicit Check in will write to this selected file."))return null;
+  if(!window.confirm("Check out this exported test database?\n\n"+handle.name+"\n\nManual Check in or enabled automatic saving will write to this selected file."))return null;
   const record={id,name:handle.name,handle,baseline:source.fingerprint,lastCheckedRevision:null,pending:null,phase:"checking-out"};
   // Persist before importing. If interrupted, never silently attach a different file.
   await this.save(record);this.log("Checkout source SHA-256 "+source.fingerprint.hash.slice(0,16)+"… · "+source.fingerprint.size+" bytes");

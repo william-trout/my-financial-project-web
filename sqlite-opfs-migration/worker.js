@@ -1,8 +1,9 @@
+import {createDispatcher} from "./service-contract.js?v=20261204-293";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
 const PATH=SLOT==="onedrive"?"/onedrive-checkout-budget.sqlite":CHECKOUT_MODE?"/local-checkout-budget.sqlite":"/migration-budget.sqlite",SCHEMA=6,LOCK="mfp-opfs-migration-stage1";
-let sqlite,pool,native,adapter,revision=null,lockRelease,queue=Promise.resolve();
+let sqlite,pool,native,adapter,revision=null,lockRelease;
 const readerImages=new WeakMap();
 const context=()=>null;
 const occToken=r=>r?{revision:r}:null;
@@ -1416,4 +1417,5 @@ async function simulatedExternalBytes(bytes){
  finally{candidate?.close();if(pool.getFileNames().includes(stage))pool.unlink(stage);}
 }
 const operations={simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:()=>moveHistory(false),redo:()=>moveHistory(true),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
-self.onmessage=e=>{const {id,method,args=[]}=e.data;queue=queue.catch(()=>{}).then(async()=>{const start=performance.now();try{if(!Object.prototype.hasOwnProperty.call(operations,method))throw Error("Unsupported database operation: "+method);if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the local checkout controls.");const value=await operations[method](...args);postMessage({id,ok:true,value,ms:performance.now()-start});}catch(e){postMessage({id,ok:false,error:e.message||String(e),code:e.code,ms:performance.now()-start});}});};
+const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
+self.onmessage=async e=>postMessage(await dispatch(e.data));

@@ -1,4 +1,5 @@
-import {fingerprint,matches,store} from "./checkout.js?v=20261204-292";
+import {fingerprint,matches,store} from "./checkout.js?v=20261204-293";
+const cloudConflict=()=>Object.assign(Error("OneDrive file changed since checkout. No overwrite performed. Export the working copy to preserve both versions."),{code:"MFP_EXTERNAL_CONFLICT"});
 const GRAPH="https://graph.microsoft.com/v1.0",AUTH="https://login.microsoftonline.com/consumers/oauth2/v2.0",SCOPE="https://graph.microsoft.com/Files.ReadWrite",KEY="onedrive-session",PENDING="mfp-opfs-onedrive-pkce",CLIENT="mfp-onedrive-client-id";
 export const redirect=location.origin+location.pathname;
 const b64=a=>btoa(String.fromCharCode(...a)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
@@ -7,7 +8,7 @@ let token="",expires=0,authError="";
 const params=new URLSearchParams(location.search);
 let pending=null;try{pending=JSON.parse(sessionStorage.getItem(PENDING)||"null");}catch{}
 export const oauthReturn=!!(pending&&(params.has("code")||params.has("error")));
-if(oauthReturn){sessionStorage.removeItem(PENDING);history.replaceState(null,"",redirect+"?v=292&checkout=onedrive");}
+if(oauthReturn){sessionStorage.removeItem(PENDING);history.replaceState(null,"",redirect+"?v=293&checkout=onedrive");}
 export const connected=()=>!!token&&Date.now()<expires-30000;
 export async function signIn(){
  let id=localStorage.getItem(CLIENT)||"";
@@ -34,7 +35,7 @@ async function graph(path,options={}){
  const url=new URL(path.startsWith("https://")?path:GRAPH+path);if(url.origin!=="https://graph.microsoft.com"||!url.pathname.startsWith("/v1.0/"))throw Error("Unexpected Graph endpoint.");
  const r=await fetch(url,{...options,headers:{Authorization:"Bearer "+token,...options.headers},cache:"no-store",credentials:"omit"});
  if(r.status===401){token="";throw Error("OneDrive sign-in expired; reconnect.");}
- if(r.status===412)throw Error("OneDrive file changed since checkout. No overwrite performed.");
+ if(r.status===412)throw cloudConflict();
  if(r.status===404)throw Error("OneDrive file cannot be located. Your OPFS copy is safe.");
  if(!r.ok)throw Error("OneDrive request failed ("+r.status+").");
  return r.json();
@@ -50,12 +51,12 @@ async function snapshot(c){
  return {bytes,fingerprint:await fingerprint(bytes),etag:m.eTag,name:m.name};
 }
 async function upload(c,bytes,etag,log){
- const path=itemPath(c),m=await graph(path);assertMeta(c,m);if(m.eTag!==etag)throw Error("OneDrive file changed before upload. No overwrite performed.");
+ const path=itemPath(c),m=await graph(path);assertMeta(c,m);if(m.eTag!==etag)throw cloudConflict();
  const session=await graph(path+"/createUploadSession",{method:"POST",headers:{"If-Match":etag,"Content-Type":"application/json"},body:JSON.stringify({item:{"@microsoft.graph.conflictBehavior":"replace"}})});
  const url=secureUrl(session.uploadUrl),chunk=320*1024*16;
  try{
   for(let start=0;start<bytes.length;start+=chunk){
-   const end=Math.min(bytes.length,start+chunk);if(end===bytes.length){const latest=await graph(path);assertMeta(c,latest);if(latest.eTag!==etag)throw Error("OneDrive file changed before final upload. No overwrite performed.");}
+   const end=Math.min(bytes.length,start+chunk);if(end===bytes.length){const latest=await graph(path);assertMeta(c,latest);if(latest.eTag!==etag)throw cloudConflict();}
    const r=await fetch(url,{method:"PUT",headers:{"Content-Range":"bytes "+start+"-"+(end-1)+"/"+bytes.length,"Content-Type":"application/octet-stream"},body:bytes.slice(start,end),credentials:"omit",referrerPolicy:"no-referrer"});
    if(end<bytes.length?r.status!==202:![200,201].includes(r.status))throw Error("OneDrive upload failed ("+r.status+"); retry to reconcile file state.");
    log("OneDrive upload "+end+" / "+bytes.length+" bytes");
@@ -71,7 +72,7 @@ export class OneDriveCheckout{
  constructor(rpc,log){this.rpc=rpc;this.log=log;this.record=null;this.identity={connected:false};}
  async save(r){await store(r,false,KEY);this.record=r;}
  async load(){await ready;this.record=await store(null,true,KEY);this.identity=await this.rpc("checkoutIdentity");if(this.record&&!this.identity.connected&&this.record.phase==="releasing")await this.save(null);return this.status();}
- status(rev){const r=this.record,i=this.identity,bound=!!(i.connected&&r&&i.id===r.id);return {available:true,connected:i.connected,bound,hasJournal:!!r,name:r?.name??"",pending:!!r?.pending,clean:bound&&!r.pending&&r.lastCheckedRevision!=null&&r.lastCheckedRevision===(rev??i.revision)};}
+ status(rev){const r=this.record,i=this.identity,bound=!!(i.connected&&r&&i.id===r.id);return {available:true,connected:i.connected,bound,hasJournal:!!r,name:r?.name??"",pending:!!r?.pending,conflict:!!r?.conflict,clean:bound&&!r.pending&&!r.conflict&&r.lastCheckedRevision!=null&&r.lastCheckedRevision===(rev??i.revision)};}
  async begin(c){
   if(this.identity.connected||this.record)throw Error("Checkout or recovery journal already exists.");
   const source=await snapshot(c);await this.rpc("validateCheckoutFile",source.bytes);
@@ -79,12 +80,12 @@ export class OneDriveCheckout{
   const id=crypto.randomUUID(),r={id,file:c,name:source.name,baseline:source.fingerprint,etag:source.etag,pending:null,lastCheckedRevision:null,phase:"checking-out"};
   await this.save(r);try{const result=await this.rpc("checkoutImport",source.bytes,id);this.identity=await this.rpc("checkoutIdentity");if(this.identity.id!==id)throw Error("Checkout identity mismatch.");await this.save({...r,phase:"active"});this.log("OneDrive checkout verified · "+source.fingerprint.size+" bytes");return result;}catch(e){try{this.identity=await this.rpc("checkoutIdentity");}catch{}throw e;}
  }
- async reconcile(){const r=this.record;if(!r||!this.identity.connected||r.id!==this.identity.id)throw Error("Checkout journal mismatch. Export working copy for recovery.");const external=await snapshot(r.file),d=disposition(r,external);if(d==="conflict")throw Error("OneDrive file changed since checkout. No overwrite performed. Export the working copy to preserve both versions.");if(d==="completed"){await this.save({...r,etag:external.etag,baseline:external.fingerprint,lastCheckedRevision:r.pending.revision,pending:null,phase:"active"});this.log("Recovered completed OneDrive check-in by hash.");}return external;}
+ async reconcile(){const r=this.record;if(!r||!this.identity.connected||r.id!==this.identity.id)throw Error("Checkout journal mismatch. Export working copy for recovery.");const external=await snapshot(r.file),d=disposition(r,external);if(d==="conflict"){if(!r.conflict)await this.save({...r,conflict:true});throw cloudConflict();}if(d==="completed"){await this.save({...r,etag:external.etag,baseline:external.fingerprint,lastCheckedRevision:r.pending.revision,pending:null,phase:"active",conflict:false});this.log("Recovered completed OneDrive check-in by hash.");}else if(r.conflict)await this.save({...r,conflict:false});return external;}
  async checkIn(){this.identity=await this.rpc("checkoutIdentity");await this.reconcile();let r=this.record;if(r.lastCheckedRevision===this.identity.revision&&!r.pending){this.log("Already checked in; OneDrive hash and version verified.");return;}
   const result=await this.rpc("checkoutExport",r.id,this.identity.revision),finger=await fingerprint(result.bytes);r={...r,pending:{fingerprint:finger,revision:result.revision},phase:"writing"};await this.save(r);
   await upload(r.file,result.bytes,r.etag,this.log);
   const external=await snapshot(r.file);if(!matches(external.fingerprint,finger))throw Error("OneDrive read-back hash mismatch; working copy retained.");
-  await this.save({...r,etag:external.etag,baseline:finger,lastCheckedRevision:result.revision,pending:null,phase:"active"});this.log("OneDrive check-in verified by SHA-256 · "+finger.size+" bytes");
+  await this.save({...r,etag:external.etag,baseline:finger,lastCheckedRevision:result.revision,pending:null,phase:"active",conflict:false});this.log("OneDrive check-in verified by SHA-256 · "+finger.size+" bytes");
  }
  async release(){this.identity=await this.rpc("checkoutIdentity");await this.reconcile();const r=this.record;if(r.pending||r.lastCheckedRevision!==this.identity.revision)throw Error("Check in all changes before release.");await this.save({...r,phase:"releasing"});await this.rpc("checkoutRelease",r.id,this.identity.revision);this.identity={connected:false};await this.save(null);this.log("Verified OneDrive checkout released.");}
  async clearFailedJournal(){this.identity=await this.rpc("checkoutIdentity");if(this.identity.connected)throw Error("Working copy exists; export for recovery.");await this.save(null);}
