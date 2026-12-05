@@ -38,3 +38,8 @@ Ctrl+Up/Down updates the existing account grid immediately, and drag reorder upd
 ## v301 — quiet saving and permission handling
 
 Split Add and Recalculate Total share a row. Normal local commits, pending external saves and successful check-ins no longer occupy the application header; detailed status remains in Database Storage. Existing file permissions are queried at startup; the file picker and first eligible user gesture request access when needed. Manual Check In requests access directly. A blocked dirty external save remains visible with an access button; local OPFS data is retained. Browser permission prompts cannot be bypassed. No database schema changes.
+
+
+## v302 — Settings recovery
+
+Restores Load Budget (safe check-in before switching schema-6 local test files), Backup & Recovery (MFPBACKUP1 compatible encryption, manual download, daily encrypted snapshots and restoration to a separate verified file), and Empower configuration (native worker read/write methods, existing account mappings and exclusion rules). YNAB4 conversion and actual transaction import remain deferred. Older-schema encrypted backups require migration before loading. No schema-version bump; existing import configuration table is included in undo capture.

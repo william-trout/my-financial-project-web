@@ -1,5 +1,5 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261204-296";
-import {createDispatcher} from "./service-contract.js?v=20261204-296";
+import {createDispatcher} from "./service-contract.js?v=20261204-302";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
@@ -39,7 +39,7 @@ async function init(){
  progress("Initialize private migration OPFS pool");pool=await sqlite.installOpfsSAHPoolVfs({name:"mfp-opfs-production-integration-v1",directory:".mfp-opfs-production-integration-v1",initialCapacity:6,clearOnInit:false,preserveOnInitFailure:true});
 }
 
-const TRACKED=["transactions","transaction_splits","mfp_split_transfers","payees","mfp_transaction_notes","mfp_invalid_categories","monthly_budgets","monthly_allocations","categories","category_groups","mfp_category_order","accounts","mfp_closed_accounts","mfp_s6_account_order"];
+const TRACKED=["transactions","transaction_splits","mfp_split_transfers","payees","mfp_transaction_notes","mfp_invalid_categories","monthly_budgets","monthly_allocations","categories","category_groups","mfp_category_order","accounts","mfp_closed_accounts","mfp_s6_account_order","mfp_import_configuration"];
 const qi=n=>'"'+String(n).replaceAll('"','""')+'"';
 const qs=n=>"'"+String(n).replaceAll("'","''")+"'";
 function nx(sql,bind=[]){return native.exec(execOptions(sql,bind));}
@@ -1368,7 +1368,7 @@ function requireCheckoutTest(db){
  return verify(db);
 }
 async function validateCheckoutFile(bytes){
- checkoutOnly();await init();if(native||pool.getFileNames().includes(PATH))throw Error("A checkout already exists.");
+ checkoutOnly();await init();
  const stage="/checkout-validation-"+crypto.randomUUID()+".sqlite";let candidate;
  try{await pool.importDb(stage,new Uint8Array(bytes));candidate=new pool.OpfsSAHPoolDb(stage,"r");return requireCheckoutTest(candidate);}
  finally{candidate?.close();if(pool.getFileNames().includes(stage))pool.unlink(stage);}
@@ -1458,7 +1458,9 @@ async function saveBudgetAssignment(month,categoryId,amount,months,baseline){
  return loadBudgetWindow(months);
 }
 
-const operations={checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+async function readImportConfiguration(){if(!native)throw Error("Load a budget first.");const data=await loadRecords(null,{metadataOnly:true});const raw=no("SELECT config_json FROM mfp_import_configuration WHERE source=?",["Empower"]);const x=raw?JSON.parse(raw.config_json):{};return {accounts:data.accounts.filter(a=>!a.closed),config:{accounts:Array.isArray(x.accounts)?x.accounts:[],rules:Array.isArray(x.rules)?x.rules:[],matchTransfers:x.matchTransfers!==false},_occ:occToken(revision)};}
+function saveImportConfiguration(config,baseline){if(!config||!Array.isArray(config.accounts)||!Array.isArray(config.rules)||typeof config.matchTransfers!=="boolean")throw Error("Invalid Empower configuration.");const json=JSON.stringify(config);return commitWorkingCopy(()=>nx("INSERT INTO mfp_import_configuration(source,config_json) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET config_json=excluded.config_json WHERE config_json<>excluded.config_json",["Empower",json]),"Save Empower import configuration",null,null,true,{kind:"catalog",baseline});}
+const operations={readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);

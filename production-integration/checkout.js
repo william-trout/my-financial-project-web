@@ -39,13 +39,13 @@ export class LocalCheckout{
  async save(record){await store(record);this.record=record;}
  // Start picker directly in a user click; no prior asynchronous storage work.
  pick(){if(!this.available)throw Error("This browser cannot select a writable local file. Exporting a copy remains available.");return window.showOpenFilePicker({multiple:false,types:[{description:"SQLite test file",accept:{"application/vnd.sqlite3":[".sqlite",".db",".sqlite3"]}}]});}
- async begin(handle){
+ async begin(handle,{confirmed=false}={}){
   if(this.identity.connected||this.record)throw Error("A checkout or recovery journal already exists.");
   const source=await snapshot(handle),id=crypto.randomUUID();
   this.log("Selected external test file: "+handle.name);
   await this.rpc("validateCheckoutFile",source.bytes);
   this.log("Validated schema 6 and migration test marker.");
-  if(!window.confirm("Open this separate test database in the production integration app?\n\n"+handle.name+"\n\nAutomatic saving will write to this selected file. Use a separate test copy, not your production budget."))return null;
+  if(!confirmed&&!window.confirm("Open this separate test database in the production integration app?\n\n"+handle.name+"\n\nAutomatic saving will write to this selected file. Use a separate test copy, not your production budget."))return null;
   const record={id,name:handle.name,handle,baseline:source.fingerprint,lastCheckedRevision:null,pending:null,phase:"checking-out"};
   // Persist before importing. If interrupted, never silently attach a different file.
   await this.save(record);this.log("Checkout source SHA-256 "+source.fingerprint.hash.slice(0,16)+"… · "+source.fingerprint.size+" bytes");
