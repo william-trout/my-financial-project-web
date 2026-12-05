@@ -351,7 +351,7 @@ function panel(){
   });
  }
  function setSource(files,kind,label){selected=Array.from(files);sourceKind=kind;sourceStatus.textContent=label;showImportControls();}
- const sourceButton=(text,fn)=>{const b=document.createElement("button");b.type="button";b.textContent=text;b.style.cssText="min-height:44px;padding:8px;border:1px solid #9aafc0;border-radius:7px;background:white;color:#173852;text-align:left";b.onclick=fn;return b;};
+ const sourceButton=(text,fn)=>{const b=document.createElement("button");b.type="button";b.textContent=text;b.className="mfp-settings-action";b.style.margin="0";b.onclick=fn;return b;};
  function selectBudget(files,kind,path){
   if(!section.isConnected)return;
   setSource(files,kind,(kind==="folder"?"Local folder: ":"OneDrive: ")+path+(kind==="onedrive"?" (active files scanned on import)":" ("+files.length+" listed YNAB files)"));
@@ -380,11 +380,11 @@ function panel(){
  localPicker("Browse Local Folder",true);
  const cloud=sourceButton("Browse OneDrive",async()=>{try{const details=section.closest("details.mfp-settings-accordion");if(details)details.open=true;if(!window.MFPOneDrive)throw Error("OneDrive browser is unavailable; refresh the application.");await window.MFPOneDrive.browse((files,path)=>selectBudget(files,"onedrive",path));}catch(e){sourceStatus.textContent=e.message;}});
  cloud.id="ynab4-browse-onedrive";sources.append(cloud,sourceStatus);
- const button=document.createElement("button");button.type="button";button.textContent="Import and Download";button.style.cssText="min-height:44px;padding:10px 14px;border:0;border-radius:8px;background:#173852;color:white;font-weight:600";
+ const button=document.createElement("button");button.type="button";button.textContent="Import and Download";button.className="mfp-settings-action";button.style.width="100%";
  const status=document.createElement("p");status.setAttribute("role","status");status.style.cssText="overflow-wrap:anywhere";
  const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Cancel import";cancel.hidden=true;cancel.onclick=()=>{controller?.abort();status.textContent="Cancelling import…";};
  const checkpointLabel=document.createElement("label"),checkpoint=document.createElement("input");checkpoint.type="checkbox";checkpointLabel.append(checkpoint,document.createTextNode(" Resume interrupted OneDrive downloads (temporary unencrypted files stored on this device, up to 128 MB of listed source files per budget)."));checkpointLabel.style.cssText="display:block;margin:8px 0;font-size:13px";
- const clear=document.createElement("button");clear.type="button";clear.textContent="Clear import checkpoint";clear.onclick=async()=>{try{await window.MFPOneDrive.clearCheckpoint();status.textContent="Import checkpoint cleared.";}catch(e){status.textContent="Could not clear checkpoint: "+e.message;}};
+ const clear=document.createElement("button");clear.type="button";clear.className="mfp-settings-action";clear.textContent="Clear import checkpoint";clear.onclick=async()=>{try{await window.MFPOneDrive.clearCheckpoint();status.textContent="Import checkpoint cleared.";}catch(e){status.textContent="Could not clear checkpoint: "+e.message;}};
  const warning=document.createElement("p");warning.textContent="For privacy, conversion runs on this device. Android Chrome chooses the download destination. The app can detect names it previously exported, but cannot inspect your Downloads folder for existing filenames. Check there before importing; Chrome may rename a duplicate download.";warning.style.cssText="font-size:12px;color:#555";
  button.onclick=async()=>{
   if(button.disabled)return;let filename;
@@ -397,7 +397,7 @@ function panel(){
   }catch(e){status.textContent=controller?.signal.aborted?"Import cancelled. No database exported.":("Import failed: "+(e?.message||String(e)));if(!controller?.signal.aborted)alert(status.textContent);}
   finally{controller=null;cancel.hidden=true;clear.disabled=false;checkpoint.disabled=false;button.disabled=false;for(const b of sources.querySelectorAll("button"))b.disabled=false;}
  };
- section.append(heading,info,sources,label,name,checkpointLabel,clear,button,cancel,status,warning);
+ const checkpointGroup=document.createElement("div");checkpointGroup.className="mfp-settings-subgroup";checkpointGroup.append(checkpointLabel,clear);const importActions=document.createElement("div");importActions.className="mfp-settings-actions";importActions.append(button,cancel);cancel.className="editor-secondary";section.append(heading,info,sources,label,name,checkpointGroup,importActions,status,warning);
  const load=host.querySelector("#local-database-setup");if(load)load.after(section);else host.append(section);
 }
 const observer=new MutationObserver(panel);observer.observe(document.getElementById("accountContent"),{childList:true,subtree:false});

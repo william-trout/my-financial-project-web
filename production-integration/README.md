@@ -48,3 +48,8 @@ Restores Load Budget (safe check-in before switching schema-6 local test files),
 ## v303 — Load encrypted backup and YNAB4 import
 
 Backup & Recovery decrypts the original backup, prepares and verifies a schema-6 image, suggests its embedded original filename, and saves/loads a new unencrypted primary file. Existing nonempty destinations are refused. Browsers without a Save File Picker use download followed by selection within the restore panel. The encrypted source and prior primary file are retained; switching checks in the prior working copy. Restores support schema 5 and 6. The original YNAB4 reconstruction and OneDrive source browser are restored; the standalone converter produces a schema-5 image with explicit transaction columns, then the worker prepares and verifies an isolated schema-6 export. Actual Empower transaction import and direct OneDrive database storage remain deferred.
+
+
+## v304 — Settings layout
+
+Primary-blue action buttons across the Settings accordions; Load Budget owns both opening and unencrypted export. Database Storage retains verified check-in, integrity checks, save status, diagnostics and collapsed storage-recovery tools. Backup & Recovery retains encrypted create/load actions and uses a compact eye toggle alongside the password input, suppressing the duplicate native Edge reveal control. YNAB checkpoint options grouped and indented, with Import and Download on its own full-width row. No database or storage behavior changes.
