@@ -10,7 +10,7 @@ export function pendingDisposition(record,external){
  if(matches(record.baseline,external))return "baseline";
  return "conflict";
 }
-async function snapshot(handle){try{const f=await handle.getFile(),bytes=new Uint8Array(await f.arrayBuffer());return {bytes,fingerprint:await fingerprint(bytes)};}catch(e){if(e.name==="NotFoundError")throw Error("External database file cannot be located. Your OPFS working copy is safe. Restore the original filename/location and reconnect.");throw e;}}
+async function snapshot(handle){try{const f=await handle.getFile(),bytes=new Uint8Array(await f.arrayBuffer());return {bytes,fingerprint:await fingerprint(bytes)};}catch(e){if(e.name==="NotFoundError")throw Object.assign(Error("External database file cannot be located. Your OPFS working copy is safe. Reconnect the original or use Recover to new file."),{code:"MFP_EXTERNAL_MISSING"});throw e;}}
 const conflictMessage="Check-in blocked: the external database has changed since checkout. Neither database was overwritten. Your changes are safe in OPFS; the external file retains its changes. Export your working copy separately to preserve both versions.";
 const externalConflict=()=>Object.assign(Error(conflictMessage),{code:"MFP_EXTERNAL_CONFLICT"});
 async function testBackup(id,create=false){
@@ -33,7 +33,7 @@ export class LocalCheckout{
  async load(){this.record=await store(null,true);this.identity=await this.rpc("checkoutIdentity");if(this.record&&!this.identity.connected&&this.record.phase==="releasing"){await store(null);this.record=null;}return this.status();}
  status(currentRevision){
   const r=this.record,i=this.identity,valid=!!(i.connected&&r&&r.id===i.id);
-  return {available:this.available,connected:i.connected,bound:valid,name:r?.name??"",pending:!!r?.pending,simulation:!!r?.simulation,conflict:!!r?.conflict,phase:r?.phase??"",hasJournal:!!r,clean:valid&&!r.pending&&!r.simulation&&!r.conflict&&r.lastCheckedRevision!=null&&r.lastCheckedRevision===(currentRevision??i.revision)};
+  return {available:this.available,connected:i.connected,bound:valid,name:r?.name??"",pending:!!r?.pending,recovery:!!r?.recovery,recoveryName:r?.recovery?.name??"",simulation:!!r?.simulation,conflict:!!r?.conflict,phase:r?.phase??"",hasJournal:!!r,clean:valid&&!r.pending&&!r.simulation&&!r.conflict&&r.lastCheckedRevision!=null&&r.lastCheckedRevision===(currentRevision??i.revision)};
  }
  async save(record){await store(record);this.record=record;}
  // Start picker directly in a user click; no prior asynchronous storage work.
@@ -100,6 +100,30 @@ export class LocalCheckout{
    this.log("Check-in verified by SHA-256 · "+finger.size+" bytes · "+finger.hash.slice(0,16)+"…");
   }catch(e){if(writer)try{await writer.abort();}catch{}throw e;}
  }
+ async prepareRecovery(){
+  const r=this.record;this.identity=await this.rpc("checkoutIdentity");
+  if(!r||!this.identity.connected||r.id!==this.identity.id)throw Error("Checkout identity mismatch. Export working copy for separate recovery.");
+  const result=await this.rpc("checkoutExport",r.id,this.identity.revision);
+  const fingerprintValue=await fingerprint(result.bytes),name="MFP-OPFS-schema6-test-recovered-"+crypto.randomUUID().slice(0,8)+".sqlite";
+  await this.save({...r,recovery:{fingerprint:fingerprintValue,revision:result.revision,name}});
+  this.log("Verified recovery export prepared · "+name+" · "+fingerprintValue.size+" bytes");
+  return {bytes:result.bytes,name};
+ }
+ async attachRecovery(handle){
+  const r=this.record,q=r?.recovery;
+  this.identity=await this.rpc("checkoutIdentity");
+  if(!q||!this.identity.connected||r.id!==this.identity.id)throw Error("No matching recovery export. Create a new recovery file first.");
+  if(q.revision!==this.identity.revision)throw Error("Working database changed after export. Create a fresh recovery file; no file was overwritten.");
+  if(handle.name===r.name)throw Error("Choose the newly downloaded recovery file, not the old filename.");
+  const selected=await snapshot(handle);
+  if(!matches(selected.fingerprint,q.fingerprint))throw Error("Selected file does not match the verified recovery export. Select the new download, or export again.");
+  if(!window.confirm("Use this verified file as the new external database?\n\n"+handle.name+"\n\nThe former external file, if it still exists, will not be modified. Any simulated external changes belong to the old file. Your working database and undo history are retained. No merge is performed."))return false;
+  // Retain the previous association and any simulation backup reference; no old file is written or removed.
+  await store({...r,archivedAt:new Date().toISOString()},false,"archived-"+r.id+"-"+crypto.randomUUID());
+  await this.save({...r,name:handle.name,handle,baseline:selected.fingerprint,lastCheckedRevision:q.revision,pending:null,simulation:null,conflict:false,recovery:null,phase:"active"});
+  this.log("Recovery file verified by SHA-256 and attached · "+handle.name+" · "+selected.fingerprint.size+" bytes. Old file untouched; working database retained.");
+  return true;
+ }
  async simulateConflict(){
   const r=this.record;if(!r?.handle||!await permission(r.handle))throw Error("Grant write permission before the conflict test.");
   if(r.simulation||r.pending)throw Error("Restore the previous test file or complete pending check-in first.");
@@ -108,12 +132,12 @@ export class LocalCheckout{
   if(!matches(original.fingerprint,current.baseline))throw externalConflict();
   const altered=await this.rpc("simulatedExternalBytes",original.bytes),changed=await fingerprint(altered);
   if(matches(original.fingerprint,changed))throw Error("Test did not produce different bytes.");
-  const backup=await testBackup(current.id,true),writer=await backup.createWritable();
+  const backupId=crypto.randomUUID(),backup=await testBackup(backupId,true),writer=await backup.createWritable();
   try{await writer.write(original.bytes);await writer.close();}catch(e){try{await writer.abort();}catch{}throw e;}
   if(!matches((await snapshot(backup)).fingerprint,original.fingerprint))throw Error("Test backup verification failed; external file not modified.");
   // Persist recovery information before writing the external file. The backup is
   // a separate OPFS file, not the working database or a volatile memory buffer.
-  await this.save({...current,simulation:{original:original.fingerprint,changed},conflict:false});
+  await this.save({...current,simulation:{original:original.fingerprint,changed,backupId},conflict:false});
   await replaceExternal(current.handle,altered,original.fingerprint);
   if(!matches((await snapshot(current.handle)).fingerprint,changed))throw Error("Test write verification failed; recovery backup retained.");
   this.log("External test file modified and left in place. Original bytes backed up in OPFS. Click Check in to test rejection.");
@@ -122,14 +146,14 @@ export class LocalCheckout{
   const r=this.record;if(!r?.simulation||!r.handle)throw Error("No simulated conflict to restore.");
   if(!await permission(r.handle))throw Error("Grant write permission before restoration.");
   this.identity=await this.rpc("checkoutIdentity");if(!this.identity.connected||this.identity.id!==r.id)throw Error("Checkout identity mismatch; recovery backup retained.");
-  const s=r.simulation,original=await snapshot(await testBackup(r.id));
+  const s=r.simulation,original=await snapshot(await testBackup(s.backupId??r.id));
   if(!matches(original.fingerprint,s.original)||!matches(s.original,r.baseline))throw Error("Original backup failed verification; no overwrite performed.");
   const actual=await snapshot(r.handle);
   if(matches(actual.fingerprint,s.changed))await replaceExternal(r.handle,original.bytes,s.changed);
   else if(!matches(actual.fingerprint,s.original))throw Error("External file has additional changes. Restoration refused; both versions and the recovery backup are retained.");
   if(!matches((await snapshot(r.handle)).fingerprint,s.original))throw Error("Restoration verification failed; backup retained.");
   await this.save({...r,simulation:null,conflict:false});
-  try{await deleteTestBackup(r.id);}catch(e){this.log("Restored successfully; redundant recovery backup could not be removed.");}
+  try{await deleteTestBackup(s.backupId??r.id);}catch(e){this.log("Restored successfully; redundant recovery backup could not be removed.");}
   this.log("Original external test file restored and hash verified. OPFS working changes remain intact.");
  }
  async release(){

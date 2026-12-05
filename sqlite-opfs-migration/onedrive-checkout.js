@@ -1,4 +1,4 @@
-import {fingerprint,matches,store} from "./checkout.js?v=20261204-293";
+import {fingerprint,matches,store} from "./checkout.js?v=20261204-294";
 const cloudConflict=()=>Object.assign(Error("OneDrive file changed since checkout. No overwrite performed. Export the working copy to preserve both versions."),{code:"MFP_EXTERNAL_CONFLICT"});
 const GRAPH="https://graph.microsoft.com/v1.0",AUTH="https://login.microsoftonline.com/consumers/oauth2/v2.0",SCOPE="https://graph.microsoft.com/Files.ReadWrite",KEY="onedrive-session",PENDING="mfp-opfs-onedrive-pkce",CLIENT="mfp-onedrive-client-id";
 export const redirect=location.origin+location.pathname;
@@ -8,7 +8,7 @@ let token="",expires=0,authError="";
 const params=new URLSearchParams(location.search);
 let pending=null;try{pending=JSON.parse(sessionStorage.getItem(PENDING)||"null");}catch{}
 export const oauthReturn=!!(pending&&(params.has("code")||params.has("error")));
-if(oauthReturn){sessionStorage.removeItem(PENDING);history.replaceState(null,"",redirect+"?v=293&checkout=onedrive");}
+if(oauthReturn){sessionStorage.removeItem(PENDING);history.replaceState(null,"",redirect+"?v=294&checkout=onedrive");}
 export const connected=()=>!!token&&Date.now()<expires-30000;
 export async function signIn(){
  let id=localStorage.getItem(CLIENT)||"";

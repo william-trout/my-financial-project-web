@@ -9,6 +9,7 @@ export class AutoSync extends EventTarget{
   if(this.closed)return {kind:"warning",text:"Database connection closed — reopen to verify saved changes"};
   if(!s.connected)return {kind:"closed",text:"No database open"};
   if(!s.bound)return {kind:"warning",text:"Working copy retained — file association requires recovery"};
+  if(this.error?.code==="MFP_EXTERNAL_MISSING")return {kind:"warning",text:"External file missing — working database retained. Recover to new file."};
   if(s.simulation||s.conflict||this.error?.code==="MFP_EXTERNAL_CONFLICT")return {kind:"conflict",text:"Database conflict — both versions retained"};
   if(this.running)return {kind:"saving",text:"Saving to external database…"};
   if(this.error)return {kind:"warning",text:"Saved locally — "+this.error.message};
@@ -24,7 +25,7 @@ export class AutoSync extends EventTarget{
  wake({verify=false,retry=false}={}){
   if(this.closed)return;const s=this.provider.status(this.revision());if(verify){this.verified=false;this.checkRequested=true;}
   if(retry)this.error=null;
-  this.notify();if(!this.enabled||!s.bound||s.simulation||s.conflict||this.error||this.running)return;
+  this.notify();if(!this.enabled||!s.bound||s.recovery||s.simulation||s.conflict||this.error||this.running)return;
   if(s.clean&&!this.checkRequested){this.firstDirty=null;return;}
   const now=this.clock();this.firstDirty??=now;
   this.cancel();const wait=Math.max(0,Math.min(this.delay,this.maxDelay-(now-this.firstDirty)));
@@ -32,7 +33,7 @@ export class AutoSync extends EventTarget{
  }
  async tick(){
   if(this.closed||!this.enabled||this.running||this.error)return;const s=this.provider.status(this.revision());
-  if(!s.bound||s.simulation||s.conflict||s.clean&&!this.checkRequested)return;
+  if(!s.bound||s.recovery||s.simulation||s.conflict||s.clean&&!this.checkRequested)return;
   if(!this.canRun()){this.timer=setTimeout(()=>{this.timer=null;this.tick();},1000);return;}
   this.running=true;this.notify();try{
    await this.execute(()=>this.provider.checkIn());this.verified=true;this.error=null;this.checkRequested=false;this.firstDirty=null;
