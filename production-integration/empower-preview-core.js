@@ -43,11 +43,16 @@ function ruleReason(r){return "Rule: "+[r.account,r.description,r.category,r.tag
 const sourceIsTransfer=x=>/^(transfers?|credit card payments?)$/i.test(String(x.category||"").trim());
 const isTransfer=x=>typeof x.transferMode==="boolean"?x.transferMode:sourceIsTransfer(x);
 // Apply the same explicit category choice in both the preview and worker validation.
-function applyCategoryOverrides(rows,manualTargets,manualCategories){
- for(const x of rows){const t=manualTargets.get(x.id),c=manualCategories.get(x.id);
-  x.transferMode=t&&t.sourceId===String(x.accountId)?true:c&&c.accountId===String(x.accountId)&&c.source===norm(x.category)?false:sourceIsTransfer(x);
+function applyCategoryOverrides(rows,manualTargets,manualCategories,mappings=[]){
+ const ordered=orderedCategoryMappings(mappings);
+ for(const x of rows){
+  const t=manualTargets.get(x.id),c=manualCategories.get(x.id),explicitTransfer=t&&t.sourceId===String(x.accountId),explicitCategory=c&&c.accountId===String(x.accountId)&&c.source===norm(x.category);
+  const mapped=matchCategoryMapping(x,ordered);
+  x.mappedCategory=explicitTransfer||explicitCategory?null:mapped??null;
+  x.transferMode=explicitTransfer?true:explicitCategory?false:mapped?mapped.target.startsWith("transfer:"):sourceIsTransfer(x);
  }
 }
+function categorySelection(x){return isTransfer(x)?(x.transferTargetId?"transfer:"+x.transferTargetId:""):String(x.categoryId??"");}
 function historicalCategories(data,choices){
  const valid=new Set(choices.map(c=>c.id)),byPayee=new Map();
  for(const t of data.payeeHistory||[]){const name=norm(t.payee),id=String(t.category_id??"");if(!name||!valid.has(id)||!t.date)continue;
@@ -102,21 +107,22 @@ function classify(raw,data){const c=data.config,accountMap=new Map(c.accounts.ma
  const candidates=exact.get(k)||[];if(candidates.length){const t=candidates.find(t=>!t.import_id&&!claimed.has(t.id));if(t){r.linkId=t.id;claimed.add(t.id);}return done("Duplicates","Existing account/date/payee/amount");}
  if(near.has(shortKey(r.accountId,x.date,x.cents)))return done("Duplicates","Existing account/date/amount (payee may differ)");
  if(!isTransfer(r)&&!r.categoryId&&(a.onBudget??a.on_budget))r.reason+=(r.reason?"; ":"")+"Needs category";
- return r;});const choices=categoryChoices(data);assignOrdinaryCategories(mapped,data.accounts,choices,c.categoryMappings,new Map(),historicalCategories(data,choices));return mapped;}
+ return r;});const choices=categoryChoices(data);applyCategoryOverrides(mapped,new Map(),new Map(),c.categoryMappings);assignOrdinaryCategories(mapped,data.accounts,choices,c.categoryMappings,new Map(),historicalCategories(data,choices));return mapped;}
 function pairs(selected,enabled,manual=new Map()){const map=new Map();const t=selected.filter(x=>isTransfer(x)&&(enabled||manual.has(x.id)));const wanted=x=>manual.get(x.id)?.targetId;const matches=x=>t.filter(y=>x!==y&&x.accountId!==y.accountId&&x.date===y.date&&x.cents!==0&&x.cents===-y.cents&&(!wanted(x)||wanted(x)===String(y.accountId))&&(!wanted(y)||wanted(y)===String(x.accountId)));
  for(const x of t){const m=matches(x);if(m.length===1&&matches(m[0]).length===1)map.set(x.id,m[0]);}return map;}
 function resolveTransferTargets(rows,selected,accounts,manual,enabled){
  const byId=new Map(accounts.map(a=>[String(a.id),a]));
  const valid=new Map();
- for(const x of rows){const m=manual.get(x.id);if(m&&m.sourceId===String(x.accountId)&&m.targetId!==String(x.accountId)&&byId.has(m.targetId)&&isTransfer(x)&&x.status==="Ready")valid.set(x.id,m);}
+ for(const x of rows){const mapped=x.mappedCategory?.target,explicit=manual.get(x.id),m=explicit&&explicit.sourceId===String(x.accountId)?explicit:mapped?.startsWith("transfer:")?{sourceId:String(x.accountId),targetId:mapped.slice(9),mapping:true}:null;
+  if(m&&m.sourceId===String(x.accountId)&&m.targetId!==String(x.accountId)&&byId.has(m.targetId)&&isTransfer(x)&&x.status==="Ready")valid.set(x.id,m);}
  const pair=pairs(rows.filter(x=>selected.has(x.id)&&x.status==="Ready"),enabled,valid);
  for(const x of rows){
   x.transferTargetId=null;x.transferPreview="";x.transferPairId=null;x.transferTargetManual=false;x.reviewReason=x.reason;if(isTransfer(x))x.categoryId=null;
   if(x.status!=="Ready"||!isTransfer(x))continue;
-  const other=pair.get(x.id),m=valid.get(x.id),id=m?.targetId??(other?String(other.accountId):null),target=byId.get(id),source=byId.get(String(x.accountId));
-  x.transferTargetId=target?String(target.id):null;x.transferPairId=other?.id??null;x.transferTargetManual=!!m;
+  const other=pair.get(x.id),m=valid.get(x.id),id=m?.targetId??(x.mappedCategory?.target.startsWith("transfer:")?null:other?String(other.accountId):null),target=byId.get(id),source=byId.get(String(x.accountId));
+  x.transferTargetId=target?String(target.id):null;x.transferPairId=other?.id??null;x.transferTargetManual=!!m&&!m.mapping;
   x.transferPreview=target?"Transfer : "+target.name+(other?" (paired)":""):"Choose target account";
-  const notes=[x.reason];
+  const notes=String(x.reason||"").split("; ").filter(n=>n&&n!=="Needs category");if(m?.mapping)notes.push("Empower mapping ("+categoryMappingSpecificity(x.mappedCategory)+" fields)");else if(m)notes.push("Manual");
   if(!target)notes.push("Needs transfer target — import for review");
   else if(!other)notes.push("Link existing counterpart or create transfer side");
   if(target&&source&&Boolean(source.onBudget??source.on_budget)!==Boolean(target.onBudget??target.on_budget))notes.push("Needs budget category — import for review");
@@ -149,7 +155,7 @@ function validateEmpowerPlan(core,raw,data,selection){
    if(s.transferTargetId)throw Error("Invalid ordinary category selection.");manualCategories.set(r.id,{accountId:String(r.accountId),source:core.norm(r.category),categoryId});
   }
  }
- core.applyCategoryOverrides(fresh,manualTargets,manualCategories);
+ core.applyCategoryOverrides(fresh,manualTargets,manualCategories,data.config.categoryMappings);
  core.resolveTransferTargets(fresh,selected,data.accounts,manualTargets,data.config.matchTransfers);
  core.assignOrdinaryCategories(fresh,data.accounts,choices,data.config.categoryMappings,manualCategories,core.historicalCategories(data,choices));
  const selectedRows=fresh.filter(r=>selected.has(r.id)),claimedExisting=new Set(),claimedNew=new Set();
@@ -186,5 +192,5 @@ function validateEmpowerPlan(core,raw,data,selection){
  }
  return selectedRows;
 }
- globalThis.MFPEmpowerPreviewCore=Object.freeze({categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
+ globalThis.MFPEmpowerPreviewCore=Object.freeze({categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
 })();
