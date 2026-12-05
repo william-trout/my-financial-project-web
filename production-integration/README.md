@@ -98,3 +98,8 @@ Force category cell refresh after catalog updates, including unhiding. Account r
 ## v313 — income categories in Empower import
 
 Always include the two built-in income buckets in import category matching and preview autocomplete, even when they have no physical row in the category catalog. Use the canonical IDs Category/__ImmediateIncome__ and Category/__DeferredIncome__, suppress duplicate catalog entries for those IDs, and allow token matching such as 'income this month'. No transaction writes or schema changes.
+
+
+## v314 — atomic Empower import (first enabled subset)
+
+The preview and worker share the same classification, category, exclusion and pairing rules. Commit reclassifies against the current database, requires the exact preview revision, and inserts selected Ready rows, exact-name payees, and reciprocal same-budget transfer pairs in one SQLite transaction with one history entry. Imported rows are cleared, unapproved, and retain their import IDs; existing duplicate rows are not modified. Unassigned ordinary categories remain available for later approval. Unmatched and cross-budget transfers must be deselected; no synthetic transfer counterpart is created in this build. No schema change. Test on a separate schema-6 budget copy first, including undo/redo, repeat import, category totals, and linked transfer verification. Browser/OPFS end-to-end testing is still required.

@@ -1,5 +1,6 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261204-296";
-import {createDispatcher} from "./service-contract.js?v=20261204-306";
+import {createDispatcher} from "./service-contract.js?v=20261205-314";
+import "./empower-preview-core.js?v=20261205-314";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
@@ -1464,6 +1465,38 @@ async function readImportPreviewData(){
  const tx=nr("SELECT t.entity_id id,t.account_id account,t.txn_date date,t.amount_milliunits amount,t.import_id,p.name payee FROM transactions t LEFT JOIN payees p ON p.entity_id=t.payee_id WHERE COALESCE(t.deleted,0)=0");
  return {...data,tx};
 }
+function commitEmpowerImport(raw,selection,baseline){
+ if(!native||baseline?.revision!==revision)throw conflict();
+ return readImportPreviewData().then(data=>{
+  if(baseline.revision!==revision||data._occ?.revision!==revision)throw conflict();
+  const core=globalThis.MFPEmpowerPreviewCore;
+  const selected=core.validateEmpowerPlan(core,raw,data,selection);
+  const out=commitWorkingCopy(()=>{
+   const accountIds=new Map(data.accounts.map(a=>[String(a.id),a.id]));
+   const categoryIds=new Map(core.categoryChoices(data).map(c=>[String(c.id),c.id]));
+   const idFactory=table=>{
+    const col=nr("PRAGMA table_info("+qi(table)+")").find(c=>c.name==="entity_id");
+    if(!col)throw Error("Missing import entity ID.");
+    if(!/INT/i.test(col.type||""))return ()=>crypto.randomUUID();
+    let next=Number(no("SELECT COALESCE(MAX(entity_id),0)+1 AS id FROM "+qi(table)).id);
+    return ()=>{if(!Number.isSafeInteger(next))throw Error("Import entity ID exhausted.");return next++;};
+   };
+   const txId=idFactory("transactions"),payeeId=idFactory("payees");
+   const newIds=new Map(selected.map(r=>[r.id,txId()]));
+   const payees=new Map(nr("SELECT entity_id,name FROM payees WHERE COALESCE(deleted,0)=0 ORDER BY rowid").map(p=>[String(p.name),p.entity_id]));
+   const payeeFor=name=>{if(!name)return null;if(!payees.has(name)){const id=payeeId();nx("INSERT INTO payees(entity_id,name,deleted,hidden) VALUES(?,?,0,0)",[id,name]);payees.set(name,id);}return payees.get(name);};
+   for(const r of selected){
+    nx("INSERT INTO transactions(entity_id,account_id,payee_id,category_id,amount_milliunits,txn_date,cleared,accepted,deleted,target_account_id,transfer_transaction_id,import_id) VALUES(?,?,?,?,?,?,'Cleared',0,0,NULL,NULL,?)",[newIds.get(r.id),accountIds.get(String(r.accountId)),payeeFor(r.description),r.categoryId?categoryIds.get(String(r.categoryId)):null,r.cents/100,r.date,r.importId]);
+   }
+   for(const r of selected)if(r.transferPairId)nx("UPDATE transactions SET target_account_id=?,transfer_transaction_id=? WHERE entity_id=?",[accountIds.get(String(r.transferTargetId)),newIds.get(r.transferPairId),newIds.get(r.id)]);
+   for(const r of selected)if(r.transferPairId){
+    const a=no("SELECT entity_id,account_id,target_account_id,transfer_transaction_id,amount_milliunits FROM transactions WHERE entity_id=?",[newIds.get(r.id)]),b=no("SELECT entity_id,account_id,target_account_id,transfer_transaction_id,amount_milliunits FROM transactions WHERE entity_id=?",[newIds.get(r.transferPairId)]);
+    if(!a||!b||a.transfer_transaction_id!==b.entity_id||b.transfer_transaction_id!==a.entity_id||a.target_account_id!==b.account_id||b.target_account_id!==a.account_id||Math.round((Number(a.amount_milliunits)+Number(b.amount_milliunits))*100)!==0)throw Error("Imported transfer verification failed.");
+   }
+  },"Empower import: "+selected.length+" transactions",null,null,false,{kind:"transaction",baseline});
+  return {...out,imported:selected.length};
+ });
+}
 function saveImportConfiguration(config,baseline){if(!config||!Array.isArray(config.accounts)||!Array.isArray(config.rules)||(config.categoryMappings!==undefined&&(!Array.isArray(config.categoryMappings)||config.categoryMappings.some(m=>!m||typeof m.source!=="string"||typeof m.target!=="string")))||typeof config.matchTransfers!=="boolean")throw Error("Invalid Empower configuration.");const json=JSON.stringify(config);return commitWorkingCopy(()=>nx("INSERT INTO mfp_import_configuration(source,config_json) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET config_json=excluded.config_json WHERE config_json<>excluded.config_json",["Empower",json]),"Save Empower import configuration",null,null,true,{kind:"catalog",baseline});}
 async function prepareBudgetFile(bytes){
  checkoutOnly();await init();const stage="/prepare-budget-"+crypto.randomUUID()+".sqlite";
@@ -1488,7 +1521,7 @@ async function prepareBudgetFile(bytes){
   try{candidate?.close();}finally{({native,adapter,revision,auditTables,invalidActivityCache}=saved);if(pool.getFileNames().includes(stage))pool.unlink(stage);}
  }
 }
-const operations={prepareBudgetFile,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+const operations={prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);

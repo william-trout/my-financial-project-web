@@ -1,11 +1,11 @@
-import {DatabaseClient} from "./client.js?v=20261204-306";
+import {DatabaseClient} from "./client.js?v=20261205-314";
 import {LocalCheckout} from "./checkout.js?v=20261204-302";
 import {AutoSync} from "./auto-sync.js?v=20261204-301";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261204-296";
 import {backupSettings} from "./backup-settings.js?v=20261204-304";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient("./worker.js?v=20261204-310&slot=checkout");
+const client=new DatabaseClient("./worker.js?v=20261205-314&slot=checkout");
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionAttempted=false,permissionBusy=false;
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
@@ -119,6 +119,7 @@ export const api=Object.freeze({
  ...Object.fromEntries(reads.map(n=>[n,(...args)=>read(n,...args)])),
  ordinaryTransaction:(next,old,remove,baseline)=>remove?write("deleteSelectedTransactions",[[old.id],baseline]):write("ordinaryTransaction",[next,old,false,baseline]),
  ...Object.fromEntries(["deleteSelectedTransactions","changeSelectedTransactionCategory","moveSelectedTransactions","setSelectedTransactionStatus"].map(n=>[n,(...args)=>write(n,args)])),
+ commitEmpowerImport:(raw,selection,baseline)=>write("commitEmpowerImport",[raw,selection,baseline]),
  saveImportConfiguration:(config,baseline)=>write("saveImportConfiguration",[config,baseline],{refresh:false}),
  saveAccount:(account,values,baseline)=>write("maintainAccount",[account?.id??null,values,baseline]),
  saveAccountOrder:async ids=>{await initializeStorage();if(!active)throw Error("Open a test database in Settings.");const result=await exclusive(async()=>rpc("saveAccountOrder",ids,await rpc("captureConcurrency")));notifyHistory();return result;},

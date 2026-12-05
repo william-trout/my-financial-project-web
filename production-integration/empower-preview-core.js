@@ -1,0 +1,142 @@
+/* Shared pure Empower preview rules: browser and database worker. */
+(function(){
+"use strict";
+const norm=x=>String(x??"").trim().replace(/\s+/g," ").toLowerCase();
+const key=(a,d,p,c)=>JSON.stringify([String(a),d,norm(p),c]);
+const fingerprint=(a,d,p,c)=>"empower:v1:"+key(a,d,p,c);
+const shortKey=(a,d,c)=>JSON.stringify([String(a),d,c]);
+function csv(text){
+ const out=[];let record=[],field="",quoted=false,closed=false;
+ text=String(text).replace(/^\uFEFF/,"");
+ for(let i=0;i<text.length;i++){const ch=text[i];if(quoted){if(ch==='"'){if(text[i+1]==='"'){field+='"';i++;}else{quoted=false;closed=true;}}else field+=ch;continue;}
+ if(ch==='"'&&!field&&!closed){quoted=true;continue;}if(ch==='"'||(closed&&!/[,\r\n]/.test(ch)))throw Error("Invalid CSV quoting near character "+i);
+ if(ch===","){record.push(field);field="";closed=false;}else if(ch==="\r"||ch==="\n"){if(ch==="\r"&&text[i+1]==="\n")i++;record.push(field);out.push(record);record=[];field="";closed=false;}else field+=ch;}
+ if(quoted)throw Error("Unclosed CSV quote");if(field||record.length||closed){record.push(field);out.push(record);}
+ return out.filter(r=>r.some(x=>x.trim()));
+}
+function dateValue(s){s=String(s).trim();let m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/),y,mo,d;if(m){[,y,mo,d]=m;}else{m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);if(!m)throw Error("Unsupported date: "+s);[,mo,d,y]=m;if(y.length===2)y="20"+y;}
+ const iso=y+"-"+mo.padStart(2,"0")+"-"+d.padStart(2,"0");const t=new Date(iso+"T00:00:00Z");if(!Number.isFinite(t.getTime())||t.toISOString().slice(0,10)!==iso)throw Error("Invalid date: "+s);return iso;}
+function centsValue(s){s=String(s).trim();let neg=false;if(/^\(.*\)$/.test(s)){neg=true;s=s.slice(1,-1);}s=s.replace(/^\$/,"").replace(/^-[$]/,"-");if(!/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(s))throw Error("Invalid amount: "+s);const n=Math.round(Number(s.replace(/,/g,""))*100)*(neg?-1:1);if(!Number.isSafeInteger(n))throw Error("Amount out of range");return n;}
+function parse(text){const r=csv(text);if(!r.length)throw Error("Empty CSV");const h=r.shift().map(norm),required=["date","account","description","category","amount"];for(const k of required)if(h.filter(x=>x===k).length!==1)throw Error("Missing or duplicate CSV column: "+k);
+ return r.map((v,i)=>{try{if(v.length!==h.length)throw Error("Wrong column count");const get=k=>v[h.indexOf(k)]??"";const account=get("account").trim();if(!account)throw Error("Missing account");return {id:String(i+1),date:dateValue(get("date")),account,description:get("description").trim(),category:get("category").trim(),tags:get("tags").trim(),cents:centsValue(get("amount"))};}catch(e){throw Error("CSV data row "+(i+1)+": "+e.message);}});}
+// A source account is resolved only by a valid saved mapping or an explicit skip mode.
+function unmatchedAccounts(raw,data){
+ const names=[...new Set(raw.filter(x=>!sourceExclusion(x,data.config)).map(x=>x.account))].sort((a,b)=>a.localeCompare(b));
+ const mappings=new Map(data.config.accounts.map(x=>[x.source,x]));
+ const destinations=new Set(data.accounts.map(x=>String(x.id)));
+ return names.filter(name=>{const m=mappings.get(name);return !m||(!["ignore","balance"].includes(m.mode)&&(!["all","external"].includes(m.mode)||!destinations.has(String(m.target))));});
+}
+// Older rules with non-CSV conditions need explicit review; never silently broaden them.
+function legacyRule(r){return !!r.accountId||!!norm(r.accountType);}
+function hasRuleCondition(r){return !!(norm(r.account)||norm(r.category)||norm(r.tags)||norm(r.description));}
+function ruleMatches(r,x){
+ if(legacyRule(r)||!hasRuleCondition(r))return false;
+ const eq=(wanted,actual)=>!norm(wanted)||norm(wanted)===norm(actual);
+ const tags=String(x.tags??"").split(/[,;|]/).map(norm);
+ return eq(r.account,x.account)&&eq(r.category,x.category)
+  &&(!norm(r.tags)||norm(r.tags)===norm(x.tags)||tags.includes(norm(r.tags)))
+  &&(!norm(r.description)||norm(x.description).includes(norm(r.description)));
+}
+function sourceExclusion(x,c){return c.rules.find(r=>ruleMatches(r,x));}
+function needsRuleReview(config){return config.rules.some(r=>legacyRule(r)||!hasRuleCondition(r));}
+function ruleReason(r){return "Rule: "+[r.account,r.description,r.category,r.tags?"Tag: "+r.tags:""].filter(Boolean).join(" / ");}
+const isTransfer=x=>/^(transfers?|credit card payments?)$/i.test(String(x.category||"").trim());
+function categoryChoices(data){
+ // These are logical income buckets, not necessarily rows in the category catalog.
+ // Use the same canonical IDs and display names as the transaction editor/worker.
+ const income=[
+  {id:"Category/__ImmediateIncome__",name:"Income Available This Month",group:"Income",label:"Income Available This Month"},
+  {id:"Category/__DeferredIncome__",name:"Income Available Next Month",group:"Income",label:"Income Available Next Month"}
+ ];
+ const builtIn=new Set(income.map(c=>c.id)),groups=new Map((data.groups||[]).map(g=>[String(g.id),g]));
+ const ordinary=(data.categories||[]).filter(c=>{
+  const id=String(c.id),g=groups.get(String(c.groupId));
+  return !builtIn.has(id)&&!!g&&!c.hidden&&!g.hidden&&!/^(?:MasterCategory\/__(?:Internal|Hidden)__)$/.test(String(g.id))&&!/^__internal__$/i.test(g.name||"")&&id!=="Category/__Split__";
+ }).map(c=>{const g=groups.get(String(c.groupId));return {id:String(c.id),name:c.name,group:g?.name||c.group||"",label:[g?.name||c.group,c.name].filter(Boolean).join(" → ")};});
+ return [...income,...ordinary];
+}
+function assignOrdinaryCategories(rows,accounts,choices,mappings,overrides=new Map()){
+ const byId=new Map(choices.map(c=>[c.id,c])),bySource=new Map((mappings||[]).map(m=>[norm(m.source),String(m.target)])),accountById=new Map(accounts.map(a=>[String(a.id),a]));
+ for(const x of rows){if(x.status!=="Ready"||isTransfer(x))continue;
+  const manual=overrides.get(x.id),target=manual&&manual.accountId===String(x.accountId)&&manual.source===norm(x.category)?manual.categoryId:bySource.get(norm(x.category));
+  const category=byId.get(target);x.categoryId=category?.id??null;x.transferPreview=category?.label||"";
+  const base=String(x.reason||"").split("; ").filter(n=>n&&n!=="Needs category");
+  const a=accountById.get(String(x.accountId));if(!category&&(a?.onBudget??a?.on_budget))base.push("Needs category");
+  x.reviewReason=base.join("; ");
+ }
+ return rows;
+}
+function classify(raw,data){const c=data.config,accountMap=new Map(c.accounts.map(x=>[x.source,x])),accounts=new Map(data.accounts.map(x=>[String(x.id),x]));
+ const ids=new Map(),exact=new Map(),near=new Set(),seen=new Set(),claimed=new Set();for(const t of data.tx){const cents=Math.round(Number(t.amount)*100),a=String(t.account);if(t.import_id)ids.set(t.import_id,t);const k=key(a,t.date,t.payee,cents);if(!exact.has(k))exact.set(k,[]);exact.get(k).push(t);near.add(shortKey(a,t.date,cents));}
+ const mapped=raw.map(x=>{const r={...x,status:"Ready",reason:"",selected:true,target:"",categoryId:null};const done=(status,reason)=>Object.assign(r,{status,reason,selected:false});
+ const m=accountMap.get(x.account),a=accounts.get(String(m?.target));if(a){r.accountId=String(a.id);r.target=a.name;}
+ const sourceRule=sourceExclusion(x,c);if(sourceRule)return done("Excluded",ruleReason(sourceRule));
+ if(!m)return done("Unmapped","Configure account");
+ if(m.mode==="ignore"||m.mode==="balance")return done("Excluded",m.mode==="ignore"?"Account ignored":"Balance only");
+ if(!a||!["all","external"].includes(m.mode))return done("Unmapped","Choose an open destination account");
+ if(m.mode==="external"&&(/^(investment income|securities trades)$/i.test(x.category)||/\b(purchase into core account|redemption from core account|reinvestment)\b/i.test(x.description)))return done("Excluded","Internal investment activity");
+ r.importId=fingerprint(r.accountId,x.date,x.description,x.cents);const k=key(r.accountId,x.date,x.description,x.cents);
+ if(seen.has(k))return done("Duplicates","Repeated row in CSV");seen.add(k);
+ if(ids.has(r.importId)){claimed.add(ids.get(r.importId).id);return done("Duplicates","Stored import ID");}
+ const candidates=exact.get(k)||[];if(candidates.length){const t=candidates.find(t=>!t.import_id&&!claimed.has(t.id));if(t){r.linkId=t.id;claimed.add(t.id);}return done("Duplicates","Existing account/date/payee/amount");}
+ if(near.has(shortKey(r.accountId,x.date,x.cents)))return done("Duplicates","Existing account/date/amount (payee may differ)");
+ if(!isTransfer(r)&&!r.categoryId&&(a.onBudget??a.on_budget))r.reason+=(r.reason?"; ":"")+"Needs category";
+ return r;});assignOrdinaryCategories(mapped,data.accounts,categoryChoices(data),c.categoryMappings);return mapped;}
+function pairs(selected,enabled,manual=new Map()){const map=new Map();if(!enabled)return map;const t=selected.filter(isTransfer);const wanted=x=>manual.get(x.id)?.targetId;const matches=x=>t.filter(y=>x!==y&&x.accountId!==y.accountId&&x.date===y.date&&x.cents!==0&&x.cents===-y.cents&&(!wanted(x)||wanted(x)===String(y.accountId))&&(!wanted(y)||wanted(y)===String(x.accountId)));
+ for(const x of t){const m=matches(x);if(m.length===1&&matches(m[0]).length===1)map.set(x.id,m[0]);}return map;}
+function resolveTransferTargets(rows,selected,accounts,manual,enabled){
+ const byId=new Map(accounts.map(a=>[String(a.id),a]));
+ const valid=new Map();
+ for(const x of rows){const m=manual.get(x.id);if(m&&m.sourceId===String(x.accountId)&&m.targetId!==String(x.accountId)&&byId.has(m.targetId)&&isTransfer(x)&&x.status==="Ready")valid.set(x.id,m);}
+ const pair=pairs(rows.filter(x=>selected.has(x.id)&&x.status==="Ready"),enabled,valid);
+ for(const x of rows){
+  x.transferTargetId=null;x.transferPreview="";x.transferPairId=null;x.transferTargetManual=false;x.reviewReason=x.reason;
+  if(x.status!=="Ready"||!isTransfer(x))continue;
+  const other=pair.get(x.id),m=valid.get(x.id),id=m?.targetId??(other?String(other.accountId):null),target=byId.get(id),source=byId.get(String(x.accountId));
+  x.transferTargetId=target?String(target.id):null;x.transferPairId=other?.id??null;x.transferTargetManual=!!m;
+  x.transferPreview=target?"Transfer : "+target.name+(other?" (paired)":""):"Choose target account";
+  const notes=[x.reason];
+  if(!target)notes.push("Needs transfer target");
+  else if(!other)notes.push("No matching CSV counterpart");
+  if(target&&source&&Boolean(source.onBudget??source.on_budget)!==Boolean(target.onBudget??target.on_budget))notes.push("Needs category");
+  x.reviewReason=notes.filter(Boolean).join("; ");
+ }
+ return rows;
+}
+
+function validateEmpowerPlan(core,raw,data,selection){
+ if(!Array.isArray(raw)||!Array.isArray(selection)||!selection.length)throw Error("Select transactions to import.");
+ const ids=new Set();
+ for(const r of raw){
+  if(!r||typeof r.id!=="string"||ids.has(r.id)||typeof r.account!=="string"||typeof r.description!=="string"||typeof r.category!=="string"||typeof r.tags!=="string"||!Number.isSafeInteger(r.cents)||typeof r.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(r.date))throw Error("Invalid Empower source row.");
+  const date=new Date(r.date+"T00:00:00Z");
+  if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==r.date)throw Error("Invalid Empower transaction date.");
+  ids.add(r.id);
+ }
+ if(core.needsRuleReview(data.config))throw Error("Review obsolete exclusion rules before importing.");
+ if(core.unmatchedAccounts(raw,data).length)throw Error("Resolve all account mappings before importing.");
+ const fresh=core.classify(raw,data),byId=new Map(fresh.map(r=>[r.id,r])),accounts=new Map(data.accounts.map(a=>[String(a.id),a])),choices=core.categoryChoices(data),categories=new Set(choices.map(c=>c.id)),selected=new Set(),manualTargets=new Map(),manualCategories=new Map();
+ for(const s of selection){
+  const r=byId.get(s?.id);
+  if(!r||selected.has(s.id)||r.status!=="Ready"||s.importId!==r.importId)throw Error("Preview changed; reprocess and review before importing.");
+  selected.add(s.id);
+  if(core.isTransfer(r)){
+   if(s.transferTargetId){const target=String(s.transferTargetId);if(!accounts.has(target)||target===String(r.accountId))throw Error("Invalid transfer destination.");manualTargets.set(r.id,{sourceId:String(r.accountId),targetId:target});}
+  }else{
+   const categoryId=String(s.categoryId||"");if(categoryId&&!categories.has(categoryId))throw Error("A category is no longer available; reprocess.");
+   manualCategories.set(r.id,{accountId:String(r.accountId),source:core.norm(r.category),categoryId});
+  }
+ }
+ core.resolveTransferTargets(fresh,selected,data.accounts,manualTargets,data.config.matchTransfers);
+ core.assignOrdinaryCategories(fresh,data.accounts,choices,data.config.categoryMappings,manualCategories);
+ const selectedRows=fresh.filter(r=>selected.has(r.id));
+ for(const r of selectedRows){
+  if(!core.isTransfer(r))continue;
+  const other=byId.get(r.transferPairId),a=accounts.get(String(r.accountId)),b=accounts.get(String(r.transferTargetId));
+  if(!other||!selected.has(other.id)||other.transferPairId!==r.id||!b||String(other.accountId)!==String(r.transferTargetId)||r.cents===0||r.cents!==-other.cents)throw Error("Select both matching sides of every transfer, or deselect the unresolved transfer.");
+  if(Boolean(a.onBudget??a.on_budget)!==Boolean(b.onBudget??b.on_budget))throw Error("Cross-budget transfers need a budget category. Deselect them for this build.");
+ }
+ return selectedRows;
+}
+ globalThis.MFPEmpowerPreviewCore=Object.freeze({validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
+})();
