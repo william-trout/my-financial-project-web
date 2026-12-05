@@ -58,3 +58,8 @@ Primary-blue action buttons across the Settings accordions; Load Budget owns bot
 ## v305 — category editor access
 
 Fixes the budget category editor's out-of-scope catalog reference. Category name/row touch and Enter open the maintenance dialog with the latest catalog; the existing category-group selector is explicitly labeled for moving subcategories. Pending reorder writes are settled before editing. Saving a move reveals the active destination group and restores focus by category ID. Existing group arrows, hidden category handling and worker maintenance/undo remain in place. No schema changes.
+
+
+## v306 — Empower import preview restored
+
+The original CSV parsing, account matching, exclusion rules, duplicate classification, transfer pairing preview, selectable Ready rows, Excluded and Duplicates views, and reprocessing are available from Transaction Import again. The worker returns the same logical transaction fields through a named readImportPreviewData method, and mapping saves use the existing revision-checked configuration method. Preview supports content-based column sizing and copying a focused cell. Transaction commit remains disabled; only configuration changes can be persisted during the preview workflow. No schema change.

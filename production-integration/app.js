@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 305";
+document.getElementById("appBuild").textContent="JS 306";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -620,7 +620,7 @@ const descriptions={
 Accounts:"Account balances and individual account transaction registers will appear here.",
 Transactions:"Search, add, and manage transactions here.",
 Budget:"Monthly category balances and category maintenance.",
-Import:"Preview and import Empower transactions.",
+Import:"Preview Empower transactions.",
 Reports:"Monthly summaries and reports will appear here.",
 Settings:"Local data, encrypted backups, and preferences will appear here."
 };
@@ -657,7 +657,7 @@ const home=!page;
 document.getElementById("home").hidden=!home;
 document.getElementById("detail").hidden=home;
 if(home)requestAnimationFrame(()=>{if(!document.getElementById("home").hidden)window.focusMainMenuFirst?.();});
-if(!home){document.getElementById("pageTitle").classList.remove("account-register-title");document.getElementById("pageText").hidden=false;document.getElementById("pageTitle").textContent=page==="Import"?"Transaction Import":page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":page==="Transactions"?"":descriptions[page]||"";document.getElementById("pageText").hidden=!document.getElementById("pageText").textContent.trim();document.getElementById("pageText").style.display=document.getElementById("pageText").hidden?"none":"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();if(page==="Budget")renderBudget();if(page==="Import")document.getElementById("accountContent").textContent="Empower import is not yet enabled in this integration build.";if(page==="Settings"){window.MFPEmpowerImport?.settings(document.getElementById("accountContent"));window.MFPEnsureSettingsPanel?.();requestAnimationFrame(()=>{window.MFPEnsureSettingsPanel?.();arrangeSettingsAccordions();});}setBackButton("Home");document.getElementById("back").onclick=()=>show(null);if(page!=="Budget"&&(!same||!refreshGridState.size))focusPageFirst();}
+if(!home){document.getElementById("pageTitle").classList.remove("account-register-title");document.getElementById("pageText").hidden=false;document.getElementById("pageTitle").textContent=page==="Import"?"Transaction Import":page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":page==="Transactions"?"":descriptions[page]||"";document.getElementById("pageText").hidden=!document.getElementById("pageText").textContent.trim();document.getElementById("pageText").style.display=document.getElementById("pageText").hidden?"none":"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();if(page==="Budget")renderBudget();if(page==="Import"){const host=document.getElementById("accountContent");if(window.MFPEmpowerImport)window.MFPEmpowerImport.render(host);else host.textContent="Transaction import module could not load. Refresh the application.";}if(page==="Settings"){window.MFPEmpowerImport?.settings(document.getElementById("accountContent"));window.MFPEnsureSettingsPanel?.();requestAnimationFrame(()=>{window.MFPEnsureSettingsPanel?.();arrangeSettingsAccordions();});}setBackButton("Home");document.getElementById("back").onclick=()=>show(null);if(page!=="Budget"&&(!same||!refreshGridState.size))focusPageFirst();}
 }
 document.querySelectorAll("[data-page]").forEach(button=>button.addEventListener("click",()=>show(button.dataset.page)));
 
