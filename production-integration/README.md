@@ -143,3 +143,8 @@ Budget uses the standard collapsible title and context bars; its first column he
 ## v322 — readable month summary and keyboard import controls
 
 Month summary labels shortened to Unbudgeted, Overspent, Income, Budgeted and Available. Summary label and amount text enlarged from 9px to 12px; header group height increased to 100px to avoid vertical clipping. Income drilldown, signed colors and live available-balance updates retained. Enter/Space activates the exclusion-rule button or toggles the Ready-row checkbox using a column-specific keyboard handler. No changes to import processing, drafts or database schema.
+
+
+## v323 — blocking import progress and Budget activity return
+
+Import shows a non-dismissible native modal while the worker commits; success/error removes it and failed imports keep the draft. Budget first header cell restores the Back arrow beside the year. Activity/Income drilldown uses dedicated temporary browser history entries, with Escape/Back from register returning to a freshly queried popup and then to Budget; the popup retains the selected transaction, column and scroll position when available. Back from a Budget opened from Home traverses browser history rather than appending a new Home entry. Browser forward can revisit temporary entries; browser history cannot be arbitrarily deleted. No database changes.
