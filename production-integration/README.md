@@ -63,3 +63,8 @@ Fixes the budget category editor's out-of-scope catalog reference. Category name
 ## v306 — Empower import preview restored
 
 The original CSV parsing, account matching, exclusion rules, duplicate classification, transfer pairing preview, selectable Ready rows, Excluded and Duplicates views, and reprocessing are available from Transaction Import again. The worker returns the same logical transaction fields through a named readImportPreviewData method, and mapping saves use the existing revision-checked configuration method. Preview supports content-based column sizing and copying a focused cell. Transaction commit remains disabled; only configuration changes can be persisted during the preview workflow. No schema change.
+
+
+## v307 — Import preview transfer targets and cell copy
+
+Ordinary preview cell clicks copy their displayed values directly; the Copy Cell button remains a keyboard fallback. Transfer rows show grouped destination-account selectors (excluding the source account). Unique reciprocal same-date, opposite-amount CSV pairs are inferred; manual selections constrain pairing and survive reprocessing the same CSV when still valid. Unresolved targets and absent counterparts are explicitly flagged. On/off-budget transfers retain the category review warning. Tags are visible for exclusion-rule copying. No transaction writes or schema changes.
