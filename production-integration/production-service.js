@@ -5,7 +5,7 @@ import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261205-329";
 import {backupSettings} from "./backup-settings.js?v=20261205-329";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261205-336&slot=checkout",import.meta.url).href);
+const client=new DatabaseClient(new URL("./worker.js?v=20261205-338&slot=checkout",import.meta.url).href);
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionAttempted=false,permissionBusy=false,loadMessage="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
@@ -161,7 +161,7 @@ export const api=Object.freeze({
  saveImportConfiguration:(config,baseline)=>write("saveImportConfiguration",[config,baseline],{refresh:false}),
  saveAccount:(account,values,baseline)=>write("maintainAccount",[account?.id??null,values,baseline]),
  saveAccountOrder:async ids=>{await initializeStorage();if(!active)throw Error("Open a budget in Settings.");const result=await exclusive(async()=>rpc("saveAccountOrder",ids,await rpc("captureConcurrency")));notifyHistory();return result;},
- saveBudgetAssignment:(month,id,amount,months,baseline)=>write("saveBudgetAssignment",[month,id,amount,months,baseline],{refresh:false}),
+ saveBudgetAssignment:(month,id,amount,months,baseline,previous,previousHandling)=>write("saveBudgetAssignment",[month,id,amount,months,baseline,previous,previousHandling],{refresh:false}),
  saveBudgetOrder:(groups,categories,baseline)=>write("saveBudgetOrder",[groups,categories,baseline],{refresh:false}),
  saveBudgetCategory:(...args)=>write("saveBudgetCategory",args,{refresh:false}),
  saveOverspendingHandling:(...args)=>write("saveOverspendingHandling",args,{refresh:false}),

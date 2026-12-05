@@ -993,7 +993,7 @@ async function loadBudgetWindow(months){
  const maps=new Map(months.map(m=>[m,new Map()]));
  for(const row of read("SELECT month,category_id,beginning,budgeted,activity,ending,handling FROM mfp_monthly_balances WHERE month IN ("+marks+")",args))maps.get(row.month.slice(0,7)).set(String(row.category_id),row);
  const summaries=new Map(read("SELECT * FROM mfp_monthly_summary WHERE month IN ("+marks+")",args).map(row=>[row.month.slice(0,7),row]));
- return {monthMaps:months.map(m=>maps.get(m)),summaries,invalidActivity:readInvalidBudgetActivity(db,months),_occ:occToken(bytes)};
+ return {monthMaps:months.map(m=>maps.get(m)),summaries,invalidActivity:readInvalidBudgetActivity(db,months),_occ:{...occToken(bytes),checkoutId:no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null}};
  }finally{db.close();}
 }
 async function loadBudgetMonth(month){
@@ -1463,8 +1463,25 @@ async function saveAccountOrder(ids,baseline){
  positions.forEach((pos,i)=>all[pos]=ordered[i]);
  return commitWorkingCopy(()=>all.forEach((x,i)=>nx("INSERT INTO mfp_s6_account_order(account_id,position) VALUES(?,?) ON CONFLICT(account_id) DO UPDATE SET position=excluded.position WHERE position<>excluded.position",[x.id,i])),"Reorder accounts",null,null,true,{kind:"account",baseline});
 }
-async function saveBudgetAssignment(month,categoryId,amount,months,baseline){
- saveBudgetAllocation(month,categoryId,amount,null,baseline);
+// A budget cell is its own conflict scope. An unrelated committed edit
+// can advance the revision while this cell is waiting in the worker queue.
+function canSaveBudgetCell(baseline,currentRevision,checkoutId,previous,previousHandling,currentAmount,currentHandling){
+ if(!baseline)return false;
+ if(baseline.checkoutId!=null&&baseline.checkoutId!==checkoutId)return false;
+ if(baseline.revision===currentRevision)return true;
+ return !!checkoutId&&baseline.checkoutId===checkoutId&&Number.isSafeInteger(previous)
+   &&previous===currentAmount&&previousHandling===currentHandling;
+}
+async function saveBudgetAssignment(month,categoryId,amount,months,baseline,previous,previousHandling){
+ if(!native)throw Error("No open budget.");
+ const m=budgetMonth(month);budgetCategory(categoryId);
+ const checkoutId=no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null;
+ const existing=nr("SELECT a.budgeted_milliunits,a.overspending_handling FROM monthly_allocations a JOIN monthly_budgets b ON b.entity_id=a.monthly_budget_id WHERE date(b.month,'start of month')=? AND a.category_id=?",[m,categoryId]);
+ if(existing.length>1)throw Error("Multiple source allocations for this category/month; no changes saved.");
+ const currentAmount=Math.round(Number(existing[0]?.budgeted_milliunits??0)*100),currentHandling=existing[0]?.overspending_handling||"AffectsBuffer";
+ if(!canSaveBudgetCell(baseline,revision,checkoutId,previous,previousHandling,currentAmount,currentHandling))throw Object.assign(Error("This category/month has changed since you edited it. Review the current value before trying again."),{code:"MFP_OCC"});
+ // No asynchronous gap between the comparison and journaled write.
+ saveBudgetAllocation(month,categoryId,amount,null,occToken(revision));
  return loadBudgetWindow(months);
 }
 
