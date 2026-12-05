@@ -53,3 +53,8 @@ Backup & Recovery decrypts the original backup, prepares and verifies a schema-6
 ## v304 — Settings layout
 
 Primary-blue action buttons across the Settings accordions; Load Budget owns both opening and unencrypted export. Database Storage retains verified check-in, integrity checks, save status, diagnostics and collapsed storage-recovery tools. Backup & Recovery retains encrypted create/load actions and uses a compact eye toggle alongside the password input, suppressing the duplicate native Edge reveal control. YNAB checkpoint options grouped and indented, with Import and Download on its own full-width row. No database or storage behavior changes.
+
+
+## v305 — category editor access
+
+Fixes the budget category editor's out-of-scope catalog reference. Category name/row touch and Enter open the maintenance dialog with the latest catalog; the existing category-group selector is explicitly labeled for moving subcategories. Pending reorder writes are settled before editing. Saving a move reveals the active destination group and restores focus by category ID. Existing group arrows, hidden category handling and worker maintenance/undo remain in place. No schema changes.
