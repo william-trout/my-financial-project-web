@@ -73,3 +73,8 @@ Ordinary preview cell clicks copy their displayed values directly; the Copy Cell
 ## v308 — exclusion-rule shortcut and visible duplicate rows
 
 The preview defaults to ready plus duplicate rows; duplicates are gray, unchecked and disabled. Existing import IDs and exact account/date/payee/amount matches still take priority; account/date/amount now also suppresses likely duplicates even if the payee was edited. Repeated identical CSV rows remain suppressed. Each row has a filter-minus icon opening the shared exclusion rule editor with all four original CSV fields prefilled; saving persists only the rule and reprocesses the preview. Transfer target choices display the MFP category notation (Transfer : Account). Final transaction writing remains disabled; no schema changes.
+
+
+## v309 — all preview rows and column clipping
+
+The default preview displays all source rows, including exclusions. Duplicate rows are gray; excluded rows are gray with their text struck through. Neither can be selected for import. Status filters remain available. Preview cells, wrappers, headers and embedded transfer selectors clip overflowing content with ellipses; full data remains available for clipboard copying. No database or import classification changes.

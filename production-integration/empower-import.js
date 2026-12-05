@@ -233,11 +233,11 @@ function render(host){
  const status=el("p","Choose the Empower CSV export. No transactions are changed during preview.");status.setAttribute("role","status");
  const summary=el("p"),toolbar=el("div");toolbar.style.cssText="display:flex;gap:5px;flex-wrap:wrap;align-items:center";
  const stage=el("div");stage.className="mfp-import-preview-stage";stage.hidden=true;
- const tabs=options([["Preview","Preview — ready + duplicates"],["Ready","Ready only"],["Excluded","Excluded"],["Duplicates","Duplicates"]],view,"Preview status");tabs.onchange=()=>{view=tabs.value;draw();};
- const gridHost=el("div");gridHost.className="financial-grid ag-theme-quartz";gridHost.style.height="min(58dvh,480px)";
+ const tabs=options([["Preview","Preview — all rows"],["Ready","Ready only"],["Excluded","Excluded"],["Duplicates","Duplicates"]],view,"Preview status");tabs.onchange=()=>{view=tabs.value;draw();};
+ const gridHost=el("div");gridHost.className="financial-grid ag-theme-quartz mfp-import-preview-grid";gridHost.style.height="min(58dvh,480px)";
  const configure=button("Configure",()=>configUI(raw,reprocess)),run=button("Reprocess",()=>reprocess()),doImport=button("Import 0",()=>{});
  doImport.title="Transaction writing is not yet enabled in this integration build.";
- const previewNotice=el("p","Gray rows are duplicates and will be skipped. Use the filter icon to create an exclusion rule from a row. Preview only — transaction writing is not enabled yet.");
+ const previewNotice=el("p","Gray = duplicate; gray with a line through it = excluded. Both will be skipped. Use the filter icon to create an exclusion rule. Preview only — transaction writing is not enabled yet.");
  let copyValue=null;
  async function copyCell(value){if(value===null||working)return;try{await navigator.clipboard.writeText(value);status.textContent="Cell copied to clipboard.";}catch(err){status.textContent="Could not copy: "+err.message;}}
  const copy=button("Copy Cell",()=>copyCell(copyValue));
@@ -251,9 +251,9 @@ function render(host){
  configure.disabled=working||!previewReady;run.disabled=working||!previewReady;file.disabled=working;picker.setAttribute("aria-disabled",String(working));all.disabled=none.disabled=working||!counts.Ready;}
  function clearPreview(){copyValue=null;reviewRules=false;previewReady=false;preview=[];expectedConfig="";selected.clear();if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();update();}
  function resetFile(message){manualTargets.clear();raw=[];filename="";file.value="";pickerText.textContent="Choose File";clearPreview();status.textContent=message;}
- function draw(){if(!previewReady)return;copyValue=null;if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();const data=preview.filter(x=>view==="Preview"?x.status==="Ready"||x.status==="Duplicates":x.status===view);resolveTransferTargets(preview,selected,accounts,manualTargets,matchTransfers);
+ function draw(){if(!previewReady)return;copyValue=null;if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();const data=preview.filter(x=>view==="Preview"||x.status===view);resolveTransferTargets(preview,selected,accounts,manualTargets,matchTransfers);
  if(!window.agGrid?.createGrid){gridHost.append(el("p","AG Grid unavailable. Reload before importing."));update();return;}
- const col=(field,headerName,width)=>({field,headerName,width,filter:true,sortable:true,resizable:true});
+ const col=(field,headerName,width)=>({field,headerName,width,filter:true,sortable:true,resizable:true,cellClass:"mfp-preview-text",tooltipValueGetter:p=>p.value==null?"":field==="cents"?(p.value/100).toFixed(2):String(p.value)});
  const ruleCol={headerName:"",colId:"excludeRule",width:38,minWidth:38,maxWidth:38,sortable:false,filter:false,resizable:false,cellRenderer:p=>{
   const x=p.data,b=button("",()=>{if(working||document.querySelector("dialog[open]"))return;
    editExclusionRule({account:x.account,description:x.description,category:x.category,tags:x.tags},false,async rule=>{
@@ -269,18 +269,18 @@ function render(host){
  }};
 
  const refreshTransfers=()=>{resolveTransferTargets(preview,selected,accounts,manualTargets,matchTransfers);grid?.refreshCells({columns:["transferPreview","reviewReason"],force:true});update();};
- const transferCol={...col("transferPreview","MFP category (transfer)",215),cellRenderer:p=>{
+ const transferCol={...col("transferPreview","MFP category (transfer)",215),cellClass:"mfp-preview-transfer",cellRenderer:p=>{
   if(p.data.status!=="Ready"||!isTransfer(p.data))return "";
   const x=p.data,choices=[["","Automatic / choose target"],...window.MFPDropdown.accountItems(accounts.filter(a=>String(a.id)!==String(x.accountId))).map(([id,name,group])=>[id,"Transfer : "+name,group])];
   const pick=options(choices,x.transferTargetId??"","Transfer target for "+x.description);
-  pick.style.cssText="width:100%;height:28px;min-width:0;font-size:12px;padding:1px 5px";
+  pick.style.cssText="width:100%;max-width:100%;height:28px;min-width:0;font-size:12px;padding:1px 5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box";
   pick.title=x.transferPreview+(x.transferTargetManual?" — manually selected":"");
   if(!x.transferTargetId){pick.style.color="#a02828";pick.style.fontWeight="600";}
   pick.onchange=()=>{if(pick.value)manualTargets.set(x.id,{sourceId:String(x.accountId),targetId:pick.value});else manualTargets.delete(x.id);refreshTransfers();};
   return pick;
  }};
 
- grid=window.agGrid.createGrid(gridHost,{theme:"legacy",rowData:data,enableCellTextSelection:true,ensureDomOrder:true,onCellFocused:p=>{const field=p.column?.getColDef()?.field,row=p.rowIndex==null?null:p.api.getDisplayedRowAtIndex(p.rowIndex)?.data;copyValue=field&&row?String(field==="cents"?(row.cents/100).toFixed(2):row[field]??""):null;update();},onCellClicked:p=>{const field=p.colDef.field;if(p.event?.target?.closest?.("button,input,select"))return;copyValue=field?String(field==="cents"?(p.data.cents/100).toFixed(2):p.data[field]??""):null;update();void copyCell(copyValue);},getRowId:p=>p.data.id,getRowStyle:p=>p.data.status==="Duplicates"?{backgroundColor:"#f2f3f4",color:"#87919b"}:undefined,defaultColDef:{sortable:true,filter:true,resizable:true},columnDefs:[ruleCol,...(view==="Ready"||view==="Preview"?[{headerName:"✓",width:48,sortable:false,filter:false,cellRenderer:p=>{const c=el("input");c.type="checkbox";const ready=p.data.status==="Ready";c.disabled=!ready;c.checked=ready&&selected.has(p.data.id);c.setAttribute("aria-label",ready?"Include transaction":"Duplicate — skipped");c.onchange=()=>{if(!ready)return;if(c.checked)selected.add(p.data.id);else selected.delete(p.data.id);refreshTransfers();};return c;}}]:[]),col("date","Date",105),col("target","Account",145),col("description","Description",200),{...col("cents","Amount",100),valueFormatter:p=>(p.value/100).toFixed(2)},col("category","Source category",150),col("reviewReason","Review / reason",220),transferCol,col("account","Empower account",155),col("tags","Tags",125)],rowHeight:32,headerHeight:32,onFirstDataRendered:p=>p.api.autoSizeColumns?.(p.api.getColumns().filter(c=>c.getColDef().field).map(c=>c.getColId()))});update();}
+ grid=window.agGrid.createGrid(gridHost,{theme:"legacy",rowData:data,enableCellTextSelection:true,ensureDomOrder:true,onCellFocused:p=>{const field=p.column?.getColDef()?.field,row=p.rowIndex==null?null:p.api.getDisplayedRowAtIndex(p.rowIndex)?.data;copyValue=field&&row?String(field==="cents"?(row.cents/100).toFixed(2):row[field]??""):null;update();},onCellClicked:p=>{const field=p.colDef.field;if(p.event?.target?.closest?.("button,input,select"))return;copyValue=field?String(field==="cents"?(p.data.cents/100).toFixed(2):p.data[field]??""):null;update();void copyCell(copyValue);},getRowId:p=>p.data.id,getRowClass:p=>p.data.status==="Excluded"?"mfp-preview-excluded":p.data.status==="Duplicates"?"mfp-preview-duplicate":undefined,defaultColDef:{sortable:true,filter:true,resizable:true},columnDefs:[ruleCol,...(view==="Ready"||view==="Preview"?[{headerName:"✓",width:48,sortable:false,filter:false,cellRenderer:p=>{const c=el("input");c.type="checkbox";const ready=p.data.status==="Ready";c.disabled=!ready;c.checked=ready&&selected.has(p.data.id);c.setAttribute("aria-label",ready?"Include transaction":p.data.status==="Excluded"?"Excluded — skipped":"Duplicate — skipped");c.onchange=()=>{if(!ready)return;if(c.checked)selected.add(p.data.id);else selected.delete(p.data.id);refreshTransfers();};return c;}}]:[]),col("date","Date",105),col("target","Account",145),col("description","Description",200),{...col("cents","Amount",100),valueFormatter:p=>(p.value/100).toFixed(2)},col("category","Source category",150),col("reviewReason","Review / reason",220),transferCol,col("account","Empower account",155),col("tags","Tags",125)],rowHeight:32,headerHeight:32,onFirstDataRendered:p=>p.api.autoSizeColumns?.(p.api.getColumns().filter(c=>c.getColDef().field).map(c=>c.getColId()))});update();}
  async function reprocess(){
   const ticket=++generation,current=()=>ticket===generation&&gridHost.isConnected;
   clearPreview();if(!raw.length)return;
