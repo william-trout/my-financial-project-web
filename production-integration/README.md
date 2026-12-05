@@ -18,3 +18,8 @@ The database worker captures a consistent committed image in a serialized checko
 ## v297 — transaction editor row position
 
 Save and Delete in the transaction editor restore the same displayed row index and column after the SQLite-backed grid has refreshed. If the row was last, focus moves to the new last row. If the result is empty, focus moves to Add Transaction. This does not change schema, worker storage, or synchronization.
+
+
+## v298 — preserve transaction register viewport
+
+Capture the original grid pixel offset and outer page position when opening the editor. After a successful edit, wait for the real SQLite row count, restore the original first visible row and pixel offset, restore cursor by displayed index, then correct any browser focus-induced scrolling. Clamp only at the end of a shortened register. The editor viewport restore is a one-time action, not reused for later filter or sort changes. No schema or synchronization changes.
