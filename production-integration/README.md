@@ -133,3 +133,8 @@ One category autocomplete offers ordinary categories, both income categories, an
 ## v320 — persistent Empower import draft
 
 A local draft keyed by the current checkout session retains parsed CSV rows, manual category/transfer choices, checkboxes, preview view, sort/filter and scroll/focus position. Entering Transaction Import automatically restores and revalidates the draft rather than prompting for a CSV. The file picker is hidden until a successful import or confirmed Discard Draft. Explicit Reprocess still selects all Ready rows. Cancelled mapping, failed imports and navigation retain the draft. Local-storage failure is reported, with in-memory session fallback. Draft data stays device-local, outside budget/undo history. No schema change; root production untouched.
+
+
+## v321 — direct import and shared Budget header
+
+Budget uses the standard collapsible title and context bars; its first column header keeps the year selector only. Preview category selection restores the current row's input focus after refresh; closed-popup Up/Down is scoped to the category input, never the whole grid. Import no longer blocks on unresolved or cross-budget transfer rows. The selected CSV postings are inserted as cleared, unapproved transactions in one undo operation, exactly one record per selected row. Matching selected transfer sides are linked, including cross-budget pairs (missing budget category flagged for review). Unmatched transfers retain the intended destination as an invalid category label and a note; they do not create an extra counterpart or modify an existing transaction. Existing duplicate/exclusion checks and concurrency guards still apply. A successful commit clears the draft; failures retain it. No schema upgrade.

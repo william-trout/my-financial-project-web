@@ -111,9 +111,9 @@ function resolveTransferTargets(rows,selected,accounts,manual,enabled){
   x.transferTargetId=target?String(target.id):null;x.transferPairId=other?.id??null;x.transferTargetManual=!!m;
   x.transferPreview=target?"Transfer : "+target.name+(other?" (paired)":""):"Choose target account";
   const notes=[x.reason];
-  if(!target)notes.push("Needs transfer target");
-  else if(!other)notes.push("No matching CSV counterpart");
-  if(target&&source&&Boolean(source.onBudget??source.on_budget)!==Boolean(target.onBudget??target.on_budget))notes.push("Needs category");
+  if(!target)notes.push("Needs transfer target — import for review");
+  else if(!other)notes.push("No matching CSV counterpart — import for review");
+  if(other&&target&&source&&Boolean(source.onBudget??source.on_budget)!==Boolean(target.onBudget??target.on_budget))notes.push("Needs budget category — import for review");
   x.reviewReason=notes.filter(Boolean).join("; ");
  }
  return rows;
@@ -150,8 +150,16 @@ function validateEmpowerPlan(core,raw,data,selection){
  for(const r of selectedRows){
   if(!core.isTransfer(r))continue;
   const other=byId.get(r.transferPairId),a=accounts.get(String(r.accountId)),b=accounts.get(String(r.transferTargetId));
-  if(!other||!selected.has(other.id)||other.transferPairId!==r.id||!b||String(other.accountId)!==String(r.transferTargetId)||r.cents===0||r.cents!==-other.cents)throw Error("Select both matching sides of every transfer, or deselect the unresolved transfer.");
-  if(Boolean(a.onBudget??a.on_budget)!==Boolean(b.onBudget??b.on_budget))throw Error("Cross-budget transfers need a budget category. Deselect them for this build.");
+  if(other){
+   if(!selected.has(other.id)||other.transferPairId!==r.id||!b||String(other.accountId)!==String(r.transferTargetId)||r.cents===0||r.cents!==-other.cents)throw Error("Transfer pair changed; reprocess the preview.");
+   if(Boolean(a.onBudget??a.on_budget)!==Boolean(b.onBudget??b.on_budget)&&(a.onBudget??a.on_budget))r.importReviewNote="Empower import: choose the budget category for this linked transfer to/from "+b.name+".";
+  }else{
+   // Preserve exactly the selected CSV row. Do not manufacture an opposite posting
+   // or edit an existing duplicate. The intended transfer remains visible for review.
+   r.pendingTransferLabel=b?"Transfer : "+b.name:"Transfer (destination not selected)";
+   r.importReviewNote="Empower import: "+r.pendingTransferLabel+". No matching selected counterpart was imported. Review the destination account before linking; do not create a duplicate posting.";
+   r.transferTargetId=null;r.transferPairId=null;r.categoryId=null;
+  }
  }
  return selectedRows;
 }
