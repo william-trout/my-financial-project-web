@@ -1,11 +1,11 @@
-import {DatabaseClient} from "./client.js?v=20261205-324";
+import {DatabaseClient} from "./client.js?v=20261205-325";
 import {LocalCheckout} from "./checkout.js?v=20261204-302";
 import {AutoSync} from "./auto-sync.js?v=20261204-301";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261204-296";
 import {backupSettings} from "./backup-settings.js?v=20261204-304";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient("./worker.js?v=20261205-324&slot=checkout");
+const client=new DatabaseClient("./worker.js?v=20261205-325&slot=checkout");
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionAttempted=false,permissionBusy=false;
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
@@ -72,9 +72,9 @@ async function initializeStorage(){
  ready=exclusive(async()=>{const r=await rpc("initializeStorage");await provider.load();active=!!r.connected;error="";await refreshPermission();sync.setEnabled(true);sync.contextChanged();return r;},{guard:true}).catch(e=>{report(e);throw e;});ready.then(()=>backups.daily()).catch(()=>{});return ready;
 }
 async function read(method,...args){await initializeStorage();return exclusive(()=>rpc(method,...args));}
-async function write(method,args,{refresh=true}={}){
+async function write(method,args,{refresh=true,onCommitted=null}={}){
  await initializeStorage();if(!active)throw Error("Open a test database in Settings.");
- const result=await exclusive(()=>rpc(method,...args));if(refresh)changed();else notifyHistory();void backups.daily();return result;
+ const result=await exclusive(()=>rpc(method,...args));if(onCommitted){try{onCommitted(result);}catch(e){log("Post-commit cleanup: "+e.message);}}if(refresh)changed();else notifyHistory();void backups.daily();return result;
 }
 function download(bytes,name){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([bytes],{type:"application/vnd.sqlite3"}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);}
 function action(fn){return ()=>{error="";Promise.resolve().then(fn).catch(report).finally(render);};}
@@ -119,7 +119,7 @@ export const api=Object.freeze({
  ...Object.fromEntries(reads.map(n=>[n,(...args)=>read(n,...args)])),
  ordinaryTransaction:(next,old,remove,baseline)=>remove?write("deleteSelectedTransactions",[[old.id],baseline]):write("ordinaryTransaction",[next,old,false,baseline]),
  ...Object.fromEntries(["deleteSelectedTransactions","changeSelectedTransactionCategory","moveSelectedTransactions","setSelectedTransactionStatus"].map(n=>[n,(...args)=>write(n,args)])),
- commitEmpowerImport:(raw,selection,baseline)=>write("commitEmpowerImport",[raw,selection,baseline]),
+ commitEmpowerImport:(raw,selection,baseline,draftId,onCommitted)=>write("commitEmpowerImport",[raw,selection,baseline,draftId],{onCommitted}),
  saveImportConfiguration:(config,baseline)=>write("saveImportConfiguration",[config,baseline],{refresh:false}),
  saveAccount:(account,values,baseline)=>write("maintainAccount",[account?.id??null,values,baseline]),
  saveAccountOrder:async ids=>{await initializeStorage();if(!active)throw Error("Open a test database in Settings.");const result=await exclusive(async()=>rpc("saveAccountOrder",ids,await rpc("captureConcurrency")));notifyHistory();return result;},

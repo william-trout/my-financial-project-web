@@ -1468,15 +1468,17 @@ async function saveBudgetAssignment(month,categoryId,amount,months,baseline){
  return loadBudgetWindow(months);
 }
 
-async function readImportConfiguration(){if(!native)throw Error("Load a budget first.");const data=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog();const raw=no("SELECT config_json FROM mfp_import_configuration WHERE source=?",["Empower"]);const x=raw?JSON.parse(raw.config_json):{};return {draftBudgetId:no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null,accounts:data.accounts.filter(a=>!a.closed),categories:catalog?.categories||[],groups:catalog?.groups||[],config:{accounts:Array.isArray(x.accounts)?x.accounts:[],categoryMappings:Array.isArray(x.categoryMappings)?x.categoryMappings:[],rules:Array.isArray(x.rules)?x.rules:[],matchTransfers:x.matchTransfers!==false},_occ:occToken(revision)};}
+async function readImportConfiguration(){if(!native)throw Error("Load a budget first.");const data=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog();const raw=no("SELECT config_json FROM mfp_import_configuration WHERE source=?",["Empower"]);const x=raw?JSON.parse(raw.config_json):{};return {draftBudgetId:no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null,lastCompletedEmpowerDraft:no("SELECT value FROM mfp_s6_settings WHERE key='empower-last-completed-draft'")?.value??null,accounts:data.accounts.filter(a=>!a.closed),categories:catalog?.categories||[],groups:catalog?.groups||[],config:{accounts:Array.isArray(x.accounts)?x.accounts:[],categoryMappings:Array.isArray(x.categoryMappings)?x.categoryMappings:[],rules:Array.isArray(x.rules)?x.rules:[],matchTransfers:x.matchTransfers!==false},_occ:occToken(revision)};}
 async function readImportPreviewData(){
  const data=await readImportConfiguration();
  const tx=nr("SELECT t.entity_id id,t.account_id account,t.txn_date date,t.amount_milliunits amount,t.import_id,p.name payee,t.category_id,t.target_account_id,t.transfer_transaction_id,EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AS is_split,EXISTS(SELECT 1 FROM mfp_split_transfers s WHERE s.counterpart_id=t.entity_id) AS is_split_counterpart FROM transactions t LEFT JOIN payees p ON p.entity_id=t.payee_id WHERE COALESCE(t.deleted,0)=0");
  const payeeHistory=nr("SELECT t.entity_id id,t.txn_date date,t.amount_milliunits amount,t.category_id,p.name payee FROM transactions t JOIN payees p ON p.entity_id=t.payee_id JOIN accounts a ON a.entity_id=t.account_id WHERE COALESCE(t.deleted,0)=0 AND COALESCE(p.deleted,0)=0 AND COALESCE(t.accepted,0)=1 AND a.on_budget=1 AND t.category_id IS NOT NULL AND COALESCE(t.target_account_id,\'\')=\'\' AND COALESCE(t.transfer_transaction_id,\'\')=\'\' AND NOT EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers s WHERE s.counterpart_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_invalid_categories c WHERE c.transaction_id=t.entity_id)");
  return {...data,tx,payeeHistory};
 }
-function commitEmpowerImport(raw,selection,baseline){
+function commitEmpowerImport(raw,selection,baseline,draftId=null){
  if(!native||baseline?.revision!==revision)throw conflict();
+ if(draftId!==null&&(typeof draftId!=="string"||!/^[0-9a-f-]{36}$/i.test(draftId)))throw Error("Invalid import draft ID.");
+ if(draftId&&no("SELECT value FROM mfp_s6_settings WHERE key='empower-last-completed-draft'")?.value===draftId)throw Error("This draft was already successfully imported. Reopen Transaction Import.");
  return readImportPreviewData().then(data=>{
   if(baseline.revision!==revision||data._occ?.revision!==revision)throw conflict();
   const core=globalThis.MFPEmpowerPreviewCore;
@@ -1523,6 +1525,7 @@ function commitEmpowerImport(raw,selection,baseline){
     const a=no("SELECT entity_id,account_id,target_account_id,transfer_transaction_id,amount_milliunits FROM transactions WHERE entity_id=?",[newIds.get(r.id)]),b=a&&no("SELECT entity_id,account_id,target_account_id,transfer_transaction_id,amount_milliunits FROM transactions WHERE entity_id=?",[a.transfer_transaction_id]);
     if(!a||!b||a.transfer_transaction_id!==b.entity_id||b.transfer_transaction_id!==a.entity_id||a.target_account_id!==b.account_id||b.target_account_id!==a.account_id||Math.round((Number(a.amount_milliunits)+Number(b.amount_milliunits))*100)!==0)throw Error("Imported transfer verification failed.");
    }
+   if(draftId)nx("INSERT INTO mfp_s6_settings(key,value) VALUES('empower-last-completed-draft',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[draftId]);
   },"Empower import: "+selected.length+" transactions",null,null,false,{kind:"transaction",baseline});
   return {...out,imported:selected.length,createdCounterparts:selected.filter(r=>r.createTransferCounterpart).length,linkedExisting:selected.filter(r=>r.existingTransferId).length,pendingTransfers:selected.filter(r=>r.pendingTransferLabel).length,needsTransferCategory:selected.filter(r=>r.transferTargetId&&(r.importReviewNote||r.counterpartReviewNote)).length};
  });

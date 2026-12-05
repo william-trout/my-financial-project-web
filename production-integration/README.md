@@ -153,3 +153,8 @@ Import shows a non-dismissible native modal while the worker commits; success/er
 ## v324 — selected transfer categories create actual transfers
 
 The MFP category is authoritative. Reciprocal selected CSV postings are linked; a unique existing same-date/opposite-amount posting in the chosen destination is reused without changing its amount, date, payee, bank status or import ID; otherwise an uncleared, unapproved counterpart is created. Ambiguous, already-linked, split or conflicting selected counterparts stop the atomic import instead of guessing or adding a duplicate. Both on-budget sides have null budget category. Cross-budget transfers retain existing valid on-budget category where possible, otherwise require review. Only rows without any destination can remain unresolved. Previously imported invalid transfer placeholders can be repaired by editing and saving the intended transfer in the register; the editor reuses a unique existing counterpart instead of blindly inserting a duplicate. Draft and single undo operation retained. No schema change.
+
+
+## v325 — remove completed import drafts reliably
+
+Commit stores the completed draft ID atomically in existing schema-6 settings (outside undo history). Import service invokes draft finalization before broadcasting database refresh. Cancel queued position saves and prevent stale callbacks from writing a completed draft. Clear memory and local storage, verify deletion, and reset the import screen. On reopening, a saved draft matching the durable completion receipt is discarded even if the browser was interrupted before cleanup. Failures before commit retain drafts. Previous-version drafts have no receipt and are not automatically discarded. No schema change.
