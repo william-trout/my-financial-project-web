@@ -7,7 +7,7 @@ function readDraft(key){const cached=draftMemory.get(key);if(cached&&!finishedDr
 function writeDraft(key,draft){if(finishedDrafts.has(draft.id))return;draftMemory.set(key,draft);localStorage.setItem(key,JSON.stringify(draft));}
 function removeDraft(key,id){const current=readDraft(key);if(current&&current.id!==id)return false;const persisted=localStorage.getItem(key);if(persisted&&JSON.parse(persisted).id!==id)return false;finishedDrafts.add(id);draftMemory.delete(key);localStorage.removeItem(key);if(localStorage.getItem(key)!==null)throw Error("Draft storage deletion could not be verified.");return true;}
 function completeDraft(key,id){finishedDrafts.add(id);const cached=draftMemory.get(key);if(cached?.id===id)draftMemory.delete(key);const persisted=localStorage.getItem(key);if(persisted&&JSON.parse(persisted).id===id)localStorage.removeItem(key);const remaining=localStorage.getItem(key);if(remaining&&JSON.parse(remaining).id===id)throw Error("Draft storage deletion could not be verified.");}
-const {applyCategoryOverrides,historicalCategories,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets}=globalThis.MFPEmpowerPreviewCore;
+const {categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,applyCategoryOverrides,historicalCategories,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets}=globalThis.MFPEmpowerPreviewCore;
 const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 const button=(text,fn)=>{const b=el("button",text);b.type="button";b.onclick=fn;return b;};
 function options(list,value,label="Choose option"){return window.MFPDropdown.create(list,value,{label,minWidth:320});}
@@ -86,9 +86,20 @@ function categoryAutocomplete(choices,current,label,onChange,{placeholder="Unass
  if(required&&!value){input.style.color="#a02828";input.style.fontWeight="600";}
  return wrap;
 }
+function editCategoryMapping(initial,choices,onSave){
+ const d=modal("Remember Category Mapping"),rule=categoryMapping(initial),fields=el("div");fields.className="mfp-rule-fields";
+ for(const [k,label] of [["account","Empower Account"],["description","Empower Description"],["category","Empower Category"]]){const input=el("input");input.type="text";input.value=rule[k];input.placeholder="Any";input.oninput=()=>{rule[k]=input.value;};fields.append(field(label,input));}
+ fields.append(field("MFP Category",categoryAutocomplete(choices,rule.target,"MFP Category",id=>{rule.target=id;})));
+ const error=el("p");error.setAttribute("role","status");const actions=el("div");actions.className="mfp-import-dialog-actions";let busy=false;
+ const cancel=button("Cancel",()=>d.close());cancel.className="editor-secondary";
+ const save=button("Save Mapping",async()=>{if(busy)return;const m=categoryMapping(rule);if(!m.target){error.textContent="Choose an MFP category.";return;}if(!categoryMappingSpecificity(m)&&!confirm("All three source fields are blank. Use this category as the default for every otherwise unmatched ordinary transaction?"))return;
+  try{busy=true;save.disabled=cancel.disabled=true;await onSave(m);d.close();}catch(e){error.textContent=e.message;}finally{busy=false;save.disabled=cancel.disabled=false;}
+ });save.className="editor-primary";d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
+ actions.append(cancel,save);d.append(el("p","Clear any source field to match any value. Rules with more populated fields take priority."),fields,error,actions);return d;
+}
 function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().then(data=>{
  const d=modal("Transaction Import Configuration",true),c=structuredClone(data.config);d.classList.add("mfp-import-config");
- let busy=false,activeTab="accounts",selectedRule=null;c.categoryMappings=Array.isArray(c.categoryMappings)?c.categoryMappings:[];
+ let busy=false,activeTab="accounts",selectedRule=null;c.categoryMappings=(Array.isArray(c.categoryMappings)?c.categoryMappings:[]).map(categoryMapping);
  d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
  const status=el("p");status.setAttribute("role","status");const body=el("div");body.className="mfp-config-body";
  const accountNames=[...new Set([...c.accounts.map(x=>x.source),...raw.filter(x=>!sourceExclusion(x,c)).map(x=>x.account)])].sort((a,b)=>a.localeCompare(b));
@@ -123,21 +134,29 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
   const matchLabel=el("label");matchLabel.className="mfp-config-check";matchLabel.append(match,el("span","Match unambiguous same-date opposite transfers"));body.append(matchLabel);
  }
  function drawCategories(){
-  const names=new Map();
-  for(const m of c.categoryMappings)if(norm(m.source))names.set(norm(m.source),m.source);
-  for(const x of raw)if(norm(x.category)&&!isTransfer(x)&&!sourceExclusion(x,c.config||c)&&!names.has(norm(x.category)))names.set(norm(x.category),x.category);
-  const t=el("table");t.className="mfp-mapping-table";const h=el("thead"),hr=el("tr");hr.append(el("th","Empower Category"),el("th","MFP Category"));h.append(hr);t.append(h);const tb=el("tbody");t.append(tb);
+  const existing=new Set(c.categoryMappings.map(categoryMappingKey));
+  for(const x of raw){if(!norm(x.category)||isTransfer(x)||sourceExclusion(x,c))continue;const m=categoryMapping({category:x.category});const k=categoryMappingKey(m);if(!existing.has(k)){existing.add(k);c.categoryMappings.push(m);}}
+  const toolbar=el("div");toolbar.className="mfp-rule-table-toolbar";
+  const add=button("+ Add Mapping",()=>{const m=categoryMapping({});c.categoryMappings.unshift(m);draw();body.querySelector("input[data-mapping-field]")?.focus();});add.className="editor-primary";toolbar.append(add);body.append(toolbar);
+  body.append(el("p","Blank source fields match anything. Most populated fields win (3, 2, 1, 0); ties use the first saved rule. Matching ignores case and extra spaces. Saved mappings take priority over payee history; a manual preview choice takes priority over all mappings."));
+  const wrapper=el("div");wrapper.style.cssText="overflow-x:auto;min-width:0;width:100%";
+  const t=el("table");t.className="mfp-mapping-table";t.style.cssText="width:100%;min-width:620px;table-layout:fixed";
+  const cols=el("colgroup");for(const width of ["22%","25%","20%","28%","5%"]){const col=el("col");col.style.width=width;cols.append(col);}t.append(cols);
+  const h=el("thead"),hr=el("tr");for(const label of ["Empower Account","Empower Description","Empower Category","MFP Category",""]){const th=el("th",label);th.scope="col";hr.append(th);}h.append(hr);t.append(h);
+  const tb=el("tbody");t.append(tb);
   const choices=[["","Unassigned"],...categoryItems.map(x=>[x.id,x.label,x.group])];
-  for(const name of [...names.values()].sort((a,b)=>a.localeCompare(b))){
-   const m=c.categoryMappings.find(x=>norm(x.source)===norm(name));const target=String(m?.target||"");
-   const list=target&&!categoryItems.some(x=>x.id===target)?[...choices,[target,"Unavailable category — choose another"]]:choices;
-   const dest=categoryAutocomplete(list,target,"MFP Category for "+name,id=>{c.categoryMappings=c.categoryMappings.filter(x=>norm(x.source)!==norm(name));if(id)c.categoryMappings.push({source:name,target:id});});
-   const tr=el("tr"),right=el("td");right.append(dest);tr.append(el("td",name),right);tb.append(tr);
+  for(const m of c.categoryMappings){
+   const tr=el("tr");
+   for(const [k,label] of [["account","Empower account"],["description","Empower description"],["category","Empower category"]]){
+    const td=el("td"),input=el("input");input.type="text";input.value=m[k];input.placeholder="Any";input.dataset.mappingField=k;input.setAttribute("aria-label",label);input.style.cssText="width:100%;min-width:0;box-sizing:border-box";input.oninput=()=>{m[k]=input.value;};td.append(input);tr.append(td);
+   }
+   const target=m.target,list=target&&!categoryItems.some(x=>x.id===target)?[...choices,[target,"Unavailable category — choose another"]]:choices;
+   const dest=categoryAutocomplete(list,target,"MFP Category",id=>{m.target=id;});
+   const right=el("td");right.append(dest);tr.append(right);
+   const remove=button("×",()=>{c.categoryMappings=c.categoryMappings.filter(x=>x!==m);tr.remove();});remove.title="Remove mapping";remove.setAttribute("aria-label","Remove mapping");remove.className="editor-secondary";const action=el("td");action.append(remove);tr.append(action);tb.append(tr);
   }
-  body.append(el("p","Mappings are optional defaults. Leave a category unassigned to review it transaction by transaction. Transfers use account destinations, not category mappings."));
-  if(names.size)body.append(t);
-  const row=el("div");row.className="mfp-config-add-account";const source=el("input");source.placeholder="Empower category name";source.setAttribute("aria-label","Empower category name");
-  const add=button("Add",()=>{const name=source.value.trim();if(name&&!isTransfer({category:name})&&!names.has(norm(name))){c.categoryMappings.push({source:name,target:""});draw();}});add.className="editor-secondary";row.append(source,add);body.append(row);
+  wrapper.append(t);body.append(wrapper);
+  body.append(el("p","Rows without an MFP category are not saved. Transfers continue to use account destinations."));
  }
  function editRule(index){editExclusionRule(index==null?{}:c.rules[index],index!=null,rule=>{if(index==null)c.rules.push(rule);else c.rules[index]=rule;selectedRule=rule;draw();});}
  function drawRules(){
@@ -177,6 +196,9 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
  const save=button("Save Configuration",async()=>{
   if(busy)return;
   if(c.rules.some(r=>!legacyRule(r)&&!hasRuleCondition(r))){switchTab("rules");status.textContent="Each exclusion rule needs at least one condition.";return;}
+  const mappings=c.categoryMappings.map(categoryMapping).filter(m=>m.target),keys=new Set();
+  for(const m of mappings){const k=categoryMappingKey(m);if(keys.has(k)){switchTab("categories");status.textContent="Duplicate category mapping conditions. Keep one destination for each account, description and category combination.";return;}keys.add(k);}
+  c.categoryMappings=mappings;
   // Unresolved accounts are prompted for only if their rows survive the exclusions.
   try{busy=true;save.disabled=cancel.disabled=true;await api().saveImportConfiguration(c,data._occ);d.close();await onSave();}
   catch(e){if(e.code==="MFP_OCC"){alert(e.message);d.close();await configUI(raw,onSave);}else status.textContent=e.message;}finally{busy=false;save.disabled=cancel.disabled=false;}
@@ -367,6 +389,28 @@ function render(host){
   if(row){row.querySelector("input[role=combobox]")?.focus({preventScroll:true});}
   else if(attempt<2)requestAnimationFrame(()=>focusCategoryRow(id,api,attempt+1));
  }
+ const mappingCol={headerName:"",headerTooltip:"Remember Category Mapping",colId:"categoryMappingRule",width:38,minWidth:38,maxWidth:38,sortable:false,filter:false,resizable:false,suppressKeyboardEvent:p=>activatePreviewControl(p,"button"),cellRenderer:p=>{
+  const x=p.data;if(x.status!=="Ready"||isTransfer(x))return "";
+  const b=button("",()=>{if(working||document.querySelector("dialog[open]"))return;
+   capturePosition();position={...position,rowId:x.id,rowIndex:p.node.rowIndex,column:"categoryMappingRule"};saveDraft();
+   let savedRule=false;
+   const editor=editCategoryMapping({account:x.account,description:x.description,category:x.category,target:x.categoryId||""},categories.map(c=>[c.id,c.label,c.group]),async rule=>{
+    const current=await api().readImportConfiguration(),mappings=(current.config.categoryMappings||[]).map(categoryMapping),k=categoryMappingKey(rule),index=mappings.findIndex(m=>categoryMappingKey(m)===k);
+    if(index>=0&&mappings[index].target!==rule.target&&!confirm("Replace the existing mapping with these same conditions?"))throw Error("Existing mapping unchanged.");
+    if(index>=0)mappings[index]=rule;else mappings.push(rule);
+    await api().saveImportConfiguration({...current.config,categoryMappings:mappings},current._occ);
+    // The remembered rule should apply immediately to the source row.
+    // Other explicit per-row choices remain authoritative.
+    if(manualCategories.has(x.id))manualCategories.delete(x.id);
+    savedRule=true;saveDraft();
+   });
+   editor.addEventListener("close",()=>{if(!gridHost.isConnected||disposed)return;if(savedRule)void reprocess({preserveSelection:true});else if(grid){restoringGrid=true;restoreGridFocus(grid,position);restoringGrid=false;queuePosition();}},{once:true});
+  });
+  b.title="Remember Category Mapping";b.setAttribute("aria-label",b.title);
+  b.style.cssText="display:flex;align-items:center;justify-content:center;width:29px;height:27px;border:0;background:transparent;color:#173a59;padding:0;cursor:pointer";
+  b.innerHTML='<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h8l10 10-8 8L3 11V3z"/><circle cx="7.5" cy="7.5" r="1"/><path d="M13 10v6m-3-3h6"/></svg>';
+  return b;
+ }};
  const transferCol={...col("transferPreview","MFP Category",215),cellClass:"mfp-preview-transfer",suppressKeyboardEvent:p=>{const input=p.event.target?.closest?.(".mfp-import-category-autocomplete input");return !!input&&p.event.key!=="Tab"&&!(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(p.event.key)&&input.getAttribute("aria-expanded")!=="true");},cellRenderer:p=>{
   if(p.data.status!=="Ready")return "";
   const x=p.data,transfer=isTransfer(x),choices=[["","Unassigned"],...categories.map(c=>[c.id,c.label,c.group]),...window.MFPDropdown.accountItems(accounts.filter(a=>String(a.id)!==String(x.accountId))).map(([id,name,group])=>["transfer:"+id,"Transfer : "+name,group])];
@@ -386,8 +430,8 @@ function render(host){
  }};
 
  layoutReady=false;
- function initialLayout(api){let saved=null;try{saved=JSON.parse(localStorage.getItem(layoutKey)||"null");}catch{}const state=Array.isArray(saved)?saved.filter(c=>c&&typeof c.colId==="string"&&Number.isFinite(c.width)&&c.width>0&&api.getColumn(c.colId)).map(c=>{const column=api.getColumn(c.colId),def=column.getColDef();return {colId:c.colId,width:boundedWidth(column,c.width)};}):[];if(state.length)api.applyColumnState({state,applyOrder:true});else defaultLayout(api);layoutReady=true;saveLayout(api);}
- grid=window.agGrid.createGrid(gridHost,{theme:"legacy",rowData:data,suppressColumnVirtualisation:true,enableCellTextSelection:true,ensureDomOrder:true,onCellFocused:p=>{if(p.column?.getColDef()?.resizable!==false&&p.column)activeColumnId=p.column.getColId();updateResizeButtons();queuePosition();if(restoringGrid||p.column?.getColId()!=="transferPreview"||p.rowIndex==null)return;const active=document.activeElement;if(!active?.matches?.(".ag-cell")||!gridHost.contains(active))return;active.querySelector("input[role=combobox]")?.focus({preventScroll:true});},getRowId:p=>p.data.id,getRowClass:p=>p.data.status==="Excluded"?"mfp-preview-excluded":p.data.status==="Duplicates"?"mfp-preview-duplicate":undefined,defaultColDef:{sortable:true,filter:true,resizable:true},columnDefs:[ruleCol,{headerName:"✓",colId:"include",width:48,minWidth:48,maxWidth:48,resizable:false,sortable:false,filter:false,suppressKeyboardEvent:p=>activatePreviewControl(p,"input[type=checkbox]"),cellRenderer:p=>{const c=el("input");c.type="checkbox";const ready=p.data.status==="Ready";c.disabled=!ready;c.checked=ready&&selected.has(p.data.id);c.setAttribute("aria-label",ready?"Include transaction":p.data.status==="Excluded"?"Excluded — skipped":"Duplicate — skipped");c.onchange=()=>{if(!ready)return;if(c.checked)selected.add(p.data.id);else selected.delete(p.data.id);selectionSnapshot=[...selected];refreshTransfers();};return c;}},col("date","Date",105),col("target","MFP Account",145),col("description","Description",200),{...col("cents","Amount",100),valueFormatter:p=>(p.value/100).toFixed(2)},col("category","Empower Category",150),col("reviewReason","Review / reason",220),transferCol,col("account","Empower Account",155),col("tags","Tags",125)],rowHeight:32,headerHeight:32,onFirstDataRendered:p=>{initialLayout(p.api);const a=p.api,saved=position;if(filterState)a.setFilterModel(filterState);if(sortState?.length)a.applyColumnState({state:sortState,defaultState:{sort:null},applyOrder:false});requestAnimationFrame(()=>requestAnimationFrame(()=>{if(disposed||grid!==a)return;if(restorePosition&&saved)restoreGridFocus(a,saved);restorePosition=false;restoringGrid=false;queuePosition();}));},onBodyScrollEnd:queuePosition,onFilterChanged:queuePosition,onSortChanged:queuePosition,onColumnResized:p=>{if(layoutReady&&p.finished)saveLayout(p.api);updateResizeButtons();},onColumnMoved:p=>{if(layoutReady&&p.finished!==false)saveLayout(p.api);}});update();}
+ function initialLayout(api){let saved=null;try{saved=JSON.parse(localStorage.getItem(layoutKey)||"null");}catch{}const state=Array.isArray(saved)?saved.filter(c=>c&&typeof c.colId==="string"&&Number.isFinite(c.width)&&c.width>0&&api.getColumn(c.colId)).map(c=>{const column=api.getColumn(c.colId),def=column.getColDef();return {colId:c.colId,width:boundedWidth(column,c.width)};}):[];if(state.length){if(!state.some(c=>c.colId==="categoryMappingRule")){const i=state.findIndex(c=>c.colId==="transferPreview");state.splice(i<0?state.length:i+1,0,{colId:"categoryMappingRule",width:38});}api.applyColumnState({state,applyOrder:true});}else defaultLayout(api);layoutReady=true;saveLayout(api);}
+ grid=window.agGrid.createGrid(gridHost,{theme:"legacy",rowData:data,suppressColumnVirtualisation:true,enableCellTextSelection:true,ensureDomOrder:true,onCellFocused:p=>{if(p.column?.getColDef()?.resizable!==false&&p.column)activeColumnId=p.column.getColId();updateResizeButtons();queuePosition();if(restoringGrid||p.column?.getColId()!=="transferPreview"||p.rowIndex==null)return;const active=document.activeElement;if(!active?.matches?.(".ag-cell")||!gridHost.contains(active))return;active.querySelector("input[role=combobox]")?.focus({preventScroll:true});},getRowId:p=>p.data.id,getRowClass:p=>p.data.status==="Excluded"?"mfp-preview-excluded":p.data.status==="Duplicates"?"mfp-preview-duplicate":undefined,defaultColDef:{sortable:true,filter:true,resizable:true},columnDefs:[ruleCol,{headerName:"✓",colId:"include",width:48,minWidth:48,maxWidth:48,resizable:false,sortable:false,filter:false,suppressKeyboardEvent:p=>activatePreviewControl(p,"input[type=checkbox]"),cellRenderer:p=>{const c=el("input");c.type="checkbox";const ready=p.data.status==="Ready";c.disabled=!ready;c.checked=ready&&selected.has(p.data.id);c.setAttribute("aria-label",ready?"Include transaction":p.data.status==="Excluded"?"Excluded — skipped":"Duplicate — skipped");c.onchange=()=>{if(!ready)return;if(c.checked)selected.add(p.data.id);else selected.delete(p.data.id);selectionSnapshot=[...selected];refreshTransfers();};return c;}},col("date","Date",105),col("target","MFP Account",145),col("description","Description",200),{...col("cents","Amount",100),valueFormatter:p=>(p.value/100).toFixed(2)},col("category","Empower Category",150),col("reviewReason","Review / reason",220),transferCol,mappingCol,col("account","Empower Account",155),col("tags","Tags",125)],rowHeight:32,headerHeight:32,onFirstDataRendered:p=>{initialLayout(p.api);const a=p.api,saved=position;if(filterState)a.setFilterModel(filterState);if(sortState?.length)a.applyColumnState({state:sortState,defaultState:{sort:null},applyOrder:false});requestAnimationFrame(()=>requestAnimationFrame(()=>{if(disposed||grid!==a)return;if(restorePosition&&saved)restoreGridFocus(a,saved);restorePosition=false;restoringGrid=false;queuePosition();}));},onBodyScrollEnd:queuePosition,onFilterChanged:queuePosition,onSortChanged:queuePosition,onColumnResized:p=>{if(layoutReady&&p.finished)saveLayout(p.api);updateResizeButtons();},onColumnMoved:p=>{if(layoutReady&&p.finished!==false)saveLayout(p.api);}});update();}
   function transferReviewCount(){const byId=new Map(accounts.map(a=>[String(a.id),a]));return preview.filter(x=>selected.has(x.id)&&isTransfer(x)&&(!x.transferTargetId||!x.transferPairId||!selected.has(x.transferPairId)||Boolean(byId.get(String(x.accountId))?.onBudget??byId.get(String(x.accountId))?.on_budget)!==Boolean(byId.get(String(x.transferTargetId))?.onBudget??byId.get(String(x.transferTargetId))?.on_budget))).length;}
  async function commitSelected(){
   if(working||!previewReady||!selected.size||reviewRules||!previewBaseline)return;
