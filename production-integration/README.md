@@ -138,3 +138,8 @@ A local draft keyed by the current checkout session retains parsed CSV rows, man
 ## v321 — direct import and shared Budget header
 
 Budget uses the standard collapsible title and context bars; its first column header keeps the year selector only. Preview category selection restores the current row's input focus after refresh; closed-popup Up/Down is scoped to the category input, never the whole grid. Import no longer blocks on unresolved or cross-budget transfer rows. The selected CSV postings are inserted as cleared, unapproved transactions in one undo operation, exactly one record per selected row. Matching selected transfer sides are linked, including cross-budget pairs (missing budget category flagged for review). Unmatched transfers retain the intended destination as an invalid category label and a note; they do not create an extra counterpart or modify an existing transaction. Existing duplicate/exclusion checks and concurrency guards still apply. A successful commit clears the draft; failures retain it. No schema upgrade.
+
+
+## v322 — readable month summary and keyboard import controls
+
+Month summary labels shortened to Unbudgeted, Overspent, Income, Budgeted and Available. Summary label and amount text enlarged from 9px to 12px; header group height increased to 100px to avoid vertical clipping. Income drilldown, signed colors and live available-balance updates retained. Enter/Space activates the exclusion-rule button or toggles the Ready-row checkbox using a column-specific keyboard handler. No changes to import processing, drafts or database schema.
