@@ -1,12 +1,12 @@
-import {DatabaseClient} from "./client.js?v=20261205-328";
-import {LocalCheckout} from "./checkout.js?v=20261205-328";
+import {DatabaseClient} from "./client.js?v=20261205-329";
+import {LocalCheckout} from "./checkout.js?v=20261205-329";
 import {AutoSync} from "./auto-sync.js?v=20261204-301";
-import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261205-328";
-import {backupSettings} from "./backup-settings.js?v=20261205-328";
+import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261205-329";
+import {backupSettings} from "./backup-settings.js?v=20261205-329";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261205-328&slot=checkout",import.meta.url).href);
-let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionAttempted=false,permissionBusy=false;
+const client=new DatabaseClient(new URL("./worker.js?v=20261205-329&slot=checkout",import.meta.url).href);
+let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionAttempted=false,permissionBusy=false,loadMessage="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
 async function rpc(method,...args){const {value,ms}=await client.request(method,...args);log(method+" · "+ms.toFixed(1)+" ms");return value;}
@@ -46,7 +46,7 @@ async function authorizeFile({checkIn=false}={}){
  }catch(e){if(e.code==="MFP_EXTERNAL_PERMISSION"||e.name==="SecurityError"||e.name==="NotAllowedError"){filePermission="unknown";sync.manualFailure(Object.assign(Error("External file access required."),{code:"MFP_EXTERNAL_PERMISSION"}));await refreshPermission();}else report(e);}
  finally{permissionBusy=false;render();}
 }
-function firstPermissionGesture(e){if(!e.isTrusted||permissionAttempted||permissionBusy||guards||storageBusy||sync.running||!active||!provider.status(client.revision).bound||provider.status(client.revision).recovery||filePermission!=="prompt")return;if(e.target?.closest?.("#mfp-database-storage,#integration-save-state"))return;if(e.type==="keydown"&&(e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.key==="Escape"||e.key==="Tab"))return;void authorizeFile();}
+function firstPermissionGesture(e){if(!e.isTrusted||permissionAttempted||permissionBusy||guards||storageBusy||sync.running||!active||!provider.status(client.revision).bound||provider.status(client.revision).recovery||filePermission!=="prompt")return;if(e.target?.closest?.("#mfp-database-storage,#integration-save-state,#local-database-setup,#backup-recovery-settings"))return;if(e.type==="keydown"&&(e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.key==="Escape"||e.key==="Tab"))return;void authorizeFile();}
 window.addEventListener("click",firstPermissionGesture,true);window.addEventListener("keydown",firstPermissionGesture,true);
 function render(){
  const s=sync.state(),label=$("integration-save-state");
@@ -59,7 +59,7 @@ function render(){
   if($(id))$(id).disabled=!!disabled||storageBusy||sync.running||permissionBusy;
  }
  if($("integration-attach"))$("integration-attach").hidden=!st.recovery;
- if($("integration-load-status"))$("integration-load-status").textContent=active?(st.name||"Working budget")+" — "+(st.clean?"Checked in":"Working copy open"):"No budget open.";
+ if($("integration-load-status"))$("integration-load-status").textContent=(active?(st.name||"Working budget")+" — "+(st.clean?"Checked in":"Working copy open"):"No budget open.")+(loadMessage?" · "+loadMessage:"");
  if($("integration-open"))$("integration-open").textContent=active?"Load a different budget":"Load Budget";
  if($("integration-authorize"))$("integration-authorize").hidden=!st.bound||filePermission==="granted";
  if($("integration-recovery-name"))$("integration-recovery-name").textContent=st.recovery?"Select "+st.recoveryName+" from Downloads before editing further.":"";
@@ -82,23 +82,57 @@ function download(bytes,name){
  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.dataset.mfpVerifiedDownload="true";a.style.display="none";document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},300000);
 }
 function action(fn){return ()=>{error="";Promise.resolve().then(fn).catch(report).finally(render);};}
+function loadStage(message){loadMessage=message;progress=message;log(message);paintGuard();render();}
 async function switchTo(handle){
- let switching=false;
- if(active){
-  if(await provider.record.handle.isSameEntry(handle))return false;
-  if(!confirm("Switch to "+handle.name+"? The current budget will be checked in and verified first."))return false;
+ let released=false,stage="Select budget";
+ const oldName=provider.record?.name||"";
+ const step=message=>{stage=message;loadStage(message);};
+ try{
+  if(active&&await provider.record.handle.isSameEntry(handle)){loadStage("Already using "+handle.name+". No switch needed.");return false;}
+  if(active){
+   step("Check access to current budget: "+oldName);
+   if(await provider.permissionState()!=="granted")await provider.authorize();
+   filePermission="granted";permissionAttempted=true;
+  }
+  // Request permissions before expensive verification consumes the gesture.
+  try{const granted=await handle.requestPermission({mode:"readwrite"});if(granted!=="granted")log("New budget write permission not yet granted.");}
+  catch(e){log("New budget write permission deferred: "+e.message);}
+  step("Verify selected database: "+handle.name);
   const candidate=await handle.getFile();await rpc("validateCheckoutFile",new Uint8Array(await candidate.arrayBuffer()));
-  await provider.checkIn();await provider.release();active=false;window.MFPRealData=false;sync.setEnabled(false);sync.contextChanged();switching=true;
+  if(active){
+   step("Check in current budget: "+oldName);
+   await provider.checkIn();
+   step("Verify and release current budget: "+oldName);
+   await provider.release();released=true;active=false;window.MFPRealData=false;sync.setEnabled(false);sync.contextChanged();
+  }
+  step("Load selected budget: "+handle.name);
+  // The explicit choice of a file is the user's authorization to switch.
+  const result=await provider.begin(handle,{confirmed:true});if(!result)throw Error("The selected database was not installed.");
+  const identity=await rpc("checkoutIdentity");
+  if(!identity.connected||identity.id!==provider.record?.id||!provider.status(client.revision).bound||!await provider.record.handle.isSameEntry(handle))throw Error("The selected file did not become the active budget.");
+  active=true;await refreshPermission();permissionAttempted=false;sync.contextChanged();sync.setEnabled(true);changed();
+  loadStage("Loaded "+handle.name+".");void backups.daily();return true;
+ }catch(e){
+  // AbortError here is a failed storage operation, not a cancelled file picker.
+  if(released)changed();
+  const retained=active?"Current budget remains "+oldName+".":released?"Previous budget was checked in; its external file is safe. Inspect the storage status before retrying.":"No budget was switched.";
+  loadMessage=stage+" failed: "+(e.message||e.name||String(e))+". "+retained;
+  const failure=Object.assign(Error(loadMessage),{code:e.code,cause:e});log("ERROR "+loadMessage);throw failure;
  }
- try{const result=await provider.begin(handle,{confirmed:switching});if(!result)return false;active=true;await refreshPermission();permissionAttempted=false;sync.contextChanged();sync.setEnabled(true);changed();void backups.daily();return true;}
- catch(e){if(switching)changed();throw e;}
 }
 function choose(recovery=false){return ()=>{
- if(busy||storageBusy||sync.running)return;error="";
- let selected;try{selected=provider.pick();}catch(e){report(e);return;}
- storageTask(()=>exclusive(async()=>{const [handle]=await selected;if(!handle)return;try{await handle.requestPermission({mode:"readwrite"});}catch(e){log("File permission deferred until next user interaction: "+e.message);}
- if(recovery){if(await provider.attachRecovery(handle)){await refreshPermission();permissionAttempted=false;sync.manualSuccess();sync.setEnabled(true);}}else await switchTo(handle);
- },{guard:true})).catch(report);
+ if(busy||storageBusy||sync.running||permissionBusy){loadStage("Database storage is busy. Try again when the current operation finishes.");return;}
+ error="";loadMessage="";window.MFPBudgetPickerActive=true;
+ let selected;try{selected=provider.pick();}catch(e){window.MFPBudgetPickerActive=false;report(e);alert("Could not open file picker: "+e.message);return;}
+ storageTask(async()=>{
+  let handle;
+  try{[handle]=await selected;}catch(e){if(e.name==="AbortError"){loadStage("File selection cancelled; current budget unchanged.");return;}throw e;}
+  if(!handle){loadStage("No file selected; current budget unchanged.");return;}
+  await exclusive(async()=>{
+   if(recovery){await handle.requestPermission({mode:"readwrite"});if(await provider.attachRecovery(handle)){await refreshPermission();permissionAttempted=false;sync.manualSuccess();sync.setEnabled(true);loadStage("Connected "+handle.name+".");}}
+   else await switchTo(handle);
+  },{guard:true});
+ }).catch(e=>{report(e);alert((recovery?"Recovery failed: ":"Could not switch budgets: ")+e.message);}).finally(()=>{window.MFPBudgetPickerActive=false;render();});
 };}
 export function installPanel(){
  const host=$("accountContent");if(!host||$("pageTitle")?.textContent!=="Settings")return;
@@ -114,7 +148,7 @@ export function installPanel(){
  $("integration-recover").onclick=action(()=>storageTask(()=>exclusive(async()=>{const out=await provider.prepareRecovery();sync.setEnabled(false);download(out.bytes,out.name);},{guard:true})));
  $("integration-clear").onclick=action(()=>storageTask(()=>exclusive(()=>provider.clearFailedJournal(),{guard:true})));
  $("integration-verify").onclick=action(()=>exclusive(async()=>{const v=await rpc("verifyBudget"),links=await rpc("verifyTransactionLinks");log("Verification "+JSON.stringify({checks:v.checks,links}));alert(Object.values(v.checks).concat(Object.values(links)).every(x=>x===0)?"Database verification passed.":"Database verification failed. See diagnostics.");},{guard:true}));
- $("integration-copy-log").onclick=action(()=>navigator.clipboard.writeText("MFP integration v328\n"+logs.join("\n")));
+ $("integration-copy-log").onclick=action(()=>navigator.clipboard.writeText("MFP integration v329\n"+logs.join("\n")));
  render();
 }
 const reads=["prepareBudgetFile","readImportConfiguration","readImportPreviewData","loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];
