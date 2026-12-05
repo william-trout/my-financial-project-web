@@ -43,3 +43,8 @@ Split Add and Recalculate Total share a row. Normal local commits, pending exter
 ## v302 — Settings recovery
 
 Restores Load Budget (safe check-in before switching schema-6 local test files), Backup & Recovery (MFPBACKUP1 compatible encryption, manual download, daily encrypted snapshots and restoration to a separate verified file), and Empower configuration (native worker read/write methods, existing account mappings and exclusion rules). YNAB4 conversion and actual transaction import remain deferred. Older-schema encrypted backups require migration before loading. No schema-version bump; existing import configuration table is included in undo capture.
+
+
+## v303 — Load encrypted backup and YNAB4 import
+
+Backup & Recovery decrypts the original backup, prepares and verifies a schema-6 image, suggests its embedded original filename, and saves/loads a new unencrypted primary file. Existing nonempty destinations are refused. Browsers without a Save File Picker use download followed by selection within the restore panel. The encrypted source and prior primary file are retained; switching checks in the prior working copy. Restores support schema 5 and 6. The original YNAB4 reconstruction and OneDrive source browser are restored; the standalone converter produces a schema-5 image with explicit transaction columns, then the worker prepares and verifies an isolated schema-6 export. Actual Empower transaction import and direct OneDrive database storage remain deferred.
