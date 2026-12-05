@@ -1,6 +1,7 @@
 /* Shared pure Empower preview rules: browser and database worker. */
 (function(){
 "use strict";
+const UNASSIGNED_MAPPING="__mfp_unassigned__";
 const norm=x=>String(x??"").trim().replace(/\s+/g," ").toLowerCase();
 const key=(a,d,p,c)=>JSON.stringify([String(a),d,norm(p),c]);
 const fingerprint=(a,d,p,c)=>"empower:v1:"+key(a,d,p,c);
@@ -49,10 +50,11 @@ function applyCategoryOverrides(rows,manualTargets,manualCategories,mappings=[])
   const t=manualTargets.get(x.id),c=manualCategories.get(x.id),explicitTransfer=t&&t.sourceId===String(x.accountId),explicitCategory=c&&c.accountId===String(x.accountId)&&c.source===norm(x.category);
   const mapped=matchCategoryMapping(x,ordered);
   x.mappedCategory=explicitTransfer||explicitCategory?null:mapped??null;
+  x.mappedUnassigned=false;
   x.transferMode=explicitTransfer?true:explicitCategory?false:mapped?mapped.target.startsWith("transfer:"):sourceIsTransfer(x);
  }
 }
-function categorySelection(x){return isTransfer(x)?(x.transferTargetId?"transfer:"+x.transferTargetId:""):String(x.categoryId??"");}
+function categorySelection(x){return x.mappedUnassigned?UNASSIGNED_MAPPING:isTransfer(x)?(x.transferTargetId?"transfer:"+x.transferTargetId:""):String(x.categoryId??"");}
 function historicalCategories(data,choices){
  const valid=new Set(choices.map(c=>c.id)),byPayee=new Map();
  for(const t of data.payeeHistory||[]){const name=norm(t.payee),id=String(t.category_id??"");if(!name||!valid.has(id)||!t.date)continue;
@@ -85,9 +87,9 @@ function assignOrdinaryCategories(rows,accounts,choices,mappings,overrides=new M
  const byId=new Map(choices.map(c=>[c.id,c])),ordered=orderedCategoryMappings(mappings),accountById=new Map(accounts.map(a=>[String(a.id),a]));
  for(const x of rows){if(x.status!=="Ready"||isTransfer(x))continue;
   const manual=overrides.get(x.id),explicit=manual&&manual.accountId===String(x.accountId)&&manual.source===norm(x.category),historical=history.get(norm(x.description))?.find(t=>t.date<=x.date&&t.sign===Math.sign(x.cents)),mapped=matchCategoryMapping(x,ordered),target=explicit?manual.categoryId:mapped?mapped.target:historical?.id;
-  const category=byId.get(target);x.categoryId=category?.id??null;x.transferPreview=category?.label||"";
-  const base=String(x.reason||"").split("; ").filter(n=>n&&n!=="Needs category");x.categorySource=explicit?"Manual":mapped?"Empower mapping ("+categoryMappingSpecificity(mapped)+" fields)":historical?"Payee history":"";if(category&&x.categorySource)base.push(x.categorySource);
-  const a=accountById.get(String(x.accountId));if(!category&&(a?.onBudget??a?.on_budget))base.push("Needs category");
+  const category=byId.get(target);x.mappedUnassigned=target===UNASSIGNED_MAPPING;x.categoryId=category?.id??null;x.transferPreview=x.mappedUnassigned?"Unassigned":category?.label||"";
+  const base=String(x.reason||"").split("; ").filter(n=>n&&n!=="Needs category");x.categorySource=explicit?"Manual":mapped?"Empower mapping ("+categoryMappingSpecificity(mapped)+" fields)":historical?"Payee history":"";if((category||x.mappedUnassigned)&&x.categorySource)base.push(x.categorySource+(x.mappedUnassigned?" — deliberately unassigned":""));
+  const a=accountById.get(String(x.accountId));if(!category&&!x.mappedUnassigned&&(a?.onBudget??a?.on_budget))base.push("Needs category");
   x.reviewReason=base.join("; ");
  }
  return rows;
@@ -192,5 +194,5 @@ function validateEmpowerPlan(core,raw,data,selection){
  }
  return selectedRows;
 }
- globalThis.MFPEmpowerPreviewCore=Object.freeze({categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
+ globalThis.MFPEmpowerPreviewCore=Object.freeze({UNASSIGNED_MAPPING,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
 })();
