@@ -54,8 +54,8 @@ function balanceDelta(side,sign){return "UPDATE mfp_s6_account_balance SET balan
 function installSchema6(){
  const version=no("PRAGMA user_version").user_version;
  if(version===6){for(const t of ["mfp_s6_dirty_month","mfp_s6_account_balance","mfp_s6_history","mfp_s6_settings"])if(!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Incomplete schema 6: "+t);return;}
- if(version!==5)throw Error("Only schema 5 can be upgraded in this test.");
- progress("Upgrade isolated test copy to schema 6");
+ if(version!==5)throw Error("Only schema 5 can be upgraded to schema 6.");
+ progress("Upgrade isolated budget copy to schema 6");
  tx(()=>{
  nx("CREATE TABLE IF NOT EXISTS mfp_transaction_notes(transaction_id TEXT PRIMARY KEY,notes TEXT NOT NULL DEFAULT ''); CREATE TABLE IF NOT EXISTS mfp_invalid_categories(transaction_id PRIMARY KEY,label TEXT NOT NULL); CREATE TABLE IF NOT EXISTS mfp_split_transfers(split_id TEXT PRIMARY KEY,counterpart_id TEXT NOT NULL,target_account_id TEXT NOT NULL);");
  nx("CREATE TABLE mfp_s6_dirty_month(month TEXT PRIMARY KEY) WITHOUT ROWID; CREATE TABLE mfp_s6_account_balance(account_id PRIMARY KEY,balance NUMERIC NOT NULL); CREATE TABLE mfp_s6_history(id INTEGER PRIMARY KEY,description TEXT NOT NULL,created TEXT NOT NULL,scope TEXT NOT NULL,changes_json TEXT NOT NULL,applied INTEGER NOT NULL CHECK(applied IN(0,1))); CREATE TABLE mfp_s6_settings(key TEXT PRIMARY KEY,value TEXT);");
@@ -73,7 +73,7 @@ function installSchema6(){
  // Only the isolated test schema is changed. Existing financial rows are preserved.
  if(no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='schema_upgrade_history'")){
   const old=no("SELECT database_id FROM schema_upgrade_history WHERE schema_version=5");
-  if(old)nx("INSERT INTO schema_upgrade_history VALUES (6,5,281,281,?,?,?,?,?)",[new Date().toISOString(),crypto.randomUUID(),old.database_id,"OPFS incremental budget maintenance and transaction row history","Atomic migration; independent budget verification available"]);
+  if(old)nx("INSERT INTO schema_upgrade_history VALUES (6,5,326,326,?,?,?,?,?)",[new Date().toISOString(),crypto.randomUUID(),old.database_id,"OPFS incremental budget maintenance and transaction row history","Atomic migration; independent budget verification available"]);
  }
  nx("PRAGMA user_version=6");
  });
@@ -1372,9 +1372,9 @@ function refreshCopyAllocations(month,ids){
 function checkoutOnly(){if(!CHECKOUT_MODE)throw Error("Checkout operations require the separate local-file workspace.");}
 function requireCheckoutTest(db){
  const schema=one(db,"PRAGMA user_version").user_version;
- if(schema!==6||!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_opfs_stage1_meta'")||!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_s6_settings'"))throw Error("Select a schema-6 export from the OPFS migration test, not the production budget.");
+ if(schema!==6||!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_opfs_stage1_meta'")||!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_s6_settings'"))throw Error("Select a verified schema-6 budget. Use Upgrade Schema 5 in Backup & Recovery for older files.");
  const marker=one(db,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1");
- if(typeof marker?.revision!=="string"||!marker.revision)throw Error("The migration test database marker is missing.");
+ if(typeof marker?.revision!=="string"||!marker.revision)throw Error("The schema-6 database marker is missing.");
  return verify(db);
 }
 async function validateCheckoutFile(bytes){

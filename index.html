@@ -63,11 +63,11 @@ body:has(#transactionContext:not([hidden])) #pageTitle{display:none!important}
 body:has(#transactionContext:not([hidden])) #pageText:not([hidden]){border:0!important;background:transparent!important;padding:4px 2px!important;margin:0 0 6px!important}
 body:has(#transactionContext:not([hidden])) #pageHeading{display:contents}
 body:has(#transactionContext:not([hidden]))>main{width:100%;max-width:none;margin:0;padding:8px 6px;box-sizing:border-box}body:has(#transactionContext:not([hidden])) #detail>.panel{display:contents}body:has(#transactionContext:not([hidden])) #accountContent{width:100%;min-width:0}body:has(#transactionContext:not([hidden])) #home>.panel{padding:6px;margin:0}
-body:has(#accountContent .budget-loading),body:has(#accountContent .budget-screen-grid){height:100dvh;overflow:hidden}body:has(#accountContent .budget-screen-grid) #transactionContext,body:has(#accountContent .budget-screen-grid) #pageHeading{display:none!important}body:has(#accountContent .budget-screen-grid)>header h1{font-size:0!important}body:has(#accountContent .budget-screen-grid)>header h1:before{content:"Budget ";font-size:16px}body:has(#accountContent .budget-screen-grid)>main{padding:2px!important;width:100%;max-width:none}body:has(#accountContent .budget-screen-grid) #detail>.panel{display:contents}body:has(#accountContent .budget-screen-grid)>footer{display:none}
+body:has(#accountContent .budget-loading),body:has(#accountContent .budget-screen-grid){height:100dvh;overflow:hidden}body:has(#accountContent .budget-screen-grid) #pageHeading{display:none!important}body:has(#accountContent .budget-screen-grid)>main{padding:2px!important;width:100%;max-width:none}body:has(#accountContent .budget-screen-grid) #detail>.panel{display:contents}body:has(#accountContent .budget-screen-grid)>footer{display:none}
 .budget-screen-grid{--ag-header-background-color:#e5e7eb;--ag-odd-row-background-color:#fff}.budget-screen-grid .ag-header,.budget-screen-grid .ag-header-group-cell,.budget-screen-grid .ag-header-cell{background:#e5e7eb}.budget-screen-grid .ag-cell.budget-category-cell{background:#f1f2f4}.budget-screen-grid .budget-group-row .ag-cell{background:#dce0e4;font-weight:700}.budget-screen-grid .ag-header-group-cell{padding:2px 6px}.budget-screen-grid button{border:0!important;background:transparent!important;box-shadow:none!important}
 .budget-screen-grid .ag-cell{font-size:12px}.budget-screen-grid .ag-header-cell{font-size:11px}.budget-screen-grid .ag-cell.budget-category-cell>div{width:100%}
 .budget-screen-grid .ag-cell.budget-readonly{background:#f1f2f4}.budget-screen-grid .ag-row:not(.budget-group-row) .ag-cell.budget-editable{background:#fff}.budget-screen-grid .budget-group-row .ag-cell{background:#dce0e4}.budget-month-panel{flex:1;min-width:0;border:1px solid #91a8bd;border-radius:9px;background:#f5f9fc;padding:4px 5px;line-height:16px}.budget-month-panel span{font-variant-numeric:tabular-nums}.budget-screen-grid .ag-header-group-cell button{font-size:20px;padding:0 2px!important}
-body:has(#accountContent .budget-screen-grid)>header{display:none!important}
+body:has(#accountContent .budget-screen-grid)>main #detail{height:100%;min-height:0}body:has(#accountContent .budget-screen-grid) #accountContent{height:100%;min-height:0;display:flex;flex-direction:column}body:has(#accountContent .budget-screen-grid) .budget-screen-grid{flex:1 1 0;min-height:0!important;height:auto!important}
 .budget-screen-grid{--ag-cell-horizontal-padding:3px;--ag-grid-size:3px;--ag-font-size:11px}
 .budget-screen-grid .ag-cell{font-size:11px;padding-left:3px;padding-right:3px}
 .budget-screen-grid .ag-header-cell,.budget-screen-grid .ag-header-group-cell{padding:1px 3px;font-size:10px}
@@ -87,10 +87,66 @@ body:has(#accountContent .budget-screen-grid)>header{display:none!important}
 .budget-screen-grid .ag-cell.budget-month-boundary,.budget-screen-grid .ag-header-cell.budget-month-boundary,.budget-screen-grid .ag-header-group-cell.budget-month-boundary{border-right:2px solid #000!important}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/dist/ag-grid-community.min.js" defer></script>
+<style>
+.mfp-settings-accordion .mfp-settings-action{display:block;width:100%;box-sizing:border-box;min-height:44px;margin:8px 0 0;padding:10px 12px;border:1px solid #173a59;border-radius:8px;background:#173a59;color:#fff;font:inherit;font-weight:600;text-align:center;cursor:pointer}
+.mfp-settings-accordion .mfp-settings-action[hidden]{display:none!important}
+.mfp-settings-accordion .mfp-settings-action:disabled{opacity:.45;cursor:default}
+.mfp-settings-accordion .mfp-settings-action:focus-visible{outline:3px solid #2376b9;outline-offset:2px}
+.mfp-settings-accordion .mfp-settings-action:focus{background:#245b83}
+.mfp-settings-accordion .mfp-settings-actions{display:grid;gap:8px;margin:10px 0}
+.mfp-settings-accordion .mfp-settings-actions>.mfp-settings-action{margin:0}
+.mfp-settings-accordion .mfp-settings-subgroup{margin:10px 0 14px 14px;padding:0 0 0 10px;border-left:2px solid #d0dce6}
+.mfp-settings-accordion .mfp-settings-subgroup .mfp-settings-action{width:auto;min-height:40px}
+.mfp-settings-accordion .mfp-password-row{display:flex;align-items:center;gap:6px;min-width:0;margin-top:5px}
+.mfp-settings-accordion .mfp-password-row input{flex:1;min-width:0;width:100%;box-sizing:border-box;min-height:42px;padding:8px;border:1px solid #aab7c5;border-radius:7px;font:inherit}
+.mfp-password-row input::-ms-reveal,.mfp-password-row input::-ms-clear{display:none}
+.mfp-settings-accordion .mfp-password-eye{display:inline-flex;flex:0 0 42px;width:42px;height:42px;align-items:center;justify-content:center;padding:0;border:1px solid #aab7c5;border-radius:7px;background:white;color:#173a59;cursor:pointer}
+</style>
+<style>
+.mfp-import-preview-grid .ag-row.mfp-preview-duplicate,
+.mfp-import-preview-grid .ag-row.mfp-preview-excluded{background-color:#f2f3f4;color:#87919b}
+.mfp-import-preview-grid .ag-row.mfp-preview-excluded .mfp-preview-text{text-decoration:line-through}
+.mfp-import-preview-grid .ag-cell{overflow:hidden;white-space:nowrap;min-width:0;text-overflow:ellipsis}
+.mfp-import-preview-grid .ag-cell-wrapper,.mfp-import-preview-grid .ag-cell-value{min-width:0;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mfp-import-preview-grid .ag-cell .mfp-shared-dropdown{min-width:0;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;box-sizing:border-box}
+.mfp-import-preview-grid .ag-header-cell-text{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+</style>
+<style>
+dialog.mfp-import-config{width:calc(100vw - 8px);max-width:calc(100vw - 8px);padding:6px;box-sizing:border-box}
+.mfp-import-config h3{margin:4px 0 8px}
+.mfp-import-config .mfp-config-tabs,.mfp-import-config .mfp-config-body,.mfp-import-config .mfp-mapping-table,.mfp-import-config .mfp-exclusion-table{width:100%;max-width:100%;box-sizing:border-box}
+.mfp-import-config .mfp-config-tabs button{flex:1 1 0;min-width:0;overflow-wrap:anywhere;font-size:clamp(11px,3.4vw,14px)}
+.mfp-import-config .mfp-mapping-table th:first-child{width:40%}
+.mfp-import-category-autocomplete{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
+.mfp-import-category-autocomplete .autocomplete-results[popover]{padding:0;border:1px solid #b9cbd8;background:white;color:#173a59;overflow-y:auto}
+</style>
+<style>
+ .mfp-import-summary{margin:4px 0;font-size:12px;line-height:1.3}
+ .mfp-import-actions,.mfp-import-grid-tools{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+ .mfp-import-actions{margin:4px 0 8px}
+ .mfp-import-grid-tools{margin:0 0 5px}
+ .mfp-import-actions button,.mfp-import-grid-tools button{margin:0;min-height:30px;padding:4px 8px;font-size:12px}
+ .mfp-import-actions .editor-primary{margin-left:auto}
+ .mfp-import-preview-grid{margin-bottom:0}
+ .mfp-import-preview-grid .ag-header-cell-resize{width:12px;touch-action:none}
+ .mfp-import-grid-tools .mfp-preview-resize-button{min-width:32px;font-size:18px;line-height:1;padding:4px 6px}
+</style>
+<style>
+ .mfp-import-grid-tools{flex-wrap:nowrap;gap:4px;min-width:0;position:sticky;top:0;z-index:4;background:#fff;padding:2px 0}
+ .mfp-import-grid-tools .mfp-shared-dropdown{min-width:0;max-width:160px;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .mfp-import-grid-tools button{flex-shrink:0;white-space:nowrap}
+ #collapseTitleButton,#restoreTitleButton{display:inline-flex;align-items:center;justify-content:center;width:28px;min-width:28px;height:28px;padding:0;margin:0;border:0;border-radius:4px;font-size:19px;line-height:1;background:transparent;color:inherit;cursor:pointer}
+ #restoreTitleButton{position:fixed;top:2px;right:3px;z-index:20;background:#173a59;color:#fff;height:24px;width:26px;min-width:26px;box-shadow:0 1px 3px #0004}
+ #restoreTitleButton[hidden]{display:none!important}
+ body.mfp-title-collapsed>header,body.mfp-title-collapsed #transactionContext{display:none!important}
+ body.mfp-title-collapsed .mfp-import-grid-tools{padding-right:30px}
+ body:has(#accountContent .mfp-import-preview-stage) #pageText{display:none!important}
+</style>
+<style>.mfp-import-file-picker[hidden],.mfp-import-actions[hidden],.mfp-import-summary[hidden],.mfp-import-preview-stage[hidden]{display:none!important}</style>
 </head>
 <body>
-<div id="mfp-storage-guard" role="status" aria-live="polite" hidden style="display:none;position:fixed;inset:0;z-index:2147483647;background:#0005;align-items:center;justify-content:center;padding:16px;box-sizing:border-box"><div style="background:#fff;color:#173852;border:1px solid #aab8c5;border-radius:10px;padding:16px;max-width:320px;text-align:center;box-shadow:0 4px 16px #0003"><strong>Checking database…</strong><p style="margin:8px 0 0">Editing is temporarily disabled while the shared file is checked or synchronized.</p></div></div>
-<header style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><h1 style="font-size:clamp(12px,4.1vw,19px);white-space:nowrap;flex:1;min-width:0;margin:0">My Financial Project <small style="font-size:10px;font-weight:normal;white-space:nowrap">v278 · <span id="appBuild">JS pending</span> · <span id="dbBuild">DB —</span></small></h1><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header><div id="transactionContext"><button id="back" type="button" aria-label="Back to Home" title="Back to Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button><span id="contextAccount"></span><span id="contextBalance"></span></div>
+<div id="mfp-storage-guard" role="status" aria-live="polite" hidden style="display:none;position:fixed;inset:0;z-index:2147483647;background:#0005;align-items:center;justify-content:center;padding:16px;box-sizing:border-box"><div style="background:#fff;color:#173852;border:1px solid #aab8c5;border-radius:10px;padding:16px;max-width:320px;text-align:center;box-shadow:0 4px 16px #0003"><strong>Checking database…</strong><p style="margin:8px 0 0">This explicit database operation temporarily pauses editing. Automatic saving does not use this overlay.</p></div></div>
+<header style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><h1 style="font-size:clamp(12px,4.1vw,19px);white-space:nowrap;flex:1;min-width:0;margin:0">My Financial Project <small style="font-size:10px;font-weight:normal;white-space:nowrap">v326 · <span id="appBuild">JS pending</span> · <span id="dbBuild">DB —</span></small></h1><button id="collapseTitleButton" type="button" aria-label="Collapse title bars" title="Collapse title bars" aria-expanded="true">⌃</button><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header><button id="restoreTitleButton" type="button" aria-label="Restore title bars" title="Restore title bars" aria-expanded="false" hidden>⌄</button><div id="integration-save-state" role="status" aria-live="polite" hidden style="display:none;flex:none;padding:6px 10px;font-size:13px;background:#fff0e8;color:#a02828"><span id="integration-save-message"></span> <button id="integration-banner-authorize" type="button" hidden>Allow file access</button></div><div id="transactionContext"><button id="back" type="button" aria-label="Back to Home" title="Back to Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button><span id="contextAccount"></span><span id="contextBalance"></span></div>
 <main>
 <section id="home">
 
@@ -98,7 +154,7 @@ body:has(#accountContent .budget-screen-grid)>header{display:none!important}
 <button class="tile" data-page="Accounts"><span class="symbol">💼</span><strong>Accounts</strong><small>Balances &amp; registers</small></button>
 <button class="tile" data-page="Transactions"><span class="symbol">↔️</span><strong>Transactions</strong><small>Search &amp; manage</small></button>
 <button class="tile" data-page="Budget"><span class="symbol">📊</span><strong>Budget</strong><small>Categories &amp; balances</small></button>
-<button class="tile" data-page="Import"><span class="symbol">📥</span><strong>Transaction Import</strong><small>Empower CSV</small></button>
+<button class="tile" data-page="Import"><span class="symbol">📥</span><strong>Transaction Import</strong><small>Empower CSV preview</small></button>
 <button class="tile" data-page="Reports"><span class="symbol">📅</span><strong>Reports</strong><small>Monthly summaries</small></button>
 <button class="tile" data-page="Settings"><span class="symbol">⚙️</span><strong>Settings</strong><small>Backups &amp; preferences</small></button>
 </div>
@@ -157,14 +213,16 @@ document.addEventListener("keydown",function(e){
 </main>
 
 <script src="js/transaction-lookups.js?v=20261204-278" defer></script>
-<script src="js/dropdown.js?v=20261204-278" defer></script>
-<script src="js/transaction-editor.js?v=20261204-278" defer></script>
-<script src="js/local-database-install.js?v=20261204-278" defer></script>
-<script src="js/onedrive-browser.js?v=20261204-278" defer></script>
-<script src="js/ynab4-import.js?v=20261204-278" defer></script>
+<script src="production-integration/dropdown.js?v=20261204-299" defer></script>
+<script src="production-integration/transaction-editor.js?v=20261205-319" defer></script>
 <script src="js/memory-diagnostics.js?v=20261204-278" defer></script>
-<script src="js/empower-import.js?v=20261204-278" defer></script>
-<script src="js/app.js?v=20261204-278" defer></script>
-<script src="js/budget-grid.js?v=20261204-278" defer></script>
+<script src="production-integration/bootstrap.js?v=20261205-326" defer></script>
+<script src="production-integration/empower-preview-core.js?v=20261205-325" defer></script>
+<script src="production-integration/empower-import.js?v=20261205-325" defer></script>
+<script src="production-integration/app.js?v=20261205-326" defer></script>
+<script src="production-integration/ynab-schema.js?v=20261204-303" defer></script>
+<script src="js/onedrive-browser.js?v=20261204-278" defer></script>
+<script src="production-integration/ynab4-import.js?v=20261204-304" defer></script>
+<script src="production-integration/budget-grid.js?v=20261205-323" defer></script>
 </body>
 </html>

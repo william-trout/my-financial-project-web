@@ -158,3 +158,8 @@ The MFP category is authoritative. Reciprocal selected CSV postings are linked; 
 ## v325 — remove completed import drafts reliably
 
 Commit stores the completed draft ID atomically in existing schema-6 settings (outside undo history). Import service invokes draft finalization before broadcasting database refresh. Cancel queued position saves and prevent stale callbacks from writing a completed draft. Clear memory and local storage, verify deletion, and reset the import screen. On reopening, a saved draft matching the durable completion receipt is discarded even if the browser was interrupted before cleanup. Failures before commit retain drafts. Previous-version drafts have no receipt and are not automatically discarded. No schema change.
+
+
+## v326 — production promotion
+
+The repository root now loads the same production-integration modules as the tested v325 application. Both entry points display v326 / JS 326 / DB 6. Worker URLs are relative to module files, so root and integration use the same OPFS lock, pool, checkout journal and existing budget; close the other app tab first. Old root v278 is preserved as rollback-v278.html and in the pre-promotion commit. Schema-5 migration is explicitly available in Backup & Recovery from a selected SQLite file or the old installed IndexedDB copy. Migration prepares and verifies an isolated copy and requires saving a separate schema-6 file; no automatic overwrite of schema 5, no legacy undo-history migration. Current schema-6 data and undo history remain unchanged. Bank reconciliation and reporting are outstanding. Real-device migration and deployment require validation.
