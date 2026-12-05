@@ -68,3 +68,8 @@ The original CSV parsing, account matching, exclusion rules, duplicate classific
 ## v307 — Import preview transfer targets and cell copy
 
 Ordinary preview cell clicks copy their displayed values directly; the Copy Cell button remains a keyboard fallback. Transfer rows show grouped destination-account selectors (excluding the source account). Unique reciprocal same-date, opposite-amount CSV pairs are inferred; manual selections constrain pairing and survive reprocessing the same CSV when still valid. Unresolved targets and absent counterparts are explicitly flagged. On/off-budget transfers retain the category review warning. Tags are visible for exclusion-rule copying. No transaction writes or schema changes.
+
+
+## v308 — exclusion-rule shortcut and visible duplicate rows
+
+The preview defaults to ready plus duplicate rows; duplicates are gray, unchecked and disabled. Existing import IDs and exact account/date/payee/amount matches still take priority; account/date/amount now also suppresses likely duplicates even if the payee was edited. Repeated identical CSV rows remain suppressed. Each row has a filter-minus icon opening the shared exclusion rule editor with all four original CSV fields prefilled; saving persists only the rule and reprocesses the preview. Transfer target choices display the MFP category notation (Transfer : Account). Final transaction writing remains disabled; no schema changes.
