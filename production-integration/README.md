@@ -108,3 +108,8 @@ The preview and worker share the same classification, category, exclusion and pa
 ## v315 — phone-friendly Empower preview grid
 
 Ctrl+Left/Right Arrow on a focused preview cell or header shrinks/grows its data column by 12 pixels without navigating or editing. Data columns enforce 84–120 pixel minimums by field; icon and checkbox columns retain fixed widths. Persisted undersized widths are clamped when restored. Reset Grid restores the original order and content-based widths, saving the new layout. Import workflow actions are separated from adjacent grid controls, redundant preview text is removed, and remaining viewport height is used for the grid (minimum 180px with scrolling on short screens). Unresolved transfer warnings still appear when relevant. No changes to schema, import rules, transaction writes or worker.
+
+
+## v316 — reliable preview column width controls
+
+Capture Ctrl+Left/Right at window level before the grid or category input consumes the shortcut; explicitly identify the editable category column and use single-column state updates without reordering or changing focus. Width changes are exactly 12 pixels except at the existing minimum or the new 250-pixel maximum. The cap applies to drag, automatic sizing, reset and persisted layouts. Added −/+ grid buttons for touch resizing the last selected data column. No import or database changes.
