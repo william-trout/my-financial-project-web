@@ -1,11 +1,11 @@
-import {DatabaseClient} from "./client.js?v=20261205-327";
-import {LocalCheckout} from "./checkout.js?v=20261205-327";
+import {DatabaseClient} from "./client.js?v=20261205-328";
+import {LocalCheckout} from "./checkout.js?v=20261205-328";
 import {AutoSync} from "./auto-sync.js?v=20261204-301";
-import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261205-327";
-import {backupSettings} from "./backup-settings.js?v=20261205-327";
+import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261205-328";
+import {backupSettings} from "./backup-settings.js?v=20261205-328";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261205-327&slot=checkout",import.meta.url).href);
+const client=new DatabaseClient(new URL("./worker.js?v=20261205-328&slot=checkout",import.meta.url).href);
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionAttempted=false,permissionBusy=false;
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
@@ -13,7 +13,7 @@ async function rpc(method,...args){const {value,ms}=await client.request(method,
 const background=new SnapshotSyncClient(log),provider=new LocalCheckout(rpc,log,background);
 function paintGuard(){const e=$("mfp-storage-guard");if(e){e.hidden=!guards;e.style.display=guards?"flex":"none";e.querySelector("strong").textContent=progress||"Checking database…";}}
 export function holdStorageGuard(){guards++;paintGuard();let done=false;return ()=>{if(!done){done=true;guards--;paintGuard();}};}
-for(const type of ["pointerdown","click","keydown","beforeinput","submit"])window.addEventListener(type,e=>{if(guards){e.preventDefault();e.stopImmediatePropagation();}},true);
+for(const type of ["pointerdown","click","keydown","beforeinput","submit"])window.addEventListener(type,e=>{if(guards&&!(type==="click"&&!e.isTrusted&&e.target instanceof HTMLAnchorElement&&e.target.dataset.mfpVerifiedDownload==="true"&&e.target.href.startsWith("blob:")&&e.target.download)){e.preventDefault();e.stopImmediatePropagation();}},true);
 function exclusive(fn,{guard=false}={}){
  busy++;const release=guard?holdStorageGuard():()=>{};const work=queue.then(fn);
  queue=work.catch(()=>{});return work.finally(()=>{busy--;release();render();sync.wake();});
@@ -76,7 +76,11 @@ async function write(method,args,{refresh=true,onCommitted=null}={}){
  await initializeStorage();if(!active)throw Error("Open a budget in Settings.");
  const result=await exclusive(()=>rpc(method,...args));if(onCommitted){try{onCommitted(result);}catch(e){log("Post-commit cleanup: "+e.message);}}if(refresh)changed();else notifyHistory();void backups.daily();return result;
 }
-function download(bytes,name){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([bytes],{type:"application/vnd.sqlite3"}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);}
+function download(bytes,name){
+ const blob=new Blob([bytes],{type:"application/vnd.sqlite3"});
+ if(blob.size<100||blob.size!==bytes?.byteLength)throw Error("Database export returned empty or invalid data; no download started.");
+ const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.dataset.mfpVerifiedDownload="true";a.style.display="none";document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},300000);
+}
 function action(fn){return ()=>{error="";Promise.resolve().then(fn).catch(report).finally(render);};}
 async function switchTo(handle){
  let switching=false;
@@ -110,7 +114,7 @@ export function installPanel(){
  $("integration-recover").onclick=action(()=>storageTask(()=>exclusive(async()=>{const out=await provider.prepareRecovery();sync.setEnabled(false);download(out.bytes,out.name);},{guard:true})));
  $("integration-clear").onclick=action(()=>storageTask(()=>exclusive(()=>provider.clearFailedJournal(),{guard:true})));
  $("integration-verify").onclick=action(()=>exclusive(async()=>{const v=await rpc("verifyBudget"),links=await rpc("verifyTransactionLinks");log("Verification "+JSON.stringify({checks:v.checks,links}));alert(Object.values(v.checks).concat(Object.values(links)).every(x=>x===0)?"Database verification passed.":"Database verification failed. See diagnostics.");},{guard:true}));
- $("integration-copy-log").onclick=action(()=>navigator.clipboard.writeText("MFP integration v327\n"+logs.join("\n")));
+ $("integration-copy-log").onclick=action(()=>navigator.clipboard.writeText("MFP integration v328\n"+logs.join("\n")));
  render();
 }
 const reads=["prepareBudgetFile","readImportConfiguration","readImportPreviewData","loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];

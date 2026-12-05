@@ -322,12 +322,13 @@ function registry(){try{return JSON.parse(localStorage.getItem("mfp-ynab4-export
 function reserveName(name){const names=registry();if(names.some(x=>x.toLowerCase()===name.toLowerCase()))throw Error("A budget named "+name.replace(/\.sqlite$/i,"")+" has already been exported from this application. Choose a different name.");}
 function rememberName(name){const names=registry();if(!names.some(x=>x.toLowerCase()===name.toLowerCase()))localStorage.setItem("mfp-ynab4-exported-names",JSON.stringify([...names,name]));}
 async function saveFile(bytes,name){
- const blob=new Blob([bytes],{type:"application/x-sqlite3"});
+ if(!(bytes instanceof Uint8Array)||bytes.byteLength<100||new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(60)!==6||String.fromCharCode(...bytes.subarray(0,16))!=="SQLite format 3\u0000")throw Error("Conversion returned no valid schema-6 database.");
+ const blob=new Blob([bytes],{type:"application/x-sqlite3"});if(blob.size!==bytes.byteLength)throw Error("Database download size mismatch.");
  // Android Chrome normally uses Downloads; browser ultimately controls the destination.
  // showSaveFilePicker could silently overwrite a file, so never use it here.
  const url=URL.createObjectURL(blob),a=document.createElement("a");
- a.href=url;a.download=name;a.style.display="none";document.body.append(a);a.click();a.remove();
- setTimeout(()=>URL.revokeObjectURL(url),60000);
+ a.href=url;a.download=name;a.dataset.mfpVerifiedDownload="true";a.style.display="none";document.body.append(a);a.click();
+ setTimeout(()=>{a.remove();URL.revokeObjectURL(url);},300000);
 }
 function panel(){
  if(document.getElementById("pageTitle")?.textContent!=="Settings")return;
