@@ -13,3 +13,8 @@ Only local schema-6 exported files are accepted at this checkpoint. Schema-5 mig
 ## v296 — nonblocking external saves
 
 The database worker captures a consistent committed image in a serialized checkoutSnapshot call (brief read/copy and reopen). A second dedicated worker verifies the exact immutable image using the same integrity queries, computes the hash, and writes and re-reads the external file. The temporary verification database is in memory only. The provider persists the pending hash and snapshot revision before any external write. Successful check-in advances only the lastCheckedRevision to that snapshot revision. Later OPFS commits stay pending and schedule a follow-up. The storage-operation gate prevents overlapping saves or recovery/journal reassociation but does not block editing or hold the database request queue. The automatic-save overlay is removed; explicit startup, recovery, verification and export may still use it. No automatic overwrite on conflict or missing file. Same OPFS pool, checkout journal, UI URL directory and schema as v295. Browser-specific worker file-handle and WASM behavior must be verified on the device. No guaranteed save on browser shutdown; pending edits remain local.
+
+
+## v297 — transaction editor row position
+
+Save and Delete in the transaction editor restore the same displayed row index and column after the SQLite-backed grid has refreshed. If the row was last, focus moves to the new last row. If the result is empty, focus moves to Add Transaction. This does not change schema, worker storage, or synchronization.
