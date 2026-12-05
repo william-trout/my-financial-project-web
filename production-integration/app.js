@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 311";
+document.getElementById("appBuild").textContent="JS 312";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -235,10 +235,37 @@ async function saveTransaction(next,old,baseline){if(window.MFPRealData){await w
  if(activeAccount){renderRegister();}
  else renderAllTransactions();
 }
-let editorRefreshFocus=null;
-async function editTransaction(t=null,defaultAccount=null,origin=null){const viewKey=currentTransactionViewKey;const grid=document.querySelector("#accountContent .financial-grid");const focused=grid?._gridApi?.getFocusedCell();const position=t&&viewKey&&(origin||(focused?{rowIndex:focused.rowIndex,column:focused.column.getColId()}:null));const editPosition=position&&Number.isInteger(position.rowIndex)&&position.rowIndex>=0?{...position,viewKey,scrollTop:grid?.querySelector(".ag-body-viewport")?.scrollTop??grid?._gridApi?.getVerticalPixelRange?.()?.top??0,mainScrollTop:document.querySelector("main")?.scrollTop??0,windowScrollY:window.scrollY}:null;async function withEditFocus(action){editorRefreshFocus=editPosition;try{return await action();}finally{editorRefreshFocus=null;}}if(!window.MFPRealData){alert("Open a test database in Settings first.");return;}if(window.MFPRealData&&t?.id){try{t=await window.MFPInstalledDatabase.getTransactionForEdit(t.id);defaultAccount=t.account;}catch(e){alert("Cannot edit transaction: "+e.message);return;}}if(window.MFPRealData&&t?.splitCounterpart){const parent=sampleTransactions.find(x=>x.id===t.splitParentId);if(!parent){alert("Original split transaction is unavailable.");return;}t=parent;defaultAccount=parent.account;}
+let editorRefreshFocus=null,bulkEditRunning=false,databaseRefreshPromise=Promise.resolve();
+async function editTransaction(t=null,defaultAccount=null,origin=null,bulkEdit=null){const viewKey=currentTransactionViewKey;const grid=document.querySelector("#accountContent .financial-grid");const focused=grid?._gridApi?.getFocusedCell();const position=t&&viewKey&&(origin||(focused?{rowIndex:focused.rowIndex,column:focused.column.getColId()}:null));const editPosition=position&&Number.isInteger(position.rowIndex)&&position.rowIndex>=0?{...position,viewKey,scrollTop:grid?.querySelector(".ag-body-viewport")?.scrollTop??grid?._gridApi?.getVerticalPixelRange?.()?.top??0,mainScrollTop:document.querySelector("main")?.scrollTop??0,windowScrollY:window.scrollY}:null;async function withEditFocus(action){editorRefreshFocus=editPosition;try{return await action();}finally{editorRefreshFocus=null;}}if(!window.MFPRealData){alert("Open a test database in Settings first.");return;}if(window.MFPRealData&&t?.id){try{t=await window.MFPInstalledDatabase.getTransactionForEdit(t.id);defaultAccount=t.account;}catch(e){alert("Cannot edit transaction: "+e.message);return;}}if(window.MFPRealData&&t?.splitCounterpart){const parent=sampleTransactions.find(x=>x.id===t.splitParentId);if(!parent){alert("Original split transaction is unavailable.");return;}t=parent;defaultAccount=parent.account;}
  const baseline=window.MFPRealData?(t?._occ||await window.MFPInstalledDatabase.captureConcurrency()):null;
- TransactionEditor.open({transaction:t,accounts:accountsInDisplayOrder(),transactions:window.MFPRealData?(t?[t]:[]):sampleTransactions,defaultAccount:defaultAccount||activeAccount?.name,onSave:(next,old)=>withEditFocus(()=>saveTransaction(next,old,baseline)),onDelete:window.MFPRealData?t=>withEditFocus(()=>window.MFPInstalledDatabase.deleteSelectedTransactions([t.id],t._occ||baseline)):null,onConflict:window.MFPRealData?async()=>{await new Promise(resolve=>setTimeout(resolve,120));await loadInstalledRecords();return editTransaction(t?{id:t.id}:null,defaultAccount);}:null});
+ TransactionEditor.open({transaction:t,accounts:accountsInDisplayOrder(),transactions:window.MFPRealData?(t?[t]:[]):sampleTransactions,defaultAccount:defaultAccount||activeAccount?.name,onSave:(next,old)=>withEditFocus(()=>saveTransaction(next,old,baseline)),onDelete:window.MFPRealData?t=>withEditFocus(()=>window.MFPInstalledDatabase.deleteSelectedTransactions([t.id],t._occ||baseline)):null,onConflict:window.MFPRealData?async()=>{if(bulkEdit)return;await new Promise(resolve=>setTimeout(resolve,120));await loadInstalledRecords();return editTransaction(t?{id:t.id}:null,defaultAccount);}:null,bulkEdit,onFinish:bulkEdit?.onFinish});return true;
+}
+async function runSequentialBulkEdit(ids,viewKey){
+ if(bulkEditRunning||!ids.length)return;
+ bulkEditRunning=true;
+ const container=document.getElementById("accountContent");
+ const active=()=>currentTransactionViewKey===viewKey&&!document.getElementById("detail").hidden&&(viewKey==="all-transactions"?document.getElementById("pageTitle").textContent==="Transactions":document.getElementById("pageTitle").classList.contains("account-register-title"));
+ const completed=new Set();
+ try{
+  for(let i=0;i<ids.length&&active();i++){
+   let finish;
+   const result=new Promise(resolve=>{finish=resolve;});
+   const opened=await editTransaction({id:ids[i]},null,null,{index:i+1,total:ids.length,onFinish:finish});
+   if(!opened){completed.add(ids[i]);continue;}
+   const outcome=await result;
+   // Do not push a new modal history entry until the previous history.back() settles.
+   if(modalClosePending)await new Promise(resolve=>window.addEventListener("popstate",resolve,{once:true}));
+   await databaseRefreshPromise;
+   if(outcome==="abort"||outcome==="conflict"||!active())break;
+   completed.add(ids[i]);
+   for(const id of completed)selectedTransactionIds.delete(id);
+   container._refreshTransactionSelection?.();
+  }
+ }catch(e){alert("Bulk edit stopped: "+e.message);}
+ finally{
+  bulkEditRunning=false;
+  if(active()){for(const id of completed)selectedTransactionIds.delete(id);container._refreshTransactionSelection?.();persistSelectedIds();}
+ }
 }
 const baseDate="2026-10-01";
 let activeAccount=null,selectedMonth="all",allMonth="all";
@@ -479,6 +506,7 @@ function renderSqlTransactions(key,editFocus=null){
  const selectShown=addText(headerSel,"button","action-secondary","Select All");selectShown.type="button";
  const actions=addText(panel,"div","selection-bar","");actions.hidden=true;
  const clear=addText(actions,"button","action-secondary","Clear selection");clear.onclick=()=>{selectedTransactionIds.clear();refreshSelection();};
+ const editSelected=addText(actions,"button","action-secondary","Bulk Edit");editSelected.type="button";editSelected.title="Edit selected transactions one at a time";
  const bulkCategory=document.createElement("select");bulkCategory.add(new Option("Change Category…",""));for(const c of TransactionLookups.categoryMatches(""))bulkCategory.add(new Option(c.name,c.key));actions.append(bulkCategory);
  const move=document.createElement("select");move.add(new Option("Move to Account…",""));for(const [title,items] of accountDisplayGroups().slice(0,2)){const group=document.createElement("optgroup");group.label=title;for(const a of items)group.append(new Option(a.name,a.name));move.append(group);}actions.append(move);
  const bulkBank=document.createElement("select");for(const [v,t] of [["","Bank status…"],["uncleared","Uncleared"],["cleared","Cleared"],["reconciled","Reconciled"]])bulkBank.add(new Option(t,v));actions.append(bulkBank);
@@ -515,6 +543,7 @@ function renderSqlTransactions(key,editFocus=null){
   }).catch(err=>console.warn("Transaction filter summary unavailable",err));
  }
  function refreshSelection(){const state=transactionViewStates.get(viewKey)||{};state.selected=[...selectedTransactionIds];transactionViewStates.set(viewKey,state);selectedCount.textContent=selectedTransactionIds.size+" selected";actions.hidden=!selectedTransactionIds.size;persistSelectedIds();for(const x of container.querySelectorAll("input[data-transaction-id]"))x.checked=selectedTransactionIds.has(String(x.dataset.transactionId));}
+ container._refreshTransactionSelection=refreshSelection;
  const gridHolder=addText(container,"div","sql-transaction-grid","");
  let gridApi=null;
  function options(){return {direct:true,sort:sort.value,search:filters.search,month:filters.month,category:filters.category,status:filters.status,approval:filters.approval,accountId:register?account.id:undefined,accountIds:register?undefined:filters.accountIds?.()};}
@@ -530,6 +559,7 @@ function renderSqlTransactions(key,editFocus=null){
  if(savedView&&!editFocus){requestAnimationFrame(()=>{if(!container.isConnected)return;let restoreAttempts=0;const restore=()=>{if(!container.isConnected)return;const grid=container.querySelector(".financial-grid"),api=grid?._gridApi,viewport=grid?.querySelector(".ag-body-viewport");if(!api||!viewport){if(++restoreAttempts<40)requestAnimationFrame(restore);return;}if(Number.isFinite(savedView.scrollTop))viewport.scrollTop=savedView.scrollTop;const focus=savedView.focus;if(focus?.kind==="grid"&&savedView.cell)grid._restoreSqlFocus?.(savedView.cell);else if(focus?.kind==="sort")sort.focus({preventScroll:true});else if(focus?.kind==="search"||focus?.kind==="filter"){if(savedView.panelOpen){filterPanel.hidden=false;filterButton.setAttribute("aria-expanded","true");}if(focus.kind==="search")search.focus({preventScroll:true});else{const fields=[...filterPanel.querySelectorAll("input,select,button")];fields[focus.index]?.focus({preventScroll:true});}}else if(focus?.kind==="button"){const buttons=[...container.querySelectorAll("button")];buttons.find(b=>(b.getAttribute("aria-label")||b.title||b.textContent)===focus.label)?.focus({preventScroll:true});}};restore();});}
 
  async function runBulk(action,control){const ids=[...selectedTransactionIds];if(!ids.length)return;control.disabled=true;try{if(!gridBaseline)throw Error("The transaction list is still loading. Retry after it is ready.");await action(ids,gridBaseline);selectedTransactionIds.clear();persistSelectedIds();if(gridHolder.isConnected)draw();}catch(e){alert("Bulk operation failed: "+e.message);if(e.code==="MFP_OCC"){selectedTransactionIds.clear();persistSelectedIds();if(gridHolder.isConnected)draw();}}finally{control.disabled=false;if(control.tagName==="SELECT")control.value="";}}
+ editSelected.onclick=async()=>{if(bulkEditRunning)return;const snapshot=[...selectedTransactionIds];if(!snapshot.length)return;editSelected.disabled=true;try{const result=await window.MFPInstalledDatabase.queryGridBlock({...options(),idsOnly:true});if(currentTransactionViewKey!==viewKey||!editSelected.isConnected)return;const chosen=new Set(snapshot),ordered=(result.ids||[]).map(String).filter(id=>chosen.delete(id));await runSequentialBulkEdit([...ordered,...chosen],viewKey);}catch(e){alert("Could not start bulk edit: "+e.message);}finally{editSelected.disabled=false;}};
  bulkCategory.onchange=()=>{if(bulkCategory.value)runBulk((ids,baseline)=>window.MFPInstalledDatabase.changeSelectedTransactionCategory(ids,bulkCategory.value,baseline),bulkCategory);};
  move.onchange=()=>{const target=move.value;if(target&&confirm("Move "+selectedTransactionIds.size+" selected transaction(s) to "+target+"?"))runBulk((ids,baseline)=>window.MFPInstalledDatabase.moveSelectedTransactions(ids,target,baseline),move);else move.value="";};
  bulkBank.onchange=()=>{if(bulkBank.value)runBulk((ids,baseline)=>window.MFPInstalledDatabase.setSelectedTransactionStatus(ids,"bank",bulkBank.value,baseline),bulkBank);};
@@ -671,7 +701,7 @@ if(!history.state)history.replaceState({screen:"home"},"",location.pathname+loca
 // Use the installed device-local SQLite database when present; keep demo data only otherwise.
 async function loadInstalledRecords(event){const visibleContext=event&&window.MFPCaptureUndoContext?.();if(visibleContext&&editorRefreshFocus)visibleContext.editFocus={...editorRefreshFocus};if(event?.detail?.externalStorage&&visibleContext)visibleContext.selected=[];try{const started=performance.now();const data=await window.MFPInstalledDatabase?.loadMetadata();if(!data){window.MFPRealData=false;show("Settings",true);return;}window.MFPMemoryDiagnostics?.record("database load",{rows:data.transactions.length,ms:Math.round(performance.now()-started)});sampleAccounts.splice(0,sampleAccounts.length,...data.accounts);for(const pending of pendingAccountOrders)applyAccountOrder(sampleAccounts,pending.ids);sampleTransactions.length=0;TransactionLookups.setImportedCategories(data.categoryNames,data.visibleCategoryNames);TransactionLookups.setImportedPayees(data.payeeNames||[]);window.MFPRealData=true;selectedTransactionIds.clear();const ctx=event?.detail?.undoContext;if(ctx){restoreUndoContext(ctx);return;}if(visibleContext?.screen==="register"||visibleContext?.screen==="Transactions"){restoreUndoContext(visibleContext,true);return;}const screen=document.getElementById("pageTitle")?.textContent==="Settings"?"Settings":history.state?.screen;if(screen==="register"){const a=sampleAccounts.find(x=>x.name===history.state.account);show("Accounts",true);if(a)showRegister(a,true);}else if(screen==="Accounts"||screen==="Transactions"||screen==="Budget"||screen==="Categories")show(screen,true);else if(!screen||screen==="home")show(null,true);console.info("Installed local SQLite data loaded:",data.accounts.length,"accounts,",data.transactions.length,"transactions");}catch(error){console.error("Could not load installed SQLite database",error);alert("Could not load the installed SQLite database: "+error.message);}}
 window.addEventListener("mfp-keep-settings",()=>{if(document.getElementById("pageTitle")?.textContent!=="Settings")show("Settings",true);history.replaceState({screen:"Settings"},"","#Settings");});
-window.addEventListener("mfp-database-installed",event=>{if(!event.detail?.externalStorage){loadInstalledRecords(event);return;}const release=window.MFPInstalledDatabase.holdStorageGuard();loadInstalledRecords(event).finally(release);});
+window.addEventListener("mfp-database-installed",event=>{if(!event.detail?.externalStorage){databaseRefreshPromise=loadInstalledRecords(event);return;}const release=window.MFPInstalledDatabase.holdStorageGuard();databaseRefreshPromise=loadInstalledRecords(event).finally(release);});
 window.MFPInstalledDatabase.initializeStorage().then(()=>loadInstalledRecords()).catch(e=>{console.error("Storage startup",e);show("Settings",true);});
 
 window.MFPCaptureUndoContext=()=>({screen:document.getElementById("detail").hidden?"home":activeAccount?"register":document.getElementById("pageTitle").textContent,account:activeAccount?.name,accountId:activeAccount?.id,registerFilterOpen,allFilterOpen,month:selectedMonth,allMonth,registerSearch,registerSort,registerCategory,registerStatus,allStatus,registerApproval,allApproval,registerValidity,allValidity,allSearch,allCategory,allSort,allAccountFilter:allAccountFilter===null?null:[...allAccountFilter],selected:[...selectedTransactionIds],scroll:window.scrollY,gridScroll:document.querySelector(".ag-body-viewport")?.scrollTop||0});

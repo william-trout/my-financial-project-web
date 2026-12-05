@@ -88,3 +88,8 @@ Empower category mappings are stored alongside account mappings and exclusion ru
 ## v311 — shared category autocomplete and wide import configuration
 
 Preview and category matching use the same autocomplete engine as the transaction editor, with ID-backed category/account suggestions and viewport-positioned popovers so lists can escape clipped grid cells. Typed text is only committed when it identifies a valid choice or is cleared. The configuration dialog occupies the viewport width minus eight pixels, with six-pixel internal padding and full-width tabs and tables. No database or schema changes.
+
+
+## v312 — restore category handles and sequential bulk edit
+
+Force category cell refresh after catalog updates, including unhiding. Account registers and All Transactions share a Bulk Edit action for checked transactions; the queue is ordered by the current grid, with any selected out-of-filter IDs appended. Save/delete/skip advances to the next selected transaction; Ctrl+Escape or Stop Bulk Edit ends the queue, leaving unfinished selections checked. Each save retains its ordinary independent undo entry. Modal history and database refresh settle before the next editor opens. Conflicts stop the sequence rather than silently editing stale data. No schema changes.
