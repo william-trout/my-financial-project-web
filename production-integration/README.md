@@ -103,3 +103,8 @@ Always include the two built-in income buckets in import category matching and p
 ## v314 — atomic Empower import (first enabled subset)
 
 The preview and worker share the same classification, category, exclusion and pairing rules. Commit reclassifies against the current database, requires the exact preview revision, and inserts selected Ready rows, exact-name payees, and reciprocal same-budget transfer pairs in one SQLite transaction with one history entry. Imported rows are cleared, unapproved, and retain their import IDs; existing duplicate rows are not modified. Unassigned ordinary categories remain available for later approval. Unmatched and cross-budget transfers must be deselected; no synthetic transfer counterpart is created in this build. No schema change. Test on a separate schema-6 budget copy first, including undo/redo, repeat import, category totals, and linked transfer verification. Browser/OPFS end-to-end testing is still required.
+
+
+## v315 — phone-friendly Empower preview grid
+
+Ctrl+Left/Right Arrow on a focused preview cell or header shrinks/grows its data column by 12 pixels without navigating or editing. Data columns enforce 84–120 pixel minimums by field; icon and checkbox columns retain fixed widths. Persisted undersized widths are clamped when restored. Reset Grid restores the original order and content-based widths, saving the new layout. Import workflow actions are separated from adjacent grid controls, redundant preview text is removed, and remaining viewport height is used for the grid (minimum 180px with scrolling on short screens). Unresolved transfer warnings still appear when relevant. No changes to schema, import rules, transaction writes or worker.
