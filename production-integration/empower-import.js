@@ -2,6 +2,10 @@
 (function(){
 "use strict";
 const SOURCE="Empower", api=()=>window.MFPInstalledDatabase;
+const draftPrefix="mfp-empower-draft-v1:",draftMemory=new Map();let flushActiveDraft=()=>{};
+function readDraft(key){if(draftMemory.has(key))return draftMemory.get(key);const text=localStorage.getItem(key);if(!text)return null;const draft=JSON.parse(text);if(draft?.version!==1||typeof draft.id!=="string"||!Array.isArray(draft.raw)||!draft.raw.length)throw Error("Saved import draft is invalid.");draftMemory.set(key,draft);return draft;}
+function writeDraft(key,draft){draftMemory.set(key,draft);localStorage.setItem(key,JSON.stringify(draft));}
+function removeDraft(key,id){const current=readDraft(key);if(current&&current.id!==id)return false;localStorage.removeItem(key);draftMemory.delete(key);return true;}
 const {applyCategoryOverrides,historicalCategories,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets}=globalThis.MFPEmpowerPreviewCore;
 const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 const button=(text,fn)=>{const b=el("button",text);b.type="button";b.onclick=fn;return b;};
@@ -182,14 +186,17 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
 function settings(host){if(!host||host.querySelector("#empower-import-settings"))return;const s=el("section");s.id="empower-import-settings";s.className="panel";const configure=button("Configure Empower Import",()=>configUI());configure.className="mfp-settings-action";s.append(el("h3","Transaction Import Configuration"),configure);host.append(s);}
 function render(host){
  let raw=[],preview=[],accounts=[],categories=[],categoryMappings=[],payeeHistory=new Map(),view="Preview",expectedConfig="",previewBaseline=null,grid=null,working=false,generation=0,previewReady=false,filename="",matchTransfers=true,reviewRules=false;
+ let draftKey="",draftId="",selectionSnapshot=null,position=null,filterState=null,sortState=null,restorePosition=false,restoringGrid=false,disposed=false,scrollTimer=0;
  const selected=new Set(),manualTargets=new Map(),manualCategories=new Map(),file=el("input");file.type="file";file.accept=".csv,text/csv,text/plain,application/vnd.ms-excel";file.setAttribute("aria-label","Choose Empower CSV file");
  const picker=el("label");picker.className="mfp-settings-action mfp-import-file-picker";const pickerText=el("span","Choose File");picker.append(pickerText,file);
- const status=el("p","Choose the Empower CSV export. No transactions are changed during preview.");status.setAttribute("role","status");
+ const status=el("p","Checking for an unfinished import…");status.setAttribute("role","status");
+ const draftWarning=el("p");draftWarning.setAttribute("role","alert");draftWarning.hidden=true;draftWarning.style.cssText="color:#a02828;margin:4px 0;font-size:12px";
  const summary=el("p"),actions=el("div"),toolbar=el("div");summary.className="mfp-import-summary";actions.className="mfp-import-actions";toolbar.className="mfp-import-grid-tools";
  const stage=el("div");stage.className="mfp-import-preview-stage";stage.hidden=true;
- const tabs=options([["Preview","Preview"],["Ready","Ready only"],["Needs category","Needs category"],["Excluded","Excluded"],["Duplicates","Duplicates"]],view,"Preview status");tabs.onchange=()=>{view=tabs.value;draw();};
+ const tabs=options([["Preview","Preview"],["Ready","Ready only"],["Needs category","Needs category"],["Excluded","Excluded"],["Duplicates","Duplicates"]],view,"Preview status");tabs.onchange=()=>{view=tabs.value;position=null;filterState=null;sortState=null;saveDraft();draw();};
  const gridHost=el("div");gridHost.className="financial-grid ag-theme-quartz mfp-import-preview-grid";gridHost.style.height="max(160px,75dvh)";gridHost.setAttribute("aria-label","Import preview. Control Left or Right Arrow resizes the focused column.");
- const configure=button("Configure",()=>configUI(raw,reprocess)),run=button("Reprocess",()=>reprocess()),doImport=button("Import 0",()=>commitSelected());
+ const configure=button("Configure",()=>configUI(raw,reprocess)),run=button("Reprocess",()=>reprocess()),discard=button("Discard Draft",()=>discardDraft()),doImport=button("Import 0",()=>commitSelected());
+ discard.title="Discard the unfinished import without changing budget transactions";
  doImport.title="Import selected ready transactions as one undo operation.";
  doImport.className="editor-primary";
  const layoutKey="mfp-empower-preview-column-layout-v1";
@@ -247,15 +254,55 @@ function render(host){
  function scheduleGridHeight(){if(layoutFrame)return;layoutFrame=requestAnimationFrame(()=>{layoutFrame=0;if(!gridHost.isConnected||!previewReady)return;const main=host.closest("main"),available=main?.clientHeight||window.innerHeight;const toolbarHeight=toolbar.getBoundingClientRect().height;const style=main?getComputedStyle(main):null;const inset=(parseFloat(style?.paddingTop)||0)+(parseFloat(style?.paddingBottom)||0)+6;const height=Math.max(160,Math.floor(available-toolbarHeight-inset));const next=height+"px";if(gridHost.style.height!==next)gridHost.style.height=next;});}
  const resizeObserver=typeof ResizeObserver==="function"?new ResizeObserver(scheduleGridHeight):null;
  resizeObserver?.observe(actions);resizeObserver?.observe(toolbar);resizeObserver?.observe(status);resizeObserver?.observe(summary);const main=host.closest("main");if(main)resizeObserver?.observe(main);window.addEventListener("resize",scheduleGridHeight);window.visualViewport?.addEventListener("resize",scheduleGridHeight);
- actions.append(configure,run,doImport);toolbar.append(tabs,narrow,widen,reset);stage.append(summary,actions,toolbar,gridHost);host.append(picker,status,stage);
+ actions.append(configure,run,discard,doImport);toolbar.append(tabs,narrow,widen,reset);stage.append(toolbar,gridHost);host.append(picker,status,draftWarning,summary,actions,stage);
+ function showDraftWarning(message){draftWarning.hidden=!message;draftWarning.textContent=message;}
+ function saveDraft(){
+  if(disposed||!draftKey||!draftId||!raw.length)return;
+  try{writeDraft(draftKey,{version:1,id:draftId,filename,raw,manualTargets:[...manualTargets],manualCategories:[...manualCategories],selected:selectionSnapshot,view,position,filterState,sortState});showDraftWarning("");}
+  catch(e){showDraftWarning("Draft could not be saved to device storage. It is available in this open app session only; do not refresh until you import or discard it. "+e.message);}
+ }
+ function capturePosition(){
+  if(disposed||restoringGrid||!previewReady||!grid)return;
+  const focused=grid.getFocusedCell(),row=focused&&grid.getDisplayedRowAtIndex(focused.rowIndex);
+  const first=grid.getFirstDisplayedRowIndex?.(),firstRow=first>=0?grid.getDisplayedRowAtIndex(first):null;
+  const viewport=gridHost.querySelector(".ag-body-viewport"),horizontal=gridHost.querySelector(".ag-center-cols-viewport");
+  position={rowId:row?.data?.id??position?.rowId??null,column:focused?.column?.getColId()??position?.column??null,firstRowId:firstRow?.data?.id??null,vertical:viewport?.scrollTop??0,horizontal:horizontal?.scrollLeft??0,main:main?.scrollTop??0};
+  filterState=grid.getFilterModel?.()??null;
+  sortState=grid.getColumnState().filter(c=>c.sort).map(c=>({colId:c.colId,sort:c.sort,sortIndex:c.sortIndex}));
+ }
+ function queuePosition(){if(disposed||restoringGrid||!previewReady)return;capturePosition();clearTimeout(scrollTimer);scrollTimer=setTimeout(saveDraft,150);}
+ function flush(){clearTimeout(scrollTimer);if(disposed)return;capturePosition();saveDraft();}
+ flushActiveDraft=flush;
+ window.addEventListener("pagehide",flush);main?.addEventListener("scroll",queuePosition,{passive:true});
+ function discardDraft(){
+  if(working||!draftId||!confirm("Discard this unfinished import and all preview corrections? No budget transactions will be changed."))return;
+  try{if(!removeDraft(draftKey,draftId))throw Error("The draft has changed; reopen Transaction Import.");}catch(e){showDraftWarning("Could not discard draft: "+e.message);return;}
+  draftId="";selectionSnapshot=null;position=null;filterState=null;sortState=null;showDraftWarning("");resetFile("Choose the Empower CSV export. No transactions are changed during preview.");
+ }
+ async function openDraft(){
+  working=true;update();
+  try{
+   const info=await api().readImportConfiguration();if(disposed||!gridHost.isConnected)return;
+   if(!info.draftBudgetId)throw Error("Cannot identify the open budget. Reopen the budget before importing.");
+   draftKey=draftPrefix+info.draftBudgetId;
+   const draft=readDraft(draftKey);
+   if(!draft){status.textContent="Choose the Empower CSV export. No transactions are changed during preview.";return;}
+   draftId=draft.id;filename=draft.filename||"Empower CSV";raw=draft.raw;
+   for(const entry of draft.manualTargets||[])manualTargets.set(...entry);
+   for(const entry of draft.manualCategories||[])manualCategories.set(...entry);
+   selectionSnapshot=Array.isArray(draft.selected)?draft.selected:null;view=["Preview","Ready","Needs category","Excluded","Duplicates"].includes(draft.view)?draft.view:"Preview";position=draft.position||null;filterState=draft.filterState||null;sortState=draft.sortState||null;
+   status.textContent="Restoring "+filename+"…";await reprocess({resume:true});
+  }catch(e){if(!disposed){status.textContent="Could not open import draft: "+e.message;if(!draftId)draftKey="";}}
+  finally{working=false;if(!disposed)update();}
+ }
  function update(){const counts={};for(const x of preview)counts[x.status]=(counts[x.status]||0)+1;
- stage.hidden=!previewReady;summary.textContent="Read "+raw.length+" | Ready "+(counts.Ready||0)+" | Excluded "+(counts.Excluded||0)+" | Duplicates "+(counts.Duplicates||0)+" | Missing transfer targets "+preview.filter(x=>selected.has(x.id)&&isTransfer(x)&&!x.transferTargetId).length;
+ stage.hidden=!previewReady;summary.hidden=!previewReady;actions.hidden=!draftId;picker.hidden=!!draftId||!draftKey;discard.disabled=working||!draftId;summary.textContent="Read "+raw.length+" | Ready "+(counts.Ready||0)+" | Excluded "+(counts.Excluded||0)+" | Duplicates "+(counts.Duplicates||0)+" | Missing transfer targets "+preview.filter(x=>selected.has(x.id)&&isTransfer(x)&&!x.transferTargetId).length;
  const blocked=hasBlockedTransfers();if(blocked)summary.textContent+=" | Deselect unresolved or cross-budget transfers to import";doImport.title=blocked?"Deselect unresolved or cross-budget transfers before importing.":"Import selected ready transactions as one undo operation.";doImport.textContent="Import "+selected.size;doImport.disabled=working||!previewReady||!selected.size||reviewRules||blocked;reset.disabled=working||!grid;updateResizeButtons();scheduleGridHeight();
- configure.disabled=working||!previewReady;run.disabled=working||!previewReady;file.disabled=working;picker.setAttribute("aria-disabled",String(working));tabs.disabled=working||!previewReady;}
+ configure.disabled=working||!draftId;run.disabled=working||!raw.length;file.disabled=working||!!draftId||!draftKey;picker.setAttribute("aria-disabled",String(working));tabs.disabled=working||!previewReady;}
  function clearPreview(){activeColumnId=null;reviewRules=false;previewReady=false;preview=[];expectedConfig="";previewBaseline=null;selected.clear();if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();update();}
  function resetFile(message){manualTargets.clear();manualCategories.clear();raw=[];filename="";file.value="";pickerText.textContent="Choose File";clearPreview();status.textContent=message;}
- function draw(){if(!previewReady)return;activeColumnId=null;if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();const data=preview.filter(x=>view==="Preview"||x.status===view||(view==="Needs category"&&x.status==="Ready"&&(!isTransfer(x)?!x.categoryId:!x.transferTargetId)));const resolveCategories=()=>{applyCategoryOverrides(preview,manualTargets,manualCategories);resolveTransferTargets(preview,selected,accounts,manualTargets,matchTransfers);assignOrdinaryCategories(preview,accounts,categories,categoryMappings,manualCategories,payeeHistory);};resolveCategories();
- if(!window.agGrid?.createGrid){gridHost.append(el("p","AG Grid unavailable. Reload before importing."));update();return;}
+ function draw(){if(!previewReady)return;activeColumnId=null;restoringGrid=true;if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();const data=preview.filter(x=>view==="Preview"||x.status===view||(view==="Needs category"&&x.status==="Ready"&&(!isTransfer(x)?!x.categoryId:!x.transferTargetId)));const resolveCategories=()=>{applyCategoryOverrides(preview,manualTargets,manualCategories);resolveTransferTargets(preview,selected,accounts,manualTargets,matchTransfers);assignOrdinaryCategories(preview,accounts,categories,categoryMappings,manualCategories,payeeHistory);};resolveCategories();
+ if(!window.agGrid?.createGrid){restoringGrid=false;gridHost.append(el("p","AG Grid unavailable. Reload before importing."));update();return;}
  const col=(field,headerName,width)=>({field,headerName,width,minWidth:25,filter:true,sortable:true,resizable:true,cellClass:"mfp-preview-text",tooltipValueGetter:p=>p.value==null?"":field==="cents"?(p.value/100).toFixed(2):String(p.value)});
  const ruleCol={headerName:"",colId:"excludeRule",width:38,minWidth:38,maxWidth:38,sortable:false,filter:false,resizable:false,cellRenderer:p=>{
   const x=p.data,b=button("",()=>{if(working||document.querySelector("dialog[open]"))return;
@@ -271,7 +318,7 @@ function render(host){
   return b;
  }};
 
- const refreshTransfers=()=>{resolveCategories();grid?.refreshCells({columns:["transferPreview","reviewReason"],force:true});update();};
+ const refreshTransfers=()=>{resolveCategories();saveDraft();grid?.refreshCells({columns:["transferPreview","reviewReason"],force:true});update();};
  const transferCol={...col("transferPreview","MFP Category",215),cellClass:"mfp-preview-transfer",suppressKeyboardEvent:p=>{const input=p.event.target?.closest?.(".mfp-import-category-autocomplete input");return !!input&&p.event.key!=="Tab"&&!(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(p.event.key)&&input.getAttribute("aria-expanded")!=="true");},cellRenderer:p=>{
   if(p.data.status!=="Ready")return "";
   const x=p.data,transfer=isTransfer(x),choices=[["","Unassigned"],...categories.map(c=>[c.id,c.label,c.group]),...window.MFPDropdown.accountItems(accounts.filter(a=>String(a.id)!==String(x.accountId))).map(([id,name,group])=>["transfer:"+id,"Transfer : "+name,group])];
@@ -281,44 +328,46 @@ function render(host){
 
  layoutReady=false;
  function initialLayout(api){let saved=null;try{saved=JSON.parse(localStorage.getItem(layoutKey)||"null");}catch{}const state=Array.isArray(saved)?saved.filter(c=>c&&typeof c.colId==="string"&&Number.isFinite(c.width)&&c.width>0&&api.getColumn(c.colId)).map(c=>{const column=api.getColumn(c.colId),def=column.getColDef();return {colId:c.colId,width:boundedWidth(column,c.width)};}):[];if(state.length)api.applyColumnState({state,applyOrder:true});else defaultLayout(api);layoutReady=true;saveLayout(api);}
- grid=window.agGrid.createGrid(gridHost,{theme:"legacy",rowData:data,suppressColumnVirtualisation:true,enableCellTextSelection:true,ensureDomOrder:true,onCellFocused:p=>{if(p.column?.getColDef()?.resizable!==false&&p.column)activeColumnId=p.column.getColId();updateResizeButtons();if(p.column?.getColId()!=="transferPreview"||p.rowIndex==null)return;const active=document.activeElement;if(!active?.matches?.(".ag-cell")||!gridHost.contains(active))return;active.querySelector("input[role=combobox]")?.focus({preventScroll:true});},getRowId:p=>p.data.id,getRowClass:p=>p.data.status==="Excluded"?"mfp-preview-excluded":p.data.status==="Duplicates"?"mfp-preview-duplicate":undefined,defaultColDef:{sortable:true,filter:true,resizable:true},columnDefs:[ruleCol,{headerName:"✓",colId:"include",width:48,minWidth:48,maxWidth:48,resizable:false,sortable:false,filter:false,cellRenderer:p=>{const c=el("input");c.type="checkbox";const ready=p.data.status==="Ready";c.disabled=!ready;c.checked=ready&&selected.has(p.data.id);c.setAttribute("aria-label",ready?"Include transaction":p.data.status==="Excluded"?"Excluded — skipped":"Duplicate — skipped");c.onchange=()=>{if(!ready)return;if(c.checked)selected.add(p.data.id);else selected.delete(p.data.id);refreshTransfers();};return c;}},col("date","Date",105),col("target","MFP Account",145),col("description","Description",200),{...col("cents","Amount",100),valueFormatter:p=>(p.value/100).toFixed(2)},col("category","Empower Category",150),col("reviewReason","Review / reason",220),transferCol,col("account","Empower Account",155),col("tags","Tags",125)],rowHeight:32,headerHeight:32,onFirstDataRendered:p=>initialLayout(p.api),onColumnResized:p=>{if(layoutReady&&p.finished)saveLayout(p.api);updateResizeButtons();},onColumnMoved:p=>{if(layoutReady&&p.finished!==false)saveLayout(p.api);}});update();}
+ grid=window.agGrid.createGrid(gridHost,{theme:"legacy",rowData:data,suppressColumnVirtualisation:true,enableCellTextSelection:true,ensureDomOrder:true,onCellFocused:p=>{if(p.column?.getColDef()?.resizable!==false&&p.column)activeColumnId=p.column.getColId();updateResizeButtons();queuePosition();if(p.column?.getColId()!=="transferPreview"||p.rowIndex==null)return;const active=document.activeElement;if(!active?.matches?.(".ag-cell")||!gridHost.contains(active))return;active.querySelector("input[role=combobox]")?.focus({preventScroll:true});},getRowId:p=>p.data.id,getRowClass:p=>p.data.status==="Excluded"?"mfp-preview-excluded":p.data.status==="Duplicates"?"mfp-preview-duplicate":undefined,defaultColDef:{sortable:true,filter:true,resizable:true},columnDefs:[ruleCol,{headerName:"✓",colId:"include",width:48,minWidth:48,maxWidth:48,resizable:false,sortable:false,filter:false,cellRenderer:p=>{const c=el("input");c.type="checkbox";const ready=p.data.status==="Ready";c.disabled=!ready;c.checked=ready&&selected.has(p.data.id);c.setAttribute("aria-label",ready?"Include transaction":p.data.status==="Excluded"?"Excluded — skipped":"Duplicate — skipped");c.onchange=()=>{if(!ready)return;if(c.checked)selected.add(p.data.id);else selected.delete(p.data.id);selectionSnapshot=[...selected];refreshTransfers();};return c;}},col("date","Date",105),col("target","MFP Account",145),col("description","Description",200),{...col("cents","Amount",100),valueFormatter:p=>(p.value/100).toFixed(2)},col("category","Empower Category",150),col("reviewReason","Review / reason",220),transferCol,col("account","Empower Account",155),col("tags","Tags",125)],rowHeight:32,headerHeight:32,onFirstDataRendered:p=>{initialLayout(p.api);const a=p.api,saved=position;if(filterState)a.setFilterModel(filterState);if(sortState?.length)a.applyColumnState({state:sortState,defaultState:{sort:null},applyOrder:false});requestAnimationFrame(()=>{if(disposed||grid!==a)return;if(restorePosition&&saved){const first=saved.firstRowId&&a.getRowNode(saved.firstRowId);if(first?.rowIndex!=null)a.ensureIndexVisible(first.rowIndex,"top");const row=saved.rowId&&a.getRowNode(saved.rowId);if(saved.column&&a.getColumn(saved.column)){a.ensureColumnVisible(saved.column);if(row?.rowIndex!=null){a.ensureIndexVisible(row.rowIndex);a.setFocusedCell(row.rowIndex,saved.column);}}const vertical=gridHost.querySelector(".ag-body-viewport"),horizontal=gridHost.querySelector(".ag-center-cols-viewport");if(vertical&&Number.isFinite(saved.vertical))vertical.scrollTop=saved.vertical;if(horizontal&&Number.isFinite(saved.horizontal))horizontal.scrollLeft=saved.horizontal;if(main&&Number.isFinite(saved.main))main.scrollTop=saved.main;}restorePosition=false;restoringGrid=false;queuePosition();});},onBodyScrollEnd:queuePosition,onFilterChanged:queuePosition,onSortChanged:queuePosition,onColumnResized:p=>{if(layoutReady&&p.finished)saveLayout(p.api);updateResizeButtons();},onColumnMoved:p=>{if(layoutReady&&p.finished!==false)saveLayout(p.api);}});update();}
   function hasBlockedTransfers(){const byId=new Map(accounts.map(a=>[String(a.id),a]));return preview.some(x=>selected.has(x.id)&&isTransfer(x)&&(!x.transferTargetId||!x.transferPairId||!selected.has(x.transferPairId)||Boolean(byId.get(String(x.accountId))?.onBudget??byId.get(String(x.accountId))?.on_budget)!==Boolean(byId.get(String(x.transferTargetId))?.onBudget??byId.get(String(x.transferTargetId))?.on_budget)));}
  async function commitSelected(){
   if(working||!previewReady||!selected.size||reviewRules||hasBlockedTransfers()||!previewBaseline)return;
   const chosen=preview.filter(x=>selected.has(x.id)&&x.status==="Ready").map(x=>({id:x.id,importId:x.importId,categoryId:x.categoryId,transferTargetId:x.transferTargetId,transferMode:isTransfer(x)}));
   if(!chosen.length||!confirm("Import "+chosen.length+" transactions? The entire import can be undone in one operation."))return;
-  try{working=true;update();const result=await api().commitEmpowerImport(raw,chosen,previewBaseline);alert("Imported "+result.imported+" transactions. The entire import can be undone or redone in one operation.");if(gridHost.isConnected){await reprocess();}}
+  try{working=true;update();flush();const id=draftId,key=draftKey;const result=await api().commitEmpowerImport(raw,chosen,previewBaseline);let warning="";try{if(!removeDraft(key,id))throw Error("Draft changed while importing.");}catch(e){warning=" The transactions were imported, but the saved draft could not be removed: "+e.message;}if(draftId===id){draftId="";selectionSnapshot=null;position=null;filterState=null;sortState=null;if(!disposed){resetFile("Import completed. Choose another CSV file to start a new import.");if(warning)showDraftWarning(warning);}}alert("Imported "+result.imported+" transactions. The entire import can be undone or redone in one operation."+warning);}
   catch(e){if(gridHost.isConnected)status.textContent="Import not completed: "+e.message+" Reprocess before retrying.";else alert("Import not completed: "+e.message);}
   finally{working=false;if(gridHost.isConnected)update();}
  }
- async function reprocess(){
-  const ticket=++generation,current=()=>ticket===generation&&gridHost.isConnected;
+ async function reprocess({resume=false}={}){
+  const ticket=++generation,current=()=>!disposed&&ticket===generation&&gridHost.isConnected;
+  if(!resume){selectionSnapshot=null;position=null;filterState=null;sortState=null;view="Preview";saveDraft();}
   clearPreview();if(!raw.length)return;
   try{
-   let data=await api().readImportPreviewData();if(!current())return;
+   let data=await api().readImportPreviewData();if(!current())return;if(draftKey!==draftPrefix+data.draftBudgetId)throw Error("The open budget changed. Reopen Transaction Import.");
    const missing=unmatchedAccounts(raw,data);
    if(missing.length){
     status.textContent=filename+" — "+missing.length+" account"+(missing.length===1?" needs":"s need")+" mapping.";
     const approved=await resolveAccounts(raw,data,missing,current);if(!current())return;
-    if(!approved){resetFile("Account mapping cancelled. No transactions imported. Choose a file to try again.");return;}
-    data=await api().readImportPreviewData();if(!current())return;
+    if(!approved){status.textContent="Account mapping cancelled. Draft retained; choose Reprocess to continue.";return;}
+    data=await api().readImportPreviewData();if(!current())return;if(draftKey!==draftPrefix+data.draftBudgetId)throw Error("The open budget changed. Reopen Transaction Import.");
     if(unmatchedAccounts(raw,data).length)throw Error("Account mappings changed. Select the file again.");
    }
    const results=classify(raw,data);
    if(results.some(x=>x.status==="Unmapped"))throw Error("Unresolved account mapping. Select the file again.");
    accounts=data.accounts;categories=categoryChoices(data);categoryMappings=data.config.categoryMappings||[];payeeHistory=historicalCategories(data,categories);preview=results;reviewRules=needsRuleReview(data.config);expectedConfig=JSON.stringify(data.config);previewBaseline=data._occ;matchTransfers=data.config.matchTransfers;
-   selected.clear();preview.filter(x=>x.status==="Ready").forEach(x=>selected.add(x.id));view="Preview";tabs.value=view;previewReady=true;
+   const kept=resume&&Array.isArray(selectionSnapshot)?new Set(selectionSnapshot):null;selected.clear();preview.filter(x=>x.status==="Ready"&&(!kept||kept.has(x.id))).forEach(x=>selected.add(x.id));selectionSnapshot=[...selected];if(!resume)view="Preview";tabs.value=view;previewReady=true;restorePosition=resume;saveDraft();
    status.textContent=filename+" — review and select transactions to import"+(reviewRules?" — Import blocked: edit or remove obsolete exclusion rules in Configure.":"");update();draw();
   }catch(e){if(current()){clearPreview();status.textContent=e.message;}}
  }
- file.onchange=async()=>{const f=file.files?.[0];if(!f||working)return;
-  try{working=true;manualTargets.clear();manualCategories.clear();raw=[];filename=f.name;pickerText.textContent="Choose Another File";clearPreview();status.textContent="Scanning "+filename+"…";update();raw=parse(await f.text());if(!raw.length){resetFile("The selected CSV contains no transactions.");return;}await reprocess();}
-  catch(e){resetFile(e.message);}finally{working=false;update();file.value="";}
+ file.onchange=async()=>{const f=file.files?.[0];if(!f||working||draftId||!draftKey)return;
+  try{working=true;manualTargets.clear();manualCategories.clear();raw=[];filename=f.name;pickerText.textContent="Choose Another File";clearPreview();status.textContent="Scanning "+filename+"…";update();raw=parse(await f.text());if(!raw.length){resetFile("The selected CSV contains no transactions.");return;}if(disposed)return;draftId=crypto.randomUUID();selectionSnapshot=null;position=null;filterState=null;sortState=null;saveDraft();await reprocess();}
+  catch(e){if(draftId)status.textContent=e.message;else resetFile(e.message);}finally{working=false;if(!disposed)update();file.value="";}
  };
  // Prevent interaction during any reprocess, including configuration-triggered runs.
  const reprocessCore=reprocess;
- reprocess=async function(){const wasWorking=working;working=true;update();try{await reprocessCore();}finally{working=wasWorking;update();}};
- const observer=new MutationObserver(()=>{if(!gridHost.isConnected){grid?.destroy();observer.disconnect();resizeObserver?.disconnect();window.removeEventListener("keydown",resizeFocusedColumn,true);window.removeEventListener("resize",scheduleGridHeight);window.visualViewport?.removeEventListener("resize",scheduleGridHeight);if(layoutFrame)cancelAnimationFrame(layoutFrame);generation++;}});observer.observe(document.getElementById("detail"),{childList:true,subtree:true});update();
+ reprocess=async function(options={}){const wasWorking=working;working=true;update();try{await reprocessCore(options);}finally{working=wasWorking;if(!disposed)update();}};
+ const detail=document.getElementById("detail");
+ const observer=new MutationObserver(()=>{if(!gridHost.isConnected||detail.hidden){clearTimeout(scrollTimer);saveDraft();disposed=true;if(flushActiveDraft===flush)flushActiveDraft=()=>{};grid?.destroy();observer.disconnect();resizeObserver?.disconnect();window.removeEventListener("pagehide",flush);main?.removeEventListener("scroll",queuePosition);window.removeEventListener("keydown",resizeFocusedColumn,true);window.removeEventListener("resize",scheduleGridHeight);window.visualViewport?.removeEventListener("resize",scheduleGridHeight);if(layoutFrame)cancelAnimationFrame(layoutFrame);generation++;}});observer.observe(detail,{childList:true,subtree:true,attributes:true,attributeFilter:["hidden"]});update();void openDraft();
 }
-window.MFPEmpowerImport={render,settings,parse,classify,pairs,resolveTransferTargets,categoryChoices,assignOrdinaryCategories,unmatchedAccounts,ruleMatches,needsRuleReview};
+window.MFPEmpowerImport={flushDraft:()=>flushActiveDraft(),render,settings,parse,classify,pairs,resolveTransferTargets,categoryChoices,assignOrdinaryCategories,unmatchedAccounts,ruleMatches,needsRuleReview};
 })();
