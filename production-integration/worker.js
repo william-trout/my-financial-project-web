@@ -1443,7 +1443,8 @@ function clearHistory(expected){
 }
 async function saveAccountOrder(ids,baseline){
  if(baseline?.revision!==revision)throw conflict();
- const all=(await loadRecords(null,{metadataOnly:true})).accounts;
+ const all=nr("SELECT entity_id AS id,on_budget AS onBudget,hidden AS legacyHidden FROM accounts WHERE COALESCE(deleted,0)=0");
+ const order=new Map(nr("SELECT account_id,position FROM mfp_s6_account_order").map(r=>[String(r.account_id),Number(r.position)]));const original=new Map(all.map((a,i)=>[String(a.id),i]));all.sort((a,b)=>(order.get(String(a.id))??original.get(String(a.id)))-(order.get(String(b.id))??original.get(String(b.id))));const closed=new Set(nr("SELECT account_id FROM mfp_closed_accounts").map(r=>r.account_id));for(const a of all){a.closed=closed.has(a.id)||!!a.legacyHidden;a.onBudget=!!a.onBudget;}
  if(!Array.isArray(ids)||!ids.length||new Set(ids.map(String)).size!==ids.length)throw Error("Invalid account order.");
  const wanted=new Set(ids.map(String)),positions=all.map((x,i)=>wanted.has(String(x.id))?i:-1).filter(i=>i>=0);
  if(positions.length!==ids.length)throw Error("Account order contains missing accounts.");

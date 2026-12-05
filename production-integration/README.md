@@ -28,3 +28,8 @@ Capture the original grid pixel offset and outer page position when opening the 
 ## v299 — consistent account selectors
 
 The All Transactions SQL search uses a checkbox dropdown with On-Budget, Off-Budget and expandable Closed Accounts sections in saved database order. The transaction editor uses an integration-specific version of the shared dropdown with the same grouping and collapsed closed accounts. Closed accounts on the Accounts page start collapsed. Bulk move retains its existing active-account-only restriction. No database schema changes.
+
+
+## v300 — instant account reorder
+
+Ctrl+Up/Down updates the existing account grid immediately, and drag reorder updates the in-memory account sequence too. Each reorder is queued as a worker transaction with its own undo history; the service notifies history without a full metadata refresh. The worker reads only accounts and saved ordering for this operation. External check-in remains asynchronous. Failed writes reload committed metadata after queued operations settle. No schema changes.
