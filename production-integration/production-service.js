@@ -1,0 +1,93 @@
+import {DatabaseClient} from "./client.js?v=20261204-295";
+import {LocalCheckout} from "./checkout.js?v=20261204-295";
+import {AutoSync} from "./auto-sync.js?v=20261204-295";
+
+const $=id=>document.getElementById(id);
+const client=new DatabaseClient("./worker.js?v=20261204-295&slot=checkout");
+let queue=Promise.resolve(),busy=0,guards=0,active=false,ready=null,error="",progress="";
+const logs=[];
+function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
+async function rpc(method,...args){const {value,ms}=await client.request(method,...args);log(method+" · "+ms.toFixed(1)+" ms");return value;}
+const provider=new LocalCheckout(rpc,log);
+function paintGuard(){const e=$("mfp-storage-guard");if(e){e.hidden=!guards;e.style.display=guards?"flex":"none";e.querySelector("strong").textContent=progress||"Checking database…";}}
+export function holdStorageGuard(){guards++;paintGuard();let done=false;return ()=>{if(!done){done=true;guards--;paintGuard();}};}
+for(const type of ["pointerdown","click","keydown","beforeinput","submit"])window.addEventListener(type,e=>{if(guards){e.preventDefault();e.stopImmediatePropagation();}},true);
+function exclusive(fn,{guard=false}={}){
+ busy++;const release=guard?holdStorageGuard():()=>{};const work=queue.then(fn);
+ queue=work.catch(()=>{});return work.finally(()=>{busy--;release();render();sync.wake();});
+}
+const sync=new AutoSync({provider,revision:()=>client.revision,canRun:()=>active&&!busy&&!document.querySelector("dialog[open],.editor-overlay,.amount-calculator-overlay"),execute:fn=>exclusive(fn,{guard:true})});
+client.addEventListener("progress",e=>{progress=e.detail.stage;log(progress);paintGuard();});
+client.addEventListener("log",e=>log(e.detail.message));
+client.addEventListener("revision",()=>sync.revisionChanged());
+client.addEventListener("closed",e=>{active=false;window.MFPRealData=false;error=e.detail;sync.close();render();});
+sync.addEventListener("state",render);
+window.addEventListener("online",()=>sync.wake({verify:true,retry:true}));
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)sync.wake({verify:true,retry:true});});
+window.addEventListener("pageshow",e=>{if(e.persisted)sync.wake({verify:true,retry:true});});
+function render(){
+ const s=sync.state(),label=$("integration-save-state");
+ if(label){label.textContent=(error?error+" · ":"")+s.text;label.style.color=s.kind==="saved"?"#166534":s.kind==="conflict"?"#a02828":"#173852";}
+ if($("dbBuild"))$("dbBuild").textContent=active?"DB 6 · OPFS":"DB —";
+ const info=$("integration-storage-status");if(info)info.textContent=(provider.status(client.revision).name||"No test file selected")+" · "+s.text+(error?" · "+error:"");
+ const diagnostics=$("integration-diagnostics");if(diagnostics)diagnostics.textContent=logs.join("\n");
+ const st=provider.status(client.revision);
+ for(const [id,disabled] of Object.entries({"integration-open":busy||active||st.hasJournal||!st.available,"integration-authorize":busy||!st.bound,"integration-checkin":busy||!st.bound||st.recovery,"integration-export":busy||!active,"integration-recover":busy||!st.bound,"integration-attach":busy||!st.recovery||!st.available,"integration-clear":busy||active||!st.hasJournal,"integration-verify":busy||!active})){
+  if($(id))$(id).disabled=!!disabled;
+ }
+ if($("integration-attach"))$("integration-attach").hidden=!st.recovery;
+ if($("integration-recovery-name"))$("integration-recovery-name").textContent=st.recovery?"Select "+st.recoveryName+" from Downloads before editing further.":"";
+}
+function report(e){if(e?.name==="AbortError"){log("File picker cancelled.");return;}error=e.message||String(e);log("ERROR "+error);render();}
+function changed(){window.dispatchEvent(new Event("mfp-undo-changed"));window.dispatchEvent(new CustomEvent("mfp-database-installed",{detail:{}}));}
+function notifyHistory(){window.dispatchEvent(new Event("mfp-undo-changed"));}
+async function initializeStorage(){
+ if(ready)return ready;
+ ready=exclusive(async()=>{const r=await rpc("initializeStorage");await provider.load();active=!!r.connected;error="";sync.setEnabled(true);sync.contextChanged();return r;},{guard:true}).catch(e=>{report(e);throw e;});return ready;
+}
+async function read(method,...args){await initializeStorage();return exclusive(()=>rpc(method,...args));}
+async function write(method,args,{refresh=true}={}){
+ await initializeStorage();if(!active)throw Error("Open a test database in Settings.");
+ const result=await exclusive(()=>rpc(method,...args));if(refresh)changed();else notifyHistory();return result;
+}
+function download(bytes,name){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([bytes],{type:"application/vnd.sqlite3"}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);}
+function action(fn){return ()=>{error="";Promise.resolve().then(fn).catch(report).finally(render);};}
+function choose(recovery=false){return ()=>{
+ if(busy)return;error="";
+ let selected;try{selected=provider.pick();}catch(e){report(e);return;}
+ exclusive(async()=>{const [handle]=await selected;if(!handle)return;if(recovery){if(await provider.attachRecovery(handle)){sync.manualSuccess();sync.setEnabled(true);}}else{const result=await provider.begin(handle);if(result){active=true;sync.contextChanged();sync.setEnabled(true);changed();}}},{guard:true}).catch(report);
+};}
+export function installPanel(){
+ const host=$("accountContent");if(!host||$("pageTitle")?.textContent!=="Settings")return;
+ if($("mfp-database-storage")){render();return;}
+ const section=document.createElement("section");section.id="mfp-database-storage";section.className="panel";section.innerHTML='<h3>Database Storage</h3><p><strong>Integration v295 — test copy only.</strong> Select a separate exported schema 6 SQLite file. Do not select a file in use by the old test workspace or another device. Your production v278 database is not opened or migrated here.</p><p id="integration-storage-status"></p><div style="display:flex;flex-wrap:wrap;gap:8px"><button id="integration-open">Open test database</button><button id="integration-authorize">Grant write permission</button><button id="integration-checkin">Check in now</button><button id="integration-export">Export working copy</button><button id="integration-recover">Recover to new file — download</button><button id="integration-attach" hidden>Connect recovered file</button><button id="integration-clear">Clear failed open journal</button><button id="integration-verify">Verify database</button></div><p id="integration-recovery-name"></p><p>Automatic saving is enabled for connected test files. Keep the application open until saved. Conflicts stop external writes. OneDrive, encrypted backups and imports are not enabled in this build.</p><details><summary>Database diagnostics</summary><button id="integration-copy-log">Copy diagnostics</button><pre id="integration-diagnostics" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto"></pre></details>';
+ host.prepend(section);
+ $("integration-open").onclick=choose();
+ $("integration-attach").onclick=choose(true);
+ $("integration-authorize").onclick=()=>{error="";provider.authorize().then(()=>{log("External write permission granted.");sync.wake({verify:true,retry:true});}).catch(report).finally(render);};
+ $("integration-checkin").onclick=action(()=>exclusive(async()=>{try{await provider.checkIn();sync.manualSuccess();}catch(e){sync.manualFailure(e);throw e;}},{guard:true}));
+ $("integration-export").onclick=action(()=>exclusive(async()=>download(await rpc("exportCopy"),"MFP-integration-working-"+crypto.randomUUID().slice(0,8)+".sqlite"),{guard:true}));
+ $("integration-recover").onclick=action(()=>exclusive(async()=>{const out=await provider.prepareRecovery();sync.setEnabled(false);download(out.bytes,out.name);},{guard:true}));
+ $("integration-clear").onclick=action(()=>exclusive(()=>provider.clearFailedJournal(),{guard:true}));
+ $("integration-verify").onclick=action(()=>exclusive(async()=>{const v=await rpc("verifyBudget"),links=await rpc("verifyTransactionLinks");log("Verification "+JSON.stringify({checks:v.checks,links}));alert(Object.values(v.checks).concat(Object.values(links)).every(x=>x===0)?"Database verification passed.":"Database verification failed. See diagnostics.");},{guard:true}));
+ $("integration-copy-log").onclick=action(()=>navigator.clipboard.writeText("MFP integration v295\n"+logs.join("\n")));
+ render();
+}
+const reads=["loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];
+export const api=Object.freeze({
+ initializeStorage,
+ ...Object.fromEntries(reads.map(n=>[n,(...args)=>read(n,...args)])),
+ ordinaryTransaction:(next,old,remove,baseline)=>remove?write("deleteSelectedTransactions",[[old.id],baseline]):write("ordinaryTransaction",[next,old,false,baseline]),
+ ...Object.fromEntries(["deleteSelectedTransactions","changeSelectedTransactionCategory","moveSelectedTransactions","setSelectedTransactionStatus"].map(n=>[n,(...args)=>write(n,args)])),
+ saveAccount:(account,values,baseline)=>write("maintainAccount",[account?.id??null,values,baseline]),
+ saveAccountOrder:async ids=>write("saveAccountOrder",[ids,await read("captureConcurrency")]),
+ saveBudgetAssignment:(month,id,amount,months,baseline)=>write("saveBudgetAssignment",[month,id,amount,months,baseline],{refresh:false}),
+ saveBudgetOrder:(groups,categories,baseline)=>write("saveBudgetOrder",[groups,categories,baseline],{refresh:false}),
+ saveBudgetCategory:(...args)=>write("saveBudgetCategory",args,{refresh:false}),
+ saveOverspendingHandling:(...args)=>write("saveOverspendingHandling",args,{refresh:false}),
+ copyBudgetForward:(...args)=>write("copyBudgetForward",args,{refresh:false}),
+ historyInfo:()=>read("historyList"),
+ clearHistory:expected=>write("clearHistory",[expected],{refresh:false}),
+ undo:(count,expected)=>write("undo",[count,expected]),
+ redo:(count,expected)=>write("redo",[count,expected])
+});
