@@ -1458,13 +1458,13 @@ async function saveBudgetAssignment(month,categoryId,amount,months,baseline){
  return loadBudgetWindow(months);
 }
 
-async function readImportConfiguration(){if(!native)throw Error("Load a budget first.");const data=await loadRecords(null,{metadataOnly:true});const raw=no("SELECT config_json FROM mfp_import_configuration WHERE source=?",["Empower"]);const x=raw?JSON.parse(raw.config_json):{};return {accounts:data.accounts.filter(a=>!a.closed),config:{accounts:Array.isArray(x.accounts)?x.accounts:[],rules:Array.isArray(x.rules)?x.rules:[],matchTransfers:x.matchTransfers!==false},_occ:occToken(revision)};}
+async function readImportConfiguration(){if(!native)throw Error("Load a budget first.");const data=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog();const raw=no("SELECT config_json FROM mfp_import_configuration WHERE source=?",["Empower"]);const x=raw?JSON.parse(raw.config_json):{};return {accounts:data.accounts.filter(a=>!a.closed),categories:catalog?.categories||[],groups:catalog?.groups||[],config:{accounts:Array.isArray(x.accounts)?x.accounts:[],categoryMappings:Array.isArray(x.categoryMappings)?x.categoryMappings:[],rules:Array.isArray(x.rules)?x.rules:[],matchTransfers:x.matchTransfers!==false},_occ:occToken(revision)};}
 async function readImportPreviewData(){
  const data=await readImportConfiguration();
  const tx=nr("SELECT t.entity_id id,t.account_id account,t.txn_date date,t.amount_milliunits amount,t.import_id,p.name payee FROM transactions t LEFT JOIN payees p ON p.entity_id=t.payee_id WHERE COALESCE(t.deleted,0)=0");
  return {...data,tx};
 }
-function saveImportConfiguration(config,baseline){if(!config||!Array.isArray(config.accounts)||!Array.isArray(config.rules)||typeof config.matchTransfers!=="boolean")throw Error("Invalid Empower configuration.");const json=JSON.stringify(config);return commitWorkingCopy(()=>nx("INSERT INTO mfp_import_configuration(source,config_json) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET config_json=excluded.config_json WHERE config_json<>excluded.config_json",["Empower",json]),"Save Empower import configuration",null,null,true,{kind:"catalog",baseline});}
+function saveImportConfiguration(config,baseline){if(!config||!Array.isArray(config.accounts)||!Array.isArray(config.rules)||(config.categoryMappings!==undefined&&(!Array.isArray(config.categoryMappings)||config.categoryMappings.some(m=>!m||typeof m.source!=="string"||typeof m.target!=="string")))||typeof config.matchTransfers!=="boolean")throw Error("Invalid Empower configuration.");const json=JSON.stringify(config);return commitWorkingCopy(()=>nx("INSERT INTO mfp_import_configuration(source,config_json) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET config_json=excluded.config_json WHERE config_json<>excluded.config_json",["Empower",json]),"Save Empower import configuration",null,null,true,{kind:"catalog",baseline});}
 async function prepareBudgetFile(bytes){
  checkoutOnly();await init();const stage="/prepare-budget-"+crypto.randomUUID()+".sqlite";
  const saved={native,adapter,revision,auditTables,invalidActivityCache};let candidate=null;

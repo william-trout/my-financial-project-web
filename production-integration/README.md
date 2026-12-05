@@ -78,3 +78,8 @@ The preview defaults to ready plus duplicate rows; duplicates are gray, unchecke
 ## v309 — all preview rows and column clipping
 
 The default preview displays all source rows, including exclusions. Duplicate rows are gray; excluded rows are gray with their text struck through. Neither can be selected for import. Status filters remain available. Preview cells, wrappers, headers and embedded transfer selectors clip overflowing content with ellipses; full data remains available for clipboard copying. No database or import classification changes.
+
+
+## v310 — persistent preview columns and category matching
+
+Empower category mappings are stored alongside account mappings and exclusion rules in the existing configuration JSON. The category-matching tab allows optional mappings; individual ready rows can override their suggested category without changing the saved mapping. The MFP Category column also displays existing transfer-destination selectors. Preview columns use stable IDs and browser-local saved widths/order, with initial autosizing only when no saved layout exists. No database schema changes or transaction writes.
