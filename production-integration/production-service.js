@@ -1,11 +1,11 @@
-import {DatabaseClient} from "./client.js?v=20261205-326";
-import {LocalCheckout} from "./checkout.js?v=20261205-326";
+import {DatabaseClient} from "./client.js?v=20261205-327";
+import {LocalCheckout} from "./checkout.js?v=20261205-327";
 import {AutoSync} from "./auto-sync.js?v=20261204-301";
-import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261205-326";
-import {backupSettings} from "./backup-settings.js?v=20261205-326";
+import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261205-327";
+import {backupSettings} from "./backup-settings.js?v=20261205-327";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261205-326&slot=checkout",import.meta.url).href);
+const client=new DatabaseClient(new URL("./worker.js?v=20261205-327&slot=checkout",import.meta.url).href);
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionAttempted=false,permissionBusy=false;
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
@@ -31,7 +31,7 @@ client.addEventListener("log",e=>log(e.detail.message));
 client.addEventListener("revision",()=>sync.revisionChanged());
 client.addEventListener("closed",e=>{active=false;window.MFPRealData=false;error=e.detail;sync.close();background.close(e.detail);render();});
 sync.addEventListener("state",render);
-const backups=backupSettings({status:()=>({...provider.status(client.revision),id:provider.record?.id}),snapshot:async()=>{await initializeStorage();return exclusive(async()=>{const r=provider.record;if(!active||!r||!provider.status(client.revision).bound)throw Error("Load a budget first.");const data=await rpc("checkoutExport",r.id,client.revision);return {...data,filename:r.name,id:r.id};});},prepare:bytes=>read("prepareBudgetFile",bytes),activate:handle=>storageTask(()=>exclusive(()=>switchTo(handle),{guard:true})),pick:()=>provider.pick(),log,onError:report});
+const backups=backupSettings({status:()=>({...provider.status(client.revision),id:provider.record?.id}),snapshot:async()=>{await initializeStorage();return exclusive(async()=>{const r=provider.record;if(!active||!r||!provider.status(client.revision).bound)throw Error("Load a budget first.");const data=await rpc("checkoutExport",r.id,client.revision);return {...data,filename:r.name,id:r.id};});},prepare:async bytes=>{await initializeStorage();progress="Converting and verifying database…";return exclusive(()=>rpc("prepareBudgetFile",bytes),{guard:true});},activate:handle=>storageTask(()=>exclusive(()=>switchTo(handle),{guard:true})),pick:()=>provider.pick(),log,onError:report});
 window.addEventListener("online",()=>sync.wake({verify:true,retry:true}));
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){refreshPermission();sync.wake({verify:true,retry:true});void backups.daily();}});
 window.addEventListener("pageshow",e=>{if(e.persisted){refreshPermission();sync.wake({verify:true,retry:true});}});
@@ -110,7 +110,7 @@ export function installPanel(){
  $("integration-recover").onclick=action(()=>storageTask(()=>exclusive(async()=>{const out=await provider.prepareRecovery();sync.setEnabled(false);download(out.bytes,out.name);},{guard:true})));
  $("integration-clear").onclick=action(()=>storageTask(()=>exclusive(()=>provider.clearFailedJournal(),{guard:true})));
  $("integration-verify").onclick=action(()=>exclusive(async()=>{const v=await rpc("verifyBudget"),links=await rpc("verifyTransactionLinks");log("Verification "+JSON.stringify({checks:v.checks,links}));alert(Object.values(v.checks).concat(Object.values(links)).every(x=>x===0)?"Database verification passed.":"Database verification failed. See diagnostics.");},{guard:true}));
- $("integration-copy-log").onclick=action(()=>navigator.clipboard.writeText("MFP integration v310\n"+logs.join("\n")));
+ $("integration-copy-log").onclick=action(()=>navigator.clipboard.writeText("MFP integration v327\n"+logs.join("\n")));
  render();
 }
 const reads=["prepareBudgetFile","readImportConfiguration","readImportPreviewData","loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];

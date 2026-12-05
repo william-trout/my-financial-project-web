@@ -1531,8 +1531,14 @@ function commitEmpowerImport(raw,selection,baseline,draftId=null){
  });
 }
 function saveImportConfiguration(config,baseline){if(!config||!Array.isArray(config.accounts)||!Array.isArray(config.rules)||(config.categoryMappings!==undefined&&(!Array.isArray(config.categoryMappings)||config.categoryMappings.some(m=>!m||typeof m.source!=="string"||typeof m.target!=="string")))||typeof config.matchTransfers!=="boolean")throw Error("Invalid Empower configuration.");const json=JSON.stringify(config);return commitWorkingCopy(()=>nx("INSERT INTO mfp_import_configuration(source,config_json) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET config_json=excluded.config_json WHERE config_json<>excluded.config_json",["Empower",json]),"Save Empower import configuration",null,null,true,{kind:"catalog",baseline});}
+function verifiedSchema6Bytes(value){
+ if(!(value instanceof Uint8Array)&&!(value instanceof ArrayBuffer))throw Error("Migration did not return a SQLite database.");
+ const bytes=value instanceof Uint8Array?value:new Uint8Array(value);
+ if(bytes.byteLength<100||String.fromCharCode(...bytes.subarray(0,16))!=="SQLite format 3\u0000"||new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(60)!==6)throw Error("Migration did not produce a valid, nonempty schema-6 database. No destination file was written.");
+ return bytes;
+}
 async function prepareBudgetFile(bytes){
- checkoutOnly();await init();const stage="/prepare-budget-"+crypto.randomUUID()+".sqlite";
+ checkoutOnly();await init();const stage="/prepare-budget-"+crypto.randomUUID()+".sqlite", check=stage+"-verify";
  const saved={native,adapter,revision,auditTables,invalidActivityCache};let candidate=null;
  try{
   await pool.importDb(stage,new Uint8Array(bytes));candidate=new pool.OpfsSAHPoolDb(stage,"w");
@@ -1549,16 +1555,31 @@ async function prepareBudgetFile(bytes){
   tx(()=>{refreshBudgetCache(adapter);nx("DELETE FROM mfp_s6_dirty_month");});
   const result=verifyBudgetImage(candidate,revision,progress),links=verifyLinks(candidate);
   if(Object.keys(before).some(k=>before[k]!==result.counts[k])||[...Object.values(result.checks),...Object.values(links)].some(n=>n!==0))throw Error("Prepared budget failed integrity verification; no existing budget was modified.");
-  candidate.close();candidate=null;return pool.exportFile(stage);
+  // Serialize the verified open database, rather than relying on a staged
+  // OPFS file after closing it. Own the bytes before closing or unlinking.
+  progress("Export converted schema-6 database");
+  const output=new Uint8Array(verifiedSchema6Bytes(sqlite.capi.sqlite3_js_db_export(candidate.pointer)));
+  candidate.close();candidate=null;
+  // Reopen the exact exported image before reporting success.
+  progress("Reopen and verify converted database");
+  await pool.importDb(check,output);candidate=new pool.OpfsSAHPoolDb(check,"r");
+  const counts=requireCheckoutTest(candidate);
+  if(Object.keys(before).some(k=>before[k]!==counts[k]))throw Error("Exported database row counts differ from source.");
+  candidate.close();candidate=null;
+  progress("Verified schema-6 export: "+output.byteLength+" bytes");
+  return output;
  }finally{
-  try{candidate?.close();}finally{({native,adapter,revision,auditTables,invalidActivityCache}=saved);if(pool.getFileNames().includes(stage))pool.unlink(stage);}
+  try{candidate?.close();}finally{({native,adapter,revision,auditTables,invalidActivityCache}=saved);for(const path of [check,stage])if(pool.getFileNames().includes(path))pool.unlink(path);}
  }
 }
 const operations={prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);
- if(e.data?.method==="prepareBudgetFile"&&reply.ok){const owned=new Uint8Array(reply.value);reply.value=owned;postMessage(reply,[owned.buffer]);}else if(e.data?.method==="checkoutSnapshot"&&reply.ok){
+ if(e.data?.method==="prepareBudgetFile"&&reply.ok){
+   try{const owned=verifiedSchema6Bytes(reply.value);reply.value=owned;postMessage(reply,[owned.buffer]);}
+   catch(e){const {value,...rest}=reply;postMessage({...rest,ok:false,error:e.message});}
+  }else if(e.data?.method==="checkoutSnapshot"&&reply.ok){
   const bytes=reply.value.bytes;
   // Transfer an owned byte buffer, not the WASM heap.
   const owned=new Uint8Array(bytes);
