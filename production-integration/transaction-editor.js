@@ -256,7 +256,11 @@ function updateDirection(reset=false){const credit=accounts.find(a=>a.name===acc
    save.disabled=cancel.disabled=true;try{await onSave(next,transaction);window.TransactionLookups.addPayee(next.payee);close("saved");}catch(e){if(e.code==="MFP_OCC"&&onConflict){alert(e.message);close("conflict");await onConflict();}else error.textContent=e.message;}finally{save.disabled=cancel.disabled=false;}
  };
  overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay,()=>{overlay.removeEventListener("keydown",onKey);overlay.removeEventListener("keydown",bulkEscape,true);restoreFocus();onCancel?.();finish("cancelled");});overlay.addEventListener("keydown",onKey);if(bulkEdit)overlay.addEventListener("keydown",bulkEscape,true);
- payee.focus();
+  // Existing payees are already entered; move directly to the category.
+ const initialField=transaction&&payee.value.trim()
+   ?(splitCheck.checked?(splitArea.querySelector('input[aria-label="Split category or account"]')||addSplit):category)
+   :payee;
+ initialField.focus();
 }
 return {open,openAmountCalculator,bindAmountCalculator,amountOperator,attachAutocomplete,attachAmountCalculator(input){makeClearable(input);addAmountCalculator(input);}};
 })();
