@@ -328,13 +328,21 @@ function csvFormatDialog(text,formats,existing=null,accounts=[]){return new Prom
 
 async function manageCSVFormats(){
  try{
-  const initial=await api().readImportConfiguration(),formats=initial.config.customFormats||[],d=modal("Manage Custom CSV Formats"),body=el("div"),status=el("p");d.append(body,status,button("Close",()=>d.close()));
+  const initial=await api().readImportConfiguration(),formats=initial.config.customFormats||[],d=modal("Manage Custom CSV Formats"),body=el("div"),status=el("p"),actions=el("div"),close=button("Close",()=>d.close());
+  let busy=false;status.setAttribute("role","status");actions.className="mfp-import-dialog-actions";actions.style.cssText="display:flex;justify-content:flex-end;margin-top:12px";close.className="editor-secondary";actions.append(close);d.append(body,status,actions);
+  function iconButton(label,svg,action){
+   const b=button("",action);b.title=label;b.setAttribute("aria-label",label);b.className="editor-secondary";b.style.cssText="display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;min-width:34px;min-height:34px;padding:0;flex:0 0 34px;color:#173852";b.innerHTML='<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+svg+'</svg>';return b;
+  }
+  function setBusy(value){busy=value;close.disabled=value;for(const b of body.querySelectorAll("button"))b.disabled=value;}
+  d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
+  async function editFormat(format,headers){if(busy)return;setBusy(true);try{status.textContent="";const updated=await csvFormatDialog(headers,formats,format,initial.accounts);if(updated)await persist(format,updated);}catch(e){status.textContent=e.message;}finally{setBusy(false);}}
   function render(){body.replaceChildren();if(!formats.length)body.append(el("p","No custom CSV formats saved."));
-   for(const format of formats){const line=el("div");line.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0";line.append(el("strong",format.name));
-    const edit=button("Edit",async()=>{try{const headers=format.headers;if(!Array.isArray(headers)||!headers.length)throw Error("Choose a new sample CSV to update this format.");const updated=await csvFormatDialog(headers,formats,format,initial.accounts);if(updated)await persist(format,updated);}catch(e){status.textContent=e.message;}});
-    const input=el("input");input.type="file";input.accept=".csv,text/csv,text/plain";input.hidden=true;input.onchange=async()=>{try{const file=input.files?.[0];if(file){const updated=await csvFormatDialog(await file.text(),formats,format,initial.accounts);if(updated)await persist(format,updated);}}catch(e){status.textContent=e.message;}finally{input.value="";}};
-    const sample=button("New sample",()=>input.click()),remove=button("Delete",async()=>{if(!confirm("Delete the saved format "+format.name+"? Existing transactions will not be changed."))return;try{await persist(format,null);}catch(e){status.textContent=e.message;}});
-    line.append(edit,sample,remove,input);body.append(line);
+   for(const format of formats){
+    const line=el("div");line.style.cssText="display:flex;gap:6px;align-items:center;min-width:0;margin:6px 0;padding:4px 0;border-bottom:1px solid #d9e2ea";
+    const input=el("input");input.type="file";input.accept=".csv,text/csv,text/plain";input.hidden=true;input.onchange=async()=>{try{const file=input.files?.[0];if(file)await editFormat(format,await file.text());}catch(e){status.textContent=e.message;}finally{input.value="";}};
+    const remove=iconButton("Delete "+format.name,'<path d="M3 6h18M8 6V4h8v2M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',async()=>{if(busy||!confirm("Delete the saved format "+format.name+"? Existing transactions will not be changed."))return;setBusy(true);try{await persist(format,null);}catch(e){status.textContent=e.message;}finally{setBusy(false);}});
+    const edit=iconButton("Edit "+format.name,'<path d="m14 5 5 5M4 20l5-1 12-12a2.1 2.1 0 0 0-5-5L4 14z"/>',()=>{if(busy)return;const headers=format.headers;if(Array.isArray(headers)&&headers.length)void editFormat(format,headers);else input.click();});
+    const name=el("strong",format.name);name.style.cssText="min-width:0;overflow-wrap:anywhere";line.append(remove,edit,name,input);body.append(line);
    }
   }
   async function persist(old,updated){
