@@ -15,20 +15,19 @@ function clearDraft(account){try{localStorage.removeItem(draftKey(account));}cat
 function leave(){if(busy)return false;saveDraft();destroy();state=null;host=null;options=null;return true;}
 function choose(){destroy();state=null;if(!active())return;host.replaceChildren();const h=el("h3","Choose an account");host.append(h);const accounts=options.accounts||[];for(const a of accounts){const b=button("",()=>open(a));b.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;margin:4px 0;padding:9px;text-align:left";b.append(el("span",a.name),el("strong",money(Math.round(a.balance*100)),"white-space:nowrap"));host.append(b);}if(!accounts.length)host.append(el("p","No open accounts."));host.querySelector("button")?.focus({preventScroll:true});}
 function back(){if(busy)return;if(state){saveDraft();choose();}else options.home();}
-async function open(account){destroy();const draft=readDraft(account);state={account,date:draft?.date||today(),balance:draft?.balance??"",data:null,overrides:new Map(),selected:new Set(),focus:null};host.replaceChildren(el("p","Loading account…"));await refresh();}
+async function open(account){destroy();const draft=readDraft(account);state={account,date:draft?.date||today(),balance:draft?.balance??"",data:null,selected:new Set(),focus:null};host.replaceChildren(el("p","Loading account…"));await refresh();}
 function focusSnapshot(){if(!grid)return null;const f=grid.getFocusedCell(),r=f&&grid.getDisplayedRowAtIndex(f.rowIndex);return f?{id:r?.data?.id,index:f.rowIndex,col:f.column.getColId(),top:host.querySelector(".ag-body-viewport")?.scrollTop??0}:null;}
-function effective(t){return state.overrides.has(String(t.id))?state.overrides.get(String(t.id)):t.cleared;}
+function effective(t){return !!t.cleared;}
 function eligible(t){return !!state.date&&!!t.date&&t.date<=state.date;}
 function amount(){const raw=state.balance.replace(/[$,]/g,"").trim();if(!raw||!/^[-+]?\d+(?:\.\d{0,2})?$/.test(raw))return null;const c=Math.round(Number(raw)*100);return Number.isSafeInteger(c)?c:null;}
 async function refresh({accounts,reset=false}={}){
  if(!active())return;if(accounts)options.accounts=accounts;if(reset){choose();return;}if(!state){choose();return;}
  const s=state,ticket=++sequence,focus=focusSnapshot()||s.focus;
  try{const result=await db().loadReconciliation(s.account.id);if(!active()||state!==s||ticket!==sequence)return;
- let message="";if(s.data&&s.data._occ.checkoutId!==result._occ.checkoutId){choose();return;}
- const old=new Map((s.data?.rows||[]).map(t=>[String(t.id),t]));const fresh=new Map(result.rows.map(t=>[String(t.id),t]));
- for(const [id,value] of s.overrides){const a=old.get(id),b=fresh.get(id);if(!a||!b||a.cents!==b.cents||a.date!==b.date||a.cleared!==b.cleared){s.overrides.delete(id);message="Changed transactions need their bank status reviewed again.";}}
+ if(s.data&&s.data._occ.checkoutId!==result._occ.checkoutId){choose();return;}
+ const fresh=new Map(result.rows.map(t=>[String(t.id),t]));
  for(const id of s.selected)if(!fresh.has(id))s.selected.delete(id);
- s.data=result;s.focus=focus;draw(message);
+ s.data=result;s.focus=focus;draw();
  }catch(e){if(active()&&state===s){host.replaceChildren(el("p",e.message),button("Back to accounts",choose));}}
 }
 function draw(message=""){
@@ -50,9 +49,34 @@ function draw(message=""){
  const actions=el("div","","display:flex;justify-content:space-between;gap:6px;margin:6px 0");actions.append(button("Back",back),finish);host.append(actions);
  const refreshCells=()=>grid?.refreshCells({force:true,columns:["selected","bank"]});
  function update(){let subtotal=0,n=0;for(const t of visibleRows())if(effective(t)){subtotal+=t.cents;n++;}const calculated=d.previousCents+subtotal,bank=amount(),diff=bank===null?null:bank-calculated;previous.textContent=money(d.previousCents);cleared.textContent=money(subtotal);calc.textContent=money(calculated);difference.textContent=diff===null?"—":money(diff);difference.style.color=diff===0?"#16703c":"#b91c1c";selection.textContent=s.selected.size+" selected";const count=visibleRows().length;all.checked=count>0&&s.selected.size===count;all.indeterminate=s.selected.size>0&&!all.checked;clear.disabled=unclear.disabled=del.disabled=busy||!s.selected.size;editOne.disabled=busy||!s.selected.size;add.disabled=busy;finish.disabled=busy||diff!==0||!s.date||!!(d.lastDate&&s.date<d.lastDate)||!!(d.lastStatementDate&&s.date<d.lastStatementDate)||(!n&&!!d.lastStatementDate&&s.date<=d.lastStatementDate);date.disabled=balance.disabled=all.disabled=busy;}
- function set(t,value){if(busy||!eligible(t))return;const id=String(t.id);if(value===t.cleared)s.overrides.delete(id);else s.overrides.set(id,value);}
- function toggle(t){set(t,!effective(t));refreshCells();update();}
- function bulk(value){for(const t of visibleRows())if(s.selected.has(String(t.id)))set(t,value);refreshCells();update();}
+ async function persistCleared(rows,value){
+  if(busy||state!==s)return;
+  const targets=rows.filter(t=>eligible(t)&&effective(t)!==value);
+  if(!targets.length)return;
+  const prior=targets.map(t=>[t,t.cleared]);const baseline=d._occ;
+  s.focus=focusSnapshot()||s.focus;busy=true;
+  // Paint the requested value immediately, but prevent navigation or another
+  // change until the worker has committed it or reported a failure.
+  for(const t of targets)t.cleared=value;
+  status.textContent="Saving cleared status…";refreshCells();update();
+  let reload=false,message="";
+  try{
+   const result=await db().setReconciliationCleared(d.account.id,s.date,targets.map(t=>String(t.id)),value,baseline);
+   d._occ=result._occ;
+   if(s.data!==d)reload=true;
+  }catch(e){
+   for(const [t,old] of prior)t.cleared=old;
+   reload=e.code==="MFP_OCC"||s.data!==d;message="Cleared status not saved: "+e.message;
+  }finally{
+   busy=false;
+   if(active()&&state===s){
+    if(reload){await refresh();if(message&&active()&&state===s)draw(message);}
+    else{status.textContent=message;refreshCells();update();}
+   }
+  }
+ }
+ function toggle(t){void persistCleared([t],!effective(t));}
+ function bulk(value){void persistCleared(visibleRows().filter(t=>s.selected.has(String(t.id))),value);}
  function select(t,value){if(busy||!eligible(t))return;const id=String(t.id);if(value)s.selected.add(id);else s.selected.delete(id);refreshCells();update();}
  all.onchange=()=>{s.selected=new Set(all.checked?visibleRows().map(t=>String(t.id)):[]);refreshCells();update();};const changeDate=()=>{if(s.date===date.value)return;s.date=date.value;const rows=visibleRows(),ids=new Set(rows.map(t=>String(t.id)));for(const id of s.selected)if(!ids.has(id))s.selected.delete(id);grid?.setGridOption("rowData",rows);refreshCells();update();saveDraft(s);};date.oninput=changeDate;date.onchange=changeDate;balance.oninput=()=>{s.balance=balance.value;update();saveDraft(s);};
  async function edit(id){if(busy)return;s.focus=focusSnapshot();await options.edit(id,d.account.name);}
@@ -66,7 +90,7 @@ function draw(message=""){
   finally{busy=false;if(active()&&state===s)draw();}
  }
  async function remove(ids){if(busy||!ids.length||!confirm("Delete "+ids.length+" selected transaction(s)? Linked transfers may also be removed. This can be undone."))return;s.focus=focusSnapshot();busy=true;update();try{await db().deleteSelectedTransactions(ids,d._occ);s.selected.clear();await refresh();}catch(e){status.textContent=e.message;}finally{busy=false;if(active()&&state===s)draw(status.textContent);}}
- async function complete(){if(finish.disabled)return;const ids=visibleRows().filter(effective).map(t=>t.id);if(!confirm("Reconcile "+ids.length+" cleared transaction(s) through "+s.date+"?"))return;busy=true;update();try{const result=await db().finishReconciliation(d.account.id,s.date,amount(),ids,d._occ);clearDraft(s.account);s.date=today();s.balance="";s.overrides.clear();s.selected.clear();busy=false;await refresh();if(active()&&state===s){draw(result.reconciled+" transaction(s) reconciled successfully.");}}catch(e){busy=false;status.textContent=e.message;update();if(e.code==="MFP_OCC"){await refresh();if(active()&&state===s)draw("Database changed. Review the refreshed transactions and try again.");}}}
+ async function complete(){if(finish.disabled)return;const ids=visibleRows().filter(effective).map(t=>t.id);if(!confirm("Reconcile "+ids.length+" cleared transaction(s) through "+s.date+"?"))return;busy=true;update();try{const result=await db().finishReconciliation(d.account.id,s.date,amount(),ids,d._occ);clearDraft(s.account);s.date=today();s.balance="";s.selected.clear();busy=false;await refresh();if(active()&&state===s){draw(result.reconciled+" transaction(s) reconciled successfully.");}}catch(e){busy=false;status.textContent=e.message;update();if(e.code==="MFP_OCC"){await refresh();if(active()&&state===s)draw("Database changed. Review the refreshed transactions and try again.");}}}
  if(!window.agGrid?.createGrid){gridHost.textContent="AG Grid unavailable.";update();return;}
  const cellButton=(label,action,disabled=false)=>{const b=button(label,action);b.tabIndex=-1;b.disabled=disabled;b.style.cssText="font-size:11px;padding:2px 4px;line-height:18px;max-width:100%;white-space:nowrap";b.onpointerdown=e=>e.preventDefault();return b;};
  grid=window.MFPGridResize.createGrid(gridHost,{theme:"legacy",rowData:visibleRows(),getRowId:p=>String(p.data.id),animateRows:false,rowHeight:31,headerHeight:26,defaultColDef:{resizable:true,sortable:true,minWidth:45},columnDefs:[
@@ -74,8 +98,8 @@ function draw(message=""){
  {colId:"edit",headerName:"",width:37,minWidth:37,maxWidth:37,sortable:false,cellRenderer:p=>cellButton("✎",()=>edit(p.data.id),busy)},
  {field:"date",headerName:"Date",width:100},{field:"payee",headerName:"Payee",flex:1,minWidth:100},{field:"category",headerName:"Category",width:150,hide:true},
  {field:"cents",headerName:"Amount",width:95,valueFormatter:p=>money(p.value),cellStyle:{textAlign:"right",fontVariantNumeric:"tabular-nums"}},
- {colId:"bank",headerName:"Cleared",width:70,minWidth:70,sortable:false,cellStyle:{textAlign:"center"},cellRenderer:p=>{const c=el("input");c.type="checkbox";c.tabIndex=-1;c.checked=effective(p.data);c.disabled=busy||!eligible(p.data);c.setAttribute("aria-label","Cleared by bank: "+p.data.payee);c.title=!eligible(p.data)?"After reconciliation date":c.checked?"Cleared by bank":"Uncleared";c.onpointerdown=e=>e.preventDefault();c.onclick=e=>e.stopPropagation();c.ondblclick=e=>e.stopPropagation();c.onchange=()=>{set(p.data,c.checked);refreshCells();update();};return c;}}
- ],onCellKeyDown:p=>{const e=p.event;if(e.key==="Escape")return;if(e.key==="Enter"){e.preventDefault();e.stopPropagation();if(p.column.getColId()==="bank")toggle(p.data);else if(p.column.getColId()==="selected")select(p.data,!s.selected.has(String(p.data.id)));else edit(p.data.id);}else if(e.key===" "){e.preventDefault();e.stopPropagation();if(p.column.getColId()==="selected")select(p.data,!s.selected.has(String(p.data.id)));else toggle(p.data);}else if(e.key==="Insert"){e.preventDefault();e.stopPropagation();edit(null);}else if(e.key==="Delete"){e.preventDefault();e.stopPropagation();remove([p.data.id]);}},onRowDoubleClicked:p=>{if(!p.event?.target?.closest?.("input,button"))edit(p.data.id);},onFirstDataRendered:p=>{const f=s.focus;if(f&&!document.querySelector(".editor-overlay,dialog[open]")){const node=p.api.getRowNode(String(f.id));const i=node?.rowIndex??Math.min(f.index,p.api.getDisplayedRowCount()-1);if(i>=0){p.api.ensureIndexVisible(i);p.api.setFocusedCell(i,p.api.getColumn(f.col)?f.col:"payee");const v=gridHost.querySelector(".ag-body-viewport");if(v)v.scrollTop=f.top;}}}});
+ {colId:"bank",headerName:"Cleared",width:70,minWidth:70,sortable:false,cellStyle:{textAlign:"center"},cellRenderer:p=>{const c=el("input");c.type="checkbox";c.tabIndex=-1;c.checked=effective(p.data);c.disabled=busy||!eligible(p.data);c.setAttribute("aria-label","Cleared by bank: "+p.data.payee);c.title=!eligible(p.data)?"After reconciliation date":c.checked?"Cleared by bank":"Uncleared";c.onpointerdown=e=>e.preventDefault();c.onclick=e=>e.stopPropagation();c.ondblclick=e=>e.stopPropagation();c.onchange=()=>{void persistCleared([p.data],c.checked);};return c;}}
+ ],onCellKeyDown:p=>{const e=p.event;if(e.key==="Escape"||busy)return;if(e.key==="Enter"){e.preventDefault();e.stopPropagation();if(p.column.getColId()==="bank")toggle(p.data);else if(p.column.getColId()==="selected")select(p.data,!s.selected.has(String(p.data.id)));else edit(p.data.id);}else if(e.key===" "){e.preventDefault();e.stopPropagation();if(p.column.getColId()==="selected")select(p.data,!s.selected.has(String(p.data.id)));else toggle(p.data);}else if(e.key==="Insert"){e.preventDefault();e.stopPropagation();edit(null);}else if(e.key==="Delete"){e.preventDefault();e.stopPropagation();remove([p.data.id]);}},onRowDoubleClicked:p=>{if(!p.event?.target?.closest?.("input,button"))edit(p.data.id);},onFirstDataRendered:p=>{const f=s.focus;if(f&&!document.querySelector(".editor-overlay,dialog[open]")){const node=p.api.getRowNode(String(f.id));const i=node?.rowIndex??Math.min(f.index,p.api.getDisplayedRowCount()-1);if(i>=0){p.api.ensureIndexVisible(i);p.api.setFocusedCell(i,p.api.getColumn(f.col)?f.col:"payee");const v=gridHost.querySelector(".ag-body-viewport");if(v)v.scrollTop=f.top;}}}});
  update();
 }
 function render(container,settings){destroy();host=container;options=settings;state=null;busy=false;choose();}

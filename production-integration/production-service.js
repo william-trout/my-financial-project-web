@@ -1,11 +1,11 @@
-import {DatabaseClient} from "./client.js?v=20261206-360";
+import {DatabaseClient} from "./client.js?v=20261206-364";
 import {LocalCheckout} from "./checkout.js?v=20261206-363";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261205-329";
 import {backupSettings} from "./backup-settings.js?v=20261206-363";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261206-360&slot=checkout",import.meta.url).href);
+const client=new DatabaseClient(new URL("./worker.js?v=20261206-364&slot=checkout",import.meta.url).href);
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionBusy=false,loadMessage="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
@@ -148,6 +148,7 @@ const reads=["loadReconciliation","prepareBudgetFile","readImportConfiguration",
 export const api=Object.freeze({
  initializeStorage,
  finishReconciliation:(...args)=>write("finishReconciliation",args,{refresh:false}),
+ setReconciliationCleared:(...args)=>write("setReconciliationCleared",args,{refresh:false}),
  ...Object.fromEntries(reads.map(n=>[n,(...args)=>read(n,...args)])),
  ordinaryTransaction:(next,old,remove,baseline)=>remove?write("deleteSelectedTransactions",[[old.id],baseline]):write("ordinaryTransaction",[next,old,false,baseline]),
  ...Object.fromEntries(["deleteSelectedTransactions","changeSelectedTransactionCategory","moveSelectedTransactions","setSelectedTransactionStatus"].map(n=>[n,(...args)=>write(n,args)])),

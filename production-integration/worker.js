@@ -912,6 +912,18 @@ function finishReconciliation(accountId,date,bankCents,clearedIds,baseline){
  return {...result,reconciled:plan.reconcile.length,uncleared:plan.unclear.length};
 }
 
+function setReconciliationCleared(accountId,date,ids,value,baseline){
+ reconciliationDate(date);
+ const data=loadReconciliation(accountId);
+ if(!baseline||baseline.revision!==revision||baseline.checkoutId!==data._occ.checkoutId)throw conflict();
+ if(typeof value!=="boolean"||!Array.isArray(ids)||!ids.length||new Set(ids.map(String)).size!==ids.length)throw Error("Invalid cleared status selection.");
+ const eligible=new Map(data.rows.filter(t=>t.date&&t.date<=date).map(t=>[String(t.id),t]));
+ const rows=ids.map(id=>{const t=eligible.get(String(id));if(!t)throw Error("Transaction is no longer eligible for reconciliation. Refresh and review.");return t;});
+ const changed=rows.filter(t=>t.cleared!==value);
+ if(changed.length)commitWorkingCopy(()=>{for(const t of changed)nx("UPDATE transactions SET cleared=? WHERE entity_id=?",[value?"Cleared":"Uncleared",t.id]);},(value?"Clear ":"Unclear ")+changed.length+" transaction(s) in "+data.account.name,null,null,false,{kind:"transaction",baseline,ids:changed.map(t=>t.id)});
+ return {_occ:{...occToken(revision),checkoutId:data._occ.checkoutId},changed:changed.map(t=>String(t.id)),cleared:value};
+}
+
 function setSelectedTransactionStatus(ids,field,value,baseline){
  if(!Array.isArray(ids)||!ids.length)throw Error("Select at least one transaction.");
  const bank={uncleared:"Uncleared",cleared:"Cleared",reconciled:"Reconciled"};
@@ -1625,7 +1637,7 @@ async function prepareBudgetFile(bytes){
   try{candidate?.close();}finally{({native,adapter,revision,auditTables,invalidActivityCache}=saved);for(const path of [check,stage])if(pool.getFileNames().includes(path))pool.unlink(path);}
  }
 }
-const operations={loadReconciliation,finishReconciliation,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+const operations={loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);
