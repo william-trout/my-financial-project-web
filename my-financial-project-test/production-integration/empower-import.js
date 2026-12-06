@@ -454,10 +454,15 @@ function render(host){
   if(!grid||!grid.getDisplayedRowCount())return;const count=grid.getDisplayedRowCount();index=Math.max(0,Math.min(count-1,index));const column=col||grid.getColumn("description")||grid.getAllDisplayedColumns()[0];if(!column)return;grid.ensureIndexVisible(index,align);grid.ensureColumnVisible(column);grid.setFocusedCell(index,column);if(["transferPreview","mfpPayee","mfpNotes"].includes(column.getColId())){const cell=[...gridHost.querySelectorAll('.ag-row[row-index="'+index+'"] .ag-cell')].find(c=>c.getAttribute("col-id")===column.getColId());cell?.querySelector("input,textarea")?.focus({preventScroll:true});}queuePosition();
  }
  gridHost._focusVisibleRow=()=>{if(grid&&previewReady&&!working)focusPreviewRow(visiblePreviewRange()[0]);};
+ // Tab and Shift+Tab traverse the same displayed cells in opposite directions.
+ function nextPreviewCell(row,column,count,columns,backwards){
+  const index=row*columns+column+(backwards?-1:1);
+  return index<0||index>=count*columns?null:{row:Math.floor(index/columns),column:index%columns};
+ }
  function previewKeys(e){
   if(disposed||working||!host.isConnected||e.defaultPrevented||e.isComposing||e.altKey||e.metaKey||document.querySelector("dialog[open],.editor-overlay,.amount-calculator-overlay"))return;
   const target=e.target,inside=gridHost.contains(target),open=target?.getAttribute?.("aria-expanded")==="true";
-  if(open)return;
+  if(open&&e.key!=="Tab")return;
   const arrow=["ArrowUp","ArrowDown"].includes(e.key),tab=e.key==="Tab",page=["PageUp","PageDown","Home","End"].includes(e.key);
   const focusables=()=>[...document.querySelectorAll("button,input,select,textarea,a[href],[tabindex],.financial-grid")].filter(x=>!x.disabled&&x.getClientRects().length&&!x.closest("[hidden]")&&(x===gridHost?previewReady&&!!grid:x.tabIndex>=0&&!x.closest(".financial-grid")));
   const stop=()=>{e.preventDefault();e.stopImmediatePropagation();};
@@ -469,7 +474,19 @@ function render(host){
    stop();focusPreviewRow(index,current?.column,align);return;
   }
   if(inside&&grid&&tab&&!e.ctrlKey){
-   const items=focusables(),i=items.indexOf(gridHost),next=items[i+(e.shiftKey?-1:1)];if(i>=0&&next){stop();grid.clearFocusedCell();next.focus();}return;
+   const a=grid,cols=a.getAllDisplayedColumns(),count=a.getDisplayedRowCount(),current=a.getFocusedCell(),cell=target.closest?.(".ag-cell[col-id]"),domRow=cell?.closest(".ag-row[row-index]"),row=domRow?Number(domRow.getAttribute("row-index")):current?.rowIndex,colId=cell?.getAttribute("col-id")||current?.column?.getColId(),column=cols.findIndex(c=>c.getColId()===colId);
+   if(!Number.isInteger(row)||row<0||row>=count||column<0||!cols.length)return;
+   const next=nextPreviewCell(row,column,count,cols.length,e.shiftKey);
+   const afterCommit=fn=>{if(restoringGrid)requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(fn)));else fn();};
+   if(next){
+    stop();const rowId=a.getDisplayedRowAtIndex(next.row)?.data?.id,col=cols[next.column];
+    if(target.matches?.("input,textarea"))target.blur();
+    afterCommit(()=>{if(disposed||working||grid!==a)return;const node=rowId!=null?a.getRowNode(String(rowId)):null;focusPreviewRow(node?.rowIndex??next.row,col);});return;
+   }
+   // Leave the grid only at its actual first/last cell, not merely because
+   // a toolbar button exists before or after the grid.
+   const items=focusables(),i=items.indexOf(gridHost),outside=items[i+(e.shiftKey?-1:1)];
+   if(i>=0&&outside){stop();if(target.matches?.("input,textarea"))target.blur();afterCommit(()=>{if(grid!==a||disposed)return;a.clearFocusedCell();outside.focus();});}return;
   }
   if(!inside&&!e.ctrlKey&&((arrow&&!e.shiftKey&&target?.matches?.("button"))||tab)){
    const items=focusables(),i=items.indexOf(target),next=items[i+((e.key==="ArrowUp"||e.shiftKey)?-1:1)];if(i<0||!next)return;
@@ -707,10 +724,10 @@ function render(host){
   return wrap;
  };
  const textSuppress=p=>{const input=p.event.target?.closest?.(".mfp-import-category-autocomplete input,.mfp-import-category-autocomplete textarea");return !!input&&p.event.key!=="Tab";};
- const payeeCol={...col("mfpPayee","MFP Payee",180),minWidth:80,cellRenderer:importTextRenderer("mfpPayee",true),suppressKeyboardEvent:textSuppress};
- const notesCol={...col("mfpNotes","Notes",220),minWidth:80,cellRenderer:importTextRenderer("mfpNotes",false),suppressKeyboardEvent:textSuppress};
+ const payeeCol={...col("mfpPayee","MFP Payee",180),minWidth:80,cellClass:"mfp-preview-editable",cellRenderer:importTextRenderer("mfpPayee",true),suppressKeyboardEvent:textSuppress};
+ const notesCol={...col("mfpNotes","Notes",220),minWidth:80,cellClass:"mfp-preview-editable",cellRenderer:importTextRenderer("mfpNotes",false),suppressKeyboardEvent:textSuppress};
 
- const transferCol={...col("transferPreview","MFP Category",215),colId:"transferPreview",hide:false,lockVisible:true,minWidth:140,cellClass:"mfp-preview-transfer",suppressKeyboardEvent:p=>{const input=p.event.target?.closest?.(".mfp-import-category-autocomplete input");return !!input&&p.event.key!=="Tab"&&!(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(p.event.key)&&input.getAttribute("aria-expanded")!=="true");},cellRenderer:p=>{
+ const transferCol={...col("transferPreview","MFP Category",215),colId:"transferPreview",hide:false,lockVisible:true,minWidth:140,cellClass:"mfp-preview-transfer mfp-preview-editable",suppressKeyboardEvent:p=>{const input=p.event.target?.closest?.(".mfp-import-category-autocomplete input");return !!input&&p.event.key!=="Tab"&&!(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(p.event.key)&&input.getAttribute("aria-expanded")!=="true");},cellRenderer:p=>{
   if(p.data.status!=="Ready")return "";
   const x=p.data,choices=[...(x.mappedUnassigned?[[UNASSIGNED_MAPPING,"Unassigned",""]]:[]),...mappingChoices(accounts,categories,x.accountId)];
   const control=categoryAutocomplete(choices,categorySelection(x),"MFP Category for "+x.description,(id,change={})=>{if(disposed||working||grid!==p.api||(!change.picked&&(change.unchanged||restoringGrid)))return;const live=preview.find(r=>String(r.id)===String(x.id));if(!live||live.status!=="Ready")return;const node=p.api.getRowNode(String(live.id)),rowIndex=node?.rowIndex??p.node.rowIndex;if(id.startsWith("transfer:")){manualCategories.delete(live.id);manualTargets.set(live.id,{sourceId:String(live.accountId),targetId:id.slice(9)});}else{manualTargets.delete(live.id);manualCategories.set(live.id,{accountId:String(live.accountId),source:norm(live.category),categoryId:id});}refreshTransfers({rowIndex,rowId:live.id});},{placeholder:"Unassigned",compact:true,required:needsCategory(x)});
