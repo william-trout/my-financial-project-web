@@ -1,10 +1,10 @@
-import {SERVICE_VERSION,assertMethod} from "./service-contract.js?v=20261205-341";
+import {SERVICE_VERSION,assertMethod} from "./service-contract.js?v=20261206-366";
 import {WorkerTransport} from "./worker-transport.js?v=20261204-296";
 /* Domain RPC client: transport-independent, one session ID, revision notifications. */
 export class DatabaseClient extends EventTarget{
  #transport;#pending=new Map();#id=0;#closed=false;#session=crypto.randomUUID();
  revision=null;
- constructor(target=new URL("./worker.js?v=20261206-364",import.meta.url).href){super();this.#transport=typeof target==="string"?new WorkerTransport(target):target;
+ constructor(target=new URL("./worker.js?v=20261206-366",import.meta.url).href){super();this.#transport=typeof target==="string"?new WorkerTransport(target):target;
   this.#transport.addEventListener("message",e=>{const m=e.detail;if(m.type){this.dispatchEvent(new CustomEvent(m.type,{detail:m}));return;}const p=this.#pending.get(m.id);if(!p)return;
    if(m.session!==this.#session||m.version!==SERVICE_VERSION){this.close("Database service protocol mismatch. Refresh to reconnect.");return;}
    this.#pending.delete(m.id);clearTimeout(p.timer);const previous=this.revision;this.revision=m.revision??null;
