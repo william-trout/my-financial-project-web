@@ -118,16 +118,19 @@ function sortableMappingHeaders(hr,tb,labels,state){
  }
  const action=el("th");action.scope="col";hr.append(action);return apply;
 }
-function editCategoryMapping(initial,choices,onSave,sourceFields=[["account","Empower Account"],["description","Empower Description"],["category","Empower Category"]]){
+function mappingInputValue(rule,k){return k==="payee"?rule.payee??rule.description??"":rule[k]??"";}
+function updateMappingInput(rule,k,value){rule[k]=value;if(k==="payee")delete rule.description;}
+function describeLegacyPayee(input,rule,k){if(k==="payee"&&rule.payee===undefined&&rule.description){input.title="Legacy description rule. Edit to match the MFP Payee instead.";}}
+function editCategoryMapping(initial,choices,onSave,sourceFields=[["account","Empower Account"],["payee","MFP Payee"],["category","Empower Category"]]){
  const d=modal("Remember Category Mapping"),rule=categoryMapping(initial),fields=el("div");if(!rule.target)rule.target=UNASSIGNED_MAPPING;fields.className="mfp-rule-fields";
- for(const [k,label] of sourceFields){const input=el("input");input.type="text";input.value=rule[k];input.placeholder="Any";input.oninput=()=>{rule[k]=input.value;};fields.append(field(label,input));}
+ for(const [k,label] of sourceFields){const input=el("input");input.type="text";input.value=mappingInputValue(rule,k);input.placeholder="Any";describeLegacyPayee(input,rule,k);input.oninput=()=>{updateMappingInput(rule,k,input.value);};fields.append(field(label,input));}
  const categoryControl=categoryAutocomplete([[UNASSIGNED_MAPPING,"Unassigned",""],...choices],rule.target,"MFP Category",id=>{rule.target=id||UNASSIGNED_MAPPING;});fields.append(field("MFP Category",categoryControl));
  const error=el("p");error.setAttribute("role","status");const actions=el("div");actions.className="mfp-import-dialog-actions";let busy=false;
  const cancel=button("Cancel",()=>d.close());cancel.className="editor-secondary";
  const save=button("Save Mapping",async()=>{if(busy)return;const m=categoryMapping(rule);if(!m.target){error.textContent="Choose an MFP category.";return;}if(!categoryMappingSpecificity(m)&&!confirm("All source fields are blank. Use this category as the default for every otherwise unmatched transaction?"))return;
   try{busy=true;save.disabled=cancel.disabled=true;await onSave(m);d.close();}catch(e){error.textContent=e.message;}finally{busy=false;save.disabled=cancel.disabled=false;}
  });save.className="editor-primary";d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
- actions.append(cancel,save);d.append(el("p","Clear any source field to match any value. Rules with more populated fields take priority. Unassigned is a saved match, not an exclusion."),fields,error,actions);const categoryInput=categoryControl.querySelector("input");categoryInput.focus({preventScroll:true});categoryInput.select();return d;
+ actions.append(cancel,save);d.append(el("p","Clear any condition to match any value. MFP Payee is the adjusted payee, without the original bank reference. Rules with more populated fields take priority. Unassigned is a saved match, not an exclusion."),fields,error,actions);const categoryInput=categoryControl.querySelector("input");categoryInput.focus({preventScroll:true});categoryInput.select();return d;
 }
 function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().then(data=>{
  const d=modal("Transaction Import Configuration",true),c=structuredClone(data.config);d.classList.add("mfp-import-config");
@@ -201,8 +204,8 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
   const existing=new Set(c.categoryMappings.map(categoryMappingKey));
   for(const x of raw){if(!norm(x.category)||sourceExclusion(x,c))continue;const m=categoryMapping({category:x.category});const k=categoryMappingKey(m);if(!existing.has(k)){existing.add(k);c.categoryMappings.push(m);}}
   const toolbar=el("div");toolbar.className="mfp-rule-table-toolbar";
-  const add=button("+ Add Mapping",()=>{const m=categoryMapping({target:UNASSIGNED_MAPPING});c.categoryMappings.unshift(m);draw();[...body.querySelectorAll("tbody tr")].find(r=>r._mappingRule===m)?.querySelector("input")?.focus();});add.className="editor-primary";toolbar.append(add);body.append(toolbar);
-  body.append(el("p","Click a column heading to sort the display without changing rule priority. Blank source fields match anything. Most populated fields win (3, 2, 1, 0); ties use the first saved rule. Matching ignores case and extra spaces. Saved mappings take priority over payee history; a manual preview choice takes priority over all mappings."));
+  const add=button("+ Add Mapping",()=>{const m=categoryMapping({payee:"",target:UNASSIGNED_MAPPING});c.categoryMappings.unshift(m);draw();[...body.querySelectorAll("tbody tr")].find(r=>r._mappingRule===m)?.querySelector("input")?.focus();});add.className="editor-primary";toolbar.append(add);body.append(toolbar);
+  body.append(el("p","Click a column heading to sort the display without changing rule priority. MFP Payee matches the adjusted payee, not the bank reference. Existing description rules remain compatible; edit a legacy payee condition to replace it. Blank source fields match anything. Most populated fields win (3, 2, 1, 0); ties use the first saved rule. Matching ignores case and extra spaces. Saved mappings take priority over payee history; a manual preview choice takes priority over all mappings."));
   const wrapper=el("div");wrapper.style.cssText="overflow-x:auto;min-width:0;width:100%";
   const t=el("table");t.className="mfp-mapping-table";t.style.cssText="min-width:0;max-width:none;table-layout:fixed";
   const cols=el("colgroup");for(let i=0;i<5;i++)cols.append(el("col"));t.append(cols);
@@ -223,12 +226,12 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
    [...cols.children].forEach((col,i)=>col.style.width=actual[i]+"px");
    t.style.width=actual.reduce((sum,n)=>sum+n,0)+"px";
   }
-  const h=el("thead"),hr=el("tr"),tb=el("tbody");const applySort=sortableMappingHeaders(hr,tb,["Empower Account","Empower Description","Empower Category","MFP Category"],categorySort);h.append(hr);t.append(h,tb);
+  const h=el("thead"),hr=el("tr"),tb=el("tbody");const applySort=sortableMappingHeaders(hr,tb,["Empower Account","MFP Payee","Empower Category","MFP Category"],categorySort);h.append(hr);t.append(h,tb);
   const choices=[[UNASSIGNED_MAPPING,"Unassigned",""],...mappingChoices(data.accounts,categoryItems)];
   for(const m of c.categoryMappings){
    const tr=el("tr");tr._mappingRule=m;
-   for(const [k,label] of [["account","Empower account"],["description","Empower description"],["category","Empower category"]]){
-    const td=el("td"),input=el("input");input.type="text";input.value=m[k];input.placeholder="Any";input.dataset.mappingField=k;input.setAttribute("aria-label",label);input.style.cssText="width:100%;min-width:0;box-sizing:border-box";input.oninput=()=>{m[k]=input.value;};input.addEventListener("blur",sizeMappingColumns);td.append(input);tr.append(td);
+   for(const [k,label] of [["account","Empower account"],["payee","MFP Payee"],["category","Empower category"]]){
+    const td=el("td"),input=el("input");input.type="text";input.value=mappingInputValue(m,k);input.placeholder="Any";describeLegacyPayee(input,m,k);input.dataset.mappingField=k;input.setAttribute("aria-label",label);input.style.cssText="width:100%;min-width:0;box-sizing:border-box";input.oninput=()=>{updateMappingInput(m,k,input.value);input.title="";};input.addEventListener("blur",sizeMappingColumns);td.append(input);tr.append(td);
    }
    const target=m.target,list=target&&!choices.some(x=>x[0]===target)?[...choices,[target,"Unavailable category — choose another"]]:choices;
    const dest=categoryAutocomplete(list,target,"MFP Category",id=>{m.target=id;sizeMappingColumns();},{placeholder:"No mapping",gridNavigation:true});
@@ -296,7 +299,7 @@ function showSourceAccount(rows,formats){
 }
 const formatPrefix=f=>f.name+" ["+f.id+"] / ";
 const csvAccount=(x,f)=>String(x.account).slice(formatPrefix(f).length);
-function sourceFieldsFor(format,scope){return scope.startsWith("csv:")?[...(format?.columns.account?[["account","CSV Account"]]:[]),["description","CSV Description"],...(format?.columns.category?[["category","CSV Category"]]:[])]:scope==="ofx"?[["account","OFX Account"],["description","Description"],["category","Source Category"]]:[["account","Empower Account"],["description","Empower Description"],["category","Empower Category"]];}
+function sourceFieldsFor(format,scope){return scope.startsWith("csv:")?[...(format?.columns.account?[["account","CSV Account"]]:[]),["payee","MFP Payee"],...(format?.columns.category?[["category","CSV Category"]]:[])]:scope==="ofx"?[["account","OFX Account"],["payee","MFP Payee"],["category","Source Category"]]:[["account","Empower Account"],["payee","MFP Payee"],["category","Empower Category"]];}
 function csvFormatFields(headers,formats,existing=null,accounts=[],onChange=()=>{}){
   const name=el("input");name.value=existing?.name||"";
   const select=(items,value,label)=>options(items,items.some(([v])=>v===value)?value:items[0][0],label);
@@ -389,10 +392,10 @@ async function bankConfigUI(raw,text,onSave){
     body.append(table);return;
    }
    const fields=sourceFieldsFor(workingFormat,scope);
-   const add=button("+ Add Mapping",()=>{const rule=categoryMapping({scope,target:UNASSIGNED_MAPPING});rules.unshift(rule);dirty=true;draw();[...body.querySelectorAll("tbody tr")].find(r=>r._mappingRule===rule)?.querySelector("input")?.focus();});add.className="editor-primary";body.append(add,el("p","Click a column heading to sort the display without changing rule priority. Blank source fields match anything. More specific rules win; manual choices and payee history work as before."));
+   const add=button("+ Add Mapping",()=>{const rule=categoryMapping({scope,payee:"",target:UNASSIGNED_MAPPING});rules.unshift(rule);dirty=true;draw();[...body.querySelectorAll("tbody tr")].find(r=>r._mappingRule===rule)?.querySelector("input")?.focus();});add.className="editor-primary";body.append(add,el("p","Click a column heading to sort the display without changing rule priority. MFP Payee matches the adjusted payee, not the bank reference. Existing description rules remain compatible; edit a legacy payee condition to replace it. Blank source fields match anything. More specific rules win; manual choices and payee history work as before."));
    const wrap=el("div"),table=el("table"),head=el("thead"),hr=el("tr"),tb=el("tbody");wrap.style.cssText="overflow-x:auto;width:100%";table.className="mfp-mapping-table";table.style.cssText="min-width:"+((fields.length+1)*145+40)+"px;table-layout:fixed";
    const applySort=sortableMappingHeaders(hr,tb,[...fields.map(([,label])=>label),"MFP Category"],categorySort);head.append(hr);table.append(head,tb);
-   for(const rule of rules){const tr=el("tr");tr._mappingRule=rule;for(const [key,label] of fields){const td=el("td"),input=el("input");input.value=rule[key];input.placeholder="Any";input.setAttribute("aria-label",label);input.style.cssText="width:100%;box-sizing:border-box";input.oninput=()=>{rule[key]=input.value;dirty=true;};td.append(input);tr.append(td);}
+   for(const rule of rules){const tr=el("tr");tr._mappingRule=rule;for(const [key,label] of fields){const td=el("td"),input=el("input");input.value=mappingInputValue(rule,key);input.placeholder="Any";describeLegacyPayee(input,rule,key);input.setAttribute("aria-label",label);input.style.cssText="width:100%;box-sizing:border-box";input.oninput=()=>{updateMappingInput(rule,key,input.value);input.title="";dirty=true;};td.append(input);tr.append(td);}
     const td=el("td");td.append(categoryAutocomplete(categoryItems,rule.target,"MFP Category",id=>{rule.target=id;dirty=true;},{placeholder:"No mapping",gridNavigation:true}));const action=el("td"),remove=button("×",()=>{rules=rules.filter(r=>r!==rule);dirty=true;draw();});remove.setAttribute("aria-label","Remove mapping");action.append(remove);tr.append(td,action);tb.append(tr);}
    applySort();wrap.append(table);body.append(wrap);
   }
@@ -718,7 +721,7 @@ function render(host){
   const b=button("",()=>{if(working||document.querySelector("dialog[open]"))return;
    capturePosition();position={...position,rowId:x.id,rowIndex:p.node.rowIndex,column:"categoryMappingRule"};saveDraft();
    let savedRule=false;
-   const scope=mappingScope(x),format=formats.find(f=>"csv:"+f.id===scope),fields=sourceFieldsFor(format,scope),editor=editCategoryMapping({scope,account:fields.some(([k])=>k==="account")?(format?csvAccount(x,format):x.account):"",description:x.description,category:fields.some(([k])=>k==="category")?x.category:"",target:categorySelection(x)},mappingChoices(accounts,categories,x.accountId??null),async rule=>{
+   const scope=mappingScope(x),format=formats.find(f=>"csv:"+f.id===scope),fields=sourceFieldsFor(format,scope),editor=editCategoryMapping({scope,account:fields.some(([k])=>k==="account")?(format?csvAccount(x,format):x.account):"",payee:x.mfpPayee??"",category:fields.some(([k])=>k==="category")?x.category:"",target:categorySelection(x)},mappingChoices(accounts,categories,x.accountId??null),async rule=>{
     const current=await api().readImportConfiguration(),mappings=(current.config.categoryMappings||[]).map(categoryMapping),k=categoryMappingKey(rule),index=mappings.findIndex(m=>categoryMappingKey(m)===k);
     if(index>=0&&mappings[index].target!==rule.target&&!confirm("Replace the existing mapping with these same conditions?"))throw Error("Existing mapping unchanged.");
     if(index>=0)mappings[index]=rule;else mappings.push(rule);
