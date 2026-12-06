@@ -750,7 +750,7 @@ if(old&&!row)throw Error("Transaction not found");
 if(row&&q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_split_transfers'").length&&q("SELECT 1 FROM mfp_split_transfers WHERE counterpart_id=?",[old.id]).length)throw Error("Split transfer counterpart is protected; edit the parent split.");
 
 const linked=row?.transfer_transaction_id?q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[row.transfer_transaction_id])[0]:null;
-if(row?.target_account_id&&(!linked||linked.transfer_transaction_id!==row.entity_id||linked.account_id!==row.target_account_id||linked.target_account_id!==row.account_id||Math.round((linked.amount_milliunits+row.amount_milliunits)*100)!==0||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[linked.entity_id]).length))throw Error("Split or inconsistent transfer link; no changes saved.");
+if((row?.target_account_id||row?.transfer_transaction_id)&&(!linked||linked.transfer_transaction_id!==row.entity_id||linked.account_id!==row.target_account_id||linked.target_account_id!==row.account_id||Math.round((linked.amount_milliunits+row.amount_milliunits)*100)!==0||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[linked.entity_id]).length))throw Error("Split or inconsistent transfer link; no changes saved.");
 
 if(remove){db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[old.id]);if(linked)db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[linked.entity_id]);return;}
 if(next?.splits?.length){
@@ -834,7 +834,13 @@ db.run("DELETE FROM mfp_invalid_categories WHERE transaction_id IN (?,?)",[x,y])
 const pair=q("SELECT * FROM transactions WHERE entity_id IN (?,?)",[x,y]);if(pair.length!==2||pair.some(t=>!pair.some(u=>u.entity_id===t.transfer_transaction_id&&u.transfer_transaction_id===t.entity_id&&u.account_id===t.target_account_id&&u.amount_milliunits===-t.amount_milliunits)))throw Error("Transfer validation failed.");
 saveNotes(x);if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");return;
 }
-if(linked)throw Error("Converting a transfer to an ordinary transaction is not enabled yet.");
+// Converting a linked transfer keeps the edited posting and removes only its
+// opposite posting. Both updates are captured in the same history transaction.
+if(linked){
+ if(q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[row.entity_id]).length)throw Error("Split transfers must be edited in the parent split.");
+ if(/reconciled/i.test(String(linked.cleared||""))&&Number(linked.amount_milliunits)!==0)throw Error("The linked transfer is reconciled. Unreconcile the linked posting before converting it.");
+ if(isClosed(linked.account_id))throw Error("Reopen the linked account before converting this transfer.");
+}
 if(next.type==="transfer"||next.transferTo||next.splits?.length)throw Error("Transfers and splits are not enabled yet.");
 const acct=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.account])[0];if(!acct)throw Error("Account not found.");
 if(!Number.isFinite(next.amount)||!next.payee.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(next.date))throw Error("Invalid transaction.");
@@ -843,9 +849,20 @@ let p=q("SELECT * FROM payees WHERE lower(name)=lower(?)",[next.payee]).find(p=>
 let category=null,invalidLabel=null;const incomeCode=window.TransactionLookups.incomeCode(next.category);if(incomeCode){category=incomeCode;}else if(next.category){const cats=q("SELECT * FROM categories");const table=["category_groups","master_categories","category_group"].find(t=>q("SELECT name FROM sqlite_master WHERE type='table' AND name=?",[t]).length);const groups=table?q("SELECT * FROM "+table):[];const names=new Map([...cats,...groups].map(c=>[c.entity_id??c.id,c.name]));const matches=cats.filter(c=>{const parent=c.parent_category_id??c.parent_id??c.master_category_id??c.category_group_id??c.group_id;const g=c.group_name??c.master_category_name??c.category_group_name??names.get(parent)??"";const label=g&&g!==c.name?g+" → "+c.name:c.name;const income=window.TransactionLookups.incomeCategory(next.category);return (label===next.category||(income&&window.TransactionLookups.incomeCategory(label)===income))&&!c.deleted;});if(matches.length!==1)invalidLabel=next.category;else category=matches[0].entity_id??matches[0].id;}
 const status=q("SELECT DISTINCT cleared FROM transactions").map(r=>r.cleared).find(v=>String(v).toLowerCase()===(next.cleared?"cleared":"uncleared"));if(status===undefined)throw Error("Unrecognized clearing status.");
 const d={account_id:acct.entity_id,payee_id:p.entity_id,category_id:category,amount_milliunits:Math.round(next.amount*100)/100,txn_date:next.date,cleared:row&&/reconciled/i.test(row.cleared||"")?row.cleared:status,accepted:Number(next.approved)};
+if(linked){
+ if(row.account_id!==acct.entity_id)throw Error("Keep the original account when converting a transfer.");
+ if(/reconciled/i.test(String(row.cleared||""))&&(row.txn_date!==next.date||Math.round(Number(row.amount_milliunits)*100)!==Math.round(next.amount*100)))throw Error("Unreconcile the original posting before changing its date or amount.");
+ if(invalidLabel)throw Error("Choose an existing category before converting the transfer.");
+ if(Number(acct.on_budget)&&!category)throw Error("Choose a budget category before converting the transfer.");
+ d.target_account_id=null;
+ d.transfer_transaction_id=null;
+ db.run("UPDATE transactions SET deleted=1,target_account_id=NULL,transfer_transaction_id=NULL WHERE entity_id=?",[linked.entity_id]);
+}
 const txId=row?old.id:id("transactions");if(row){const keys=Object.keys(d);db.run("UPDATE transactions SET "+keys.map(k=>k+"=?").join(",")+" WHERE entity_id=?",[...keys.map(k=>d[k]),old.id]);}else insert("transactions",{...d,entity_id:txId,deleted:0,target_account_id:null});
 if(invalidLabel){db.run("CREATE TABLE IF NOT EXISTS mfp_invalid_categories (transaction_id PRIMARY KEY,label TEXT NOT NULL)");db.run("INSERT OR REPLACE INTO mfp_invalid_categories VALUES (?,?)",[txId,invalidLabel]);}else if(q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_invalid_categories'").length)db.run("DELETE FROM mfp_invalid_categories WHERE transaction_id=?",[txId]);
-saveNotes(txId);if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");
+saveNotes(txId);
+if(linked){const saved=q("SELECT * FROM transactions WHERE entity_id=?",[txId])[0],removed=q("SELECT * FROM transactions WHERE entity_id=?",[linked.entity_id])[0];if(!saved||saved.deleted||saved.target_account_id||saved.transfer_transaction_id||!removed||!removed.deleted||removed.target_account_id||removed.transfer_transaction_id)throw Error("Transfer conversion validation failed.");}
+if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");
 },(remove?"Delete transaction: ":old?"Edit transaction: ":"Add transaction: ")+(next?.payee||old?.payee||""),context(),null,false,{kind:"transaction",baseline:old?old._occ:baseline,ids:old?[old.id]:[],accountNames:[next?.account,next?.transferTo,...(next?.splits||[]).map(s=>s.transferTo)].filter(Boolean),categoryNames:[next?.category,next?.transferCategory,...(next?.splits||[]).map(s=>s.category)].filter(Boolean)});}
 function changeSelectedTransactionCategory(ids,category,baseline){
  if(!Array.isArray(ids)||!ids.length)throw Error("Select transactions first.");
