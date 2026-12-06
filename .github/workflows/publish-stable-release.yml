@@ -50,9 +50,16 @@ jobs:
           test ! -e "$dest"
           if git rev-parse --verify "refs/tags/v$VERSION" >/dev/null 2>&1; then exit 1; fi
           mkdir -p "$dest"
-          git archive "$SOURCE" index.html js css | tar -x -C "$dest"
+          paths=(index.html js css)
+          if git cat-file -e "$SOURCE:production-integration" 2>/dev/null; then paths+=(production-integration); fi
+          git archive "$SOURCE" "${paths[@]}" | tar -x -C "$dest"
           grep -q "v$VERSION" "$dest/index.html"
           test -s "$dest/css/styles.css"
+          if grep -q 'src="production-integration/' "$dest/index.html"; then
+            test -s "$dest/production-integration/app.js"
+            test -s "$dest/production-integration/worker.js"
+            test -s "$dest/production-integration/bootstrap.js"
+          fi
           python -c 'import json,sys,pathlib; p=pathlib.Path("release-registry.json"); d=json.loads(p.read_text()) if p.exists() else {}; v,s,c=sys.argv[1:]; d[v]={"schema":int(s),"commit":c,"path":"releases/v"+v+"/"}; p.write_text(json.dumps(d,indent=2)+"\n")' "$VERSION" "$SCHEMA" "$SOURCE"
           git config user.name github-actions
           git config user.email github-actions@github.com
