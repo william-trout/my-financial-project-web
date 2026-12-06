@@ -335,7 +335,7 @@ async function manageCSVFormats(){
   }
   function setBusy(value){busy=value;close.disabled=value;for(const b of body.querySelectorAll("button"))b.disabled=value;}
   d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
-  async function editFormat(format,headers){if(busy)return;setBusy(true);try{status.textContent="";const updated=await csvFormatDialog(headers,formats,format,initial.accounts);if(updated)await persist(format,updated);}catch(e){status.textContent=e.message;}finally{setBusy(false);}}
+  async function editFormat(format,headers){if(busy)return;setBusy(true);try{status.textContent="";const saved=await bankConfigUI([],"",null,{formatId:format.id,expectedFormat:format,headers:Array.isArray(headers)?headers:readers().table(headers).headers});if(saved){const current=await api().readImportConfiguration();formats.splice(0,formats.length,...(current.config.customFormats||[]));render();status.textContent="Saved.";}}catch(e){status.textContent=e.message;}finally{setBusy(false);}}
   function render(){body.replaceChildren();if(!formats.length)body.append(el("p","No custom CSV formats saved."));
    for(const format of formats){
     const line=el("div");line.style.cssText="display:flex;gap:6px;align-items:center;min-width:0;margin:6px 0;padding:4px 0;border-bottom:1px solid #d9e2ea";
@@ -358,11 +358,13 @@ async function manageCSVFormats(){
 }
 
 
-async function bankConfigUI(raw,text,onSave){
+async function bankConfigUI(raw,text,onSave,settings=null){
  try{
-  const data=await api().readImportConfiguration(),c=structuredClone(data.config),scope=mappingScope(raw[0]),isCSV=scope.startsWith("csv:"),originalFormat=isCSV?c.customFormats.find(f=>"csv:"+f.id===scope):null;
-  if(isCSV&&!originalFormat)throw Error("Saved CSV format is unavailable. Discard this draft and select the file again.");
+  const data=await api().readImportConfiguration(),c=structuredClone(data.config),scope=settings?"csv:"+settings.formatId:mappingScope(raw[0]),isCSV=scope.startsWith("csv:"),originalFormat=isCSV?c.customFormats.find(f=>"csv:"+f.id===scope):null;
+  if(isCSV&&!originalFormat)throw Error(settings?"Saved CSV format is no longer available.":"Saved CSV format is unavailable. Discard this draft and select the file again.");
+  if(settings&&JSON.stringify(originalFormat)!==JSON.stringify(settings.expectedFormat))throw Error("Format changed; close and reopen this screen.");
   const d=modal((originalFormat?.name||"QFX / OFX")+" — Configuration",true);d.classList.add("mfp-import-config","mfp-csv-config");
+  let saved=false;const completion=settings?new Promise(resolve=>d.addEventListener("close",()=>resolve(saved),{once:true})):null;
   const tabs=el("div"),body=el("div"),status=el("p"),formatPanel=el("div");tabs.className="mfp-config-tabs";tabs.setAttribute("role","tablist");body.className="mfp-config-body";status.setAttribute("role","status");
   let tab=isCSV?"format":"accounts",form=null,busy=false,dirty=false,workingFormat=originalFormat,workingRows=raw,sourceText=text||"",rules=c.categoryMappings.map(categoryMapping).filter(m=>(m.scope||"")===scope),accountMap=new Map(c.accounts.map(m=>[m.source,{...m}]));const categorySort={index:null,direction:1};
   const accountChoices=[["","Choose destination account"],...window.MFPDropdown.accountItems(data.accounts)],categoryItems=[[UNASSIGNED_MAPPING,"Unassigned",""],...mappingChoices(data.accounts,categoryChoices(data))];
@@ -374,18 +376,17 @@ async function bankConfigUI(raw,text,onSave){
   function syncFormat(){
    if(!isCSV)return;
    const next=form.read(),changed=JSON.stringify(next)!==JSON.stringify(originalFormat);
-   if(changed&&!sourceText)throw Error("Discard this older import draft and choose the CSV again before changing its format.");
-   if(changed){
-    const destination=next.columns.account?null:data.accounts.find(a=>String(a.id)===next.lastAccount);
-    const rows=readers().custom(sourceText,next,destination);
-    if(next.name!==workingFormat.name){const from=formatPrefix(workingFormat),to=formatPrefix(next);for(const [key,m] of [...accountMap])if(key.startsWith(from)){const newKey=to+key.slice(from.length);accountMap.set(newKey,{...m,source:newKey});accountMap.delete(key);}}
-    if(destination)for(const r of rows)accountMap.set(r.account,{source:r.account,target:String(destination.id),mode:"all"});
-    workingRows=rows;
-   }else workingRows=raw;
-   workingFormat=next;
+   if(changed&&!sourceText&&!settings)throw Error("Discard this older import draft and choose the CSV again before changing its format.");
+   const destination=next.columns.account?null:data.accounts.find(a=>String(a.id)===next.lastAccount);
+   // Settings edits use the saved column headers and rules, not a live import.
+   // Reparse only when there is a transaction file in the current draft.
+   const rows=settings?[]:changed?readers().custom(sourceText,next,destination):raw;
+   if(next.name!==workingFormat.name){const from=formatPrefix(workingFormat),to=formatPrefix(next);for(const [key,m] of [...accountMap])if(key.startsWith(from)){const newKey=to+key.slice(from.length);accountMap.set(newKey,{...m,source:newKey});accountMap.delete(key);}}
+   if(!settings&&changed&&destination)for(const r of rows)accountMap.set(r.account,{source:r.account,target:String(destination.id),mode:"all"});
+   workingRows=rows;workingFormat=next;
   }
   if(isCSV){
-   form=csvFormatFields(originalFormat.headers,c.customFormats,originalFormat,data.accounts,mark);formatPanel.append(form.fields);
+   form=csvFormatFields(settings?.headers??originalFormat.headers,c.customFormats,originalFormat,data.accounts,mark);formatPanel.append(form.fields);
   }
   function switchTab(next){if(busy)return;try{if(tab==="format"&&next!=="format")syncFormat();tab=next;status.textContent="";draw();}catch(e){status.textContent=e.message;}}
   tabs.addEventListener("keydown",e=>{if(!["ArrowLeft","ArrowRight"].includes(e.key))return;const visible=tabItems.filter(([,b])=>!b.hidden),i=visible.findIndex(([k])=>k===tab),n=visible[(i+(e.key==="ArrowLeft"?visible.length-1:1))%visible.length];e.preventDefault();switchTab(n[0]);n[1].focus();});
@@ -414,11 +415,11 @@ async function bankConfigUI(raw,text,onSave){
    const fields=new Set(sourceFieldsFor(workingFormat,scope).map(([k])=>k)),clean=rules.map(r=>categoryMapping({...r,scope,account:fields.has("account")?r.account:"",category:fields.has("category")?r.category:""})).filter(r=>r.target),keys=new Set();
    for(const r of clean){const k=categoryMappingKey(r);if(keys.has(k))throw Error("Duplicate category matching conditions.");keys.add(k);}
    const config={...c,accounts:[...accountMap.values()].filter(m=>m.target||m.mode!=="all"),categoryMappings:[...c.categoryMappings.filter(m=>(m.scope||"")!==scope),...clean],customFormats:isCSV?c.customFormats.map(f=>f.id===workingFormat.id?workingFormat:f):c.customFormats};
-   busy=true;save.disabled=cancel.disabled=true;await api().saveImportConfiguration(config,data._occ);d.close();await onSave(workingRows,sourceText,JSON.stringify(workingRows)!==JSON.stringify(raw));
+   busy=true;save.disabled=cancel.disabled=true;await api().saveImportConfiguration(config,data._occ);saved=true;d.close();if(!settings)await onSave(workingRows,sourceText,JSON.stringify(workingRows)!==JSON.stringify(raw));
   }catch(e){status.textContent=e.message;}finally{busy=false;save.disabled=cancel.disabled=false;}});save.className="editor-primary";const actions=el("div");actions.className="mfp-import-dialog-actions";actions.append(cancel,save);d.append(tabs,body,status,actions);
   d.addEventListener("cancel",e=>{e.preventDefault();requestClose();});d.addEventListener("keydown",e=>{if(e.defaultPrevented||e.repeat||e.isComposing)return;if(e.key==="Escape"){e.preventDefault();e.stopPropagation();requestClose();}else if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();save.click();}});
-  draw();
- }catch(e){alert(e.message);}
+  draw();if(completion)return await completion;
+ }catch(e){if(settings)throw e;alert(e.message);}
 }
 
 function destinationDialog(accounts,format){
