@@ -60,7 +60,7 @@ const payeeKey=name=>String(name??"").trim().toLowerCase();
 function payeeIndex(payees=[]){const result=new Map();for(const item of payees){const name=String(typeof item==="string"?item:item.name??"").trim(),key=payeeKey(name);if(key&&!result.has(key))result.set(key,name);}return result;}
 function proposedPayee(description,index){
  const original=String(description??""),star=original.search(/[*#]/);
- if(star>=0){const detail=original.slice(star+1).trim(),prefix=original.slice(0,star).trim();if(detail&&index.has(payeeKey(detail)))return index.get(payeeKey(detail));if(prefix&&index.has(payeeKey(prefix)))return index.get(payeeKey(prefix));}
+ if(star>=0){const detail=original.slice(star+1).trim(),prefix=original.slice(0,star).trim();if(detail&&index.has(payeeKey(detail)))return index.get(payeeKey(detail));if(prefix&&index.has(payeeKey(prefix)))return index.get(payeeKey(prefix));if(prefix)return prefix;}
  return index.get(payeeKey(original))??original.trim();
 }
 // An explicit mapped notes column wins even when its value is empty.
@@ -74,7 +74,7 @@ function importNotes(description,notes,mapped=false){return mapped?String(notes?
 function applyPayeeNotes(rows,index,payeeOverrides=new Map(),noteOverrides=new Map(),config={}){
  const candidates=new Map(index);
  for(const name of payeeOverrides.values()){const key=payeeKey(name);if(key&&!candidates.has(key))candidates.set(key,String(name).trim());}
- for(const r of rows){const manual=payeeOverrides.get(r.id);r.mfpPayee=manual===undefined?proposedPayee(r.description,candidates):(candidates.get(payeeKey(manual))??String(manual).trim());const mapped=hasMappedNotes(r,config);r.mfpNotes=importNotes(r.description,noteOverrides.has(r.id)?noteOverrides.get(r.id):r.notes,mapped);}
+ for(const r of rows){const manual=payeeOverrides.get(r.id);r.mfpPayee=manual===undefined?proposedPayee(r.description,candidates):String(manual).trim();const mapped=hasMappedNotes(r,config);r.mfpNotes=importNotes(r.description,noteOverrides.has(r.id)?noteOverrides.get(r.id):r.notes,mapped);}
  return rows;
 }
 function historicalCategories(data,choices){
