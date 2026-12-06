@@ -163,12 +163,12 @@ function validateEmpowerPlan(core,raw,data,selection){
  }
  if(raw.some(r=>!r.sourceType)&&core.needsRuleReview(data.config))throw Error("Review obsolete exclusion rules before importing.");
  if(core.unmatchedAccounts(raw,data).length)throw Error("Resolve all account mappings before importing.");
- const fresh=core.classify(raw,data),byId=new Map(fresh.map(r=>[r.id,r])),accounts=new Map(data.accounts.map(a=>[String(a.id),a])),choices=core.categoryChoices(data),categories=new Set(choices.map(c=>c.id)),selected=new Set(),manualTargets=new Map(),manualCategories=new Map();
+ const existingPayeeIndex=payeeIndex(data.payees||[]),fresh=core.classify(raw,data),byId=new Map(fresh.map(r=>[r.id,r])),accounts=new Map(data.accounts.map(a=>[String(a.id),a])),choices=core.categoryChoices(data),categories=new Set(choices.map(c=>c.id)),selected=new Set(),manualTargets=new Map(),manualCategories=new Map();
  for(const s of selection){
   const r=byId.get(s?.id);
   if(!r||selected.has(s.id)||r.status!=="Ready"||s.importId!==r.importId)throw Error("Preview changed; reprocess and review before importing.");
   selected.add(s.id);
-  if(s.mfpPayee!==undefined){if(typeof s.mfpPayee!=="string")throw Error("Invalid imported payee.");r.mfpPayee=payeeIndex(data.payees||[]).get(payeeKey(s.mfpPayee))??s.mfpPayee.trim();}
+  if(s.mfpPayee!==undefined){if(typeof s.mfpPayee!=="string")throw Error("Invalid imported payee.");r.mfpPayee=existingPayeeIndex.get(payeeKey(s.mfpPayee))??s.mfpPayee.trim();}
   if(s.mfpNotes!==undefined){if(typeof s.mfpNotes!=="string")throw Error("Invalid imported notes.");r.mfpNotes=importNotes(r.description,s.mfpNotes);}
   if(s.transferMode===true||(s.transferMode===undefined&&core.isTransfer(r))){
    if(s.categoryId)throw Error("A transfer cannot also use an ordinary category in this build.");
