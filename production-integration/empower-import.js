@@ -83,7 +83,10 @@ function categoryAutocomplete(choices,current,label,onChange,{placeholder="Unass
  window.TransactionEditor.attachAutocomplete(input,"import",[],()=>"",item=>commit(item.id,true),{search,floating:true,gridNavigation});
  input.addEventListener("focus",()=>input.select());
  input.addEventListener("blur",()=>{if(!input.isConnected)return;const typed=norm(input.value),matches=items.filter(c=>norm(c.key)===typed);if(!typed)commit("");else if(matches.length===1)commit(matches[0].id);else input.value=shown;});
- if(required&&!value){input.style.color="#a02828";input.style.fontWeight="600";}
+ function paintCategory(id,displayText){
+  value=String(id||"");shown=items.find(c=>c.id===value)?.key||String(displayText||"");input.value=shown;input.title=shown;input.style.color=value?"":"#a02828";input.style.fontWeight=value?"":"600";
+ }
+ if(compact){wrap._paintCategory=paintCategory;if(required&&!value){input.style.color="#a02828";input.style.fontWeight="600";}}
  return wrap;
 }
 function mappingChoices(accounts,categories,sourceId=null){
@@ -598,23 +601,37 @@ function render(host){
  const refreshTransfers=(edited=null)=>{
   const a=grid;if(!a)return;
   capturePosition();
-  // Capture the renderer's actual displayed index, not an index reported by
-  // the grid after the edited transaction has been filtered out.
   const index=edited?.rowIndex;
-  const saved=edited&&Number.isInteger(index)?{...position,rowId:null,rowIndex:index,column:"transferPreview",firstRowId:null}:position&&{...position};
+  const saved=edited&&Number.isInteger(index)?{...position,rowId:edited.rowId??null,rowIndex:index,column:"transferPreview",firstRowId:null}:position&&{...position};
   const ticket=++focusRestoreSequence;
   restoringGrid=true;
   try{
    resolveCategories();
-   if(view==="Needs category")a.onFilterChanged();
-   a.refreshCells({columns:["transferPreview","reviewReason","categoryMappingRule"],force:true});
+   // Update the actual live input immediately, rather than relying on AG Grid
+   // to replace a focused function renderer during its own change event.
+   const byId=new Map(preview.map(r=>[String(r.id),r]));
+   for(const control of gridHost.querySelectorAll(".mfp-import-category-autocomplete[data-preview-row-id]")){
+    const row=byId.get(control.dataset.previewRowId);
+    if(row)control._paintCategory?.(categorySelection(row),categorySelection(row)?row.transferPreview:"");
+   }
    saveDraft();update();
   }catch(e){restoringGrid=false;throw e;}
-  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+  // Let the Enter/click event and autocomplete change dispatch finish before
+  // rebuilding rows. Explicit redraw also refreshes review reasons and paired
+  // transfer rows, including the focused category input.
+  requestAnimationFrame(()=>{
    if(disposed||grid!==a||ticket!==focusRestoreSequence)return;
-   try{if(saved)restoreGridFocus(a,saved);}
-   finally{restoringGrid=false;queuePosition();}
-  }));
+   try{
+    if(view==="Needs category")a.onFilterChanged();
+    const nodes=a.getRenderedNodes();
+    if(nodes.length)a.redrawRows({rowNodes:nodes});
+   }catch(e){restoringGrid=false;console.error("Import preview redraw failed",e);return;}
+   requestAnimationFrame(()=>{
+    if(disposed||grid!==a||ticket!==focusRestoreSequence)return;
+    try{if(saved)restoreGridFocus(a,saved);}
+    finally{restoringGrid=false;queuePosition();}
+   });
+  });
  };
  function focusCategoryRow(id,api,attempt=0){
   if(disposed||grid!==api||!gridHost.isConnected||working)return;
@@ -651,8 +668,8 @@ function render(host){
  const transferCol={...col("transferPreview","MFP Category",215),colId:"transferPreview",hide:false,lockVisible:true,minWidth:140,cellClass:"mfp-preview-transfer",suppressKeyboardEvent:p=>{const input=p.event.target?.closest?.(".mfp-import-category-autocomplete input");return !!input&&p.event.key!=="Tab"&&!(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(p.event.key)&&input.getAttribute("aria-expanded")!=="true");},cellRenderer:p=>{
   if(p.data.status!=="Ready")return "";
   const x=p.data,choices=[...(x.mappedUnassigned?[[UNASSIGNED_MAPPING,"Unassigned",""]]:[]),...mappingChoices(accounts,categories,x.accountId)];
-  const control=categoryAutocomplete(choices,categorySelection(x),"MFP Category for "+x.description,(id,change={})=>{if(disposed||working||grid!==p.api||(!change.picked&&(change.unchanged||restoringGrid)))return;const live=preview.find(r=>String(r.id)===String(x.id));if(!live||live.status!=="Ready")return;const node=p.api.getRowNode(String(live.id)),rowIndex=node?.rowIndex??p.node.rowIndex;if(id.startsWith("transfer:")){manualCategories.delete(live.id);manualTargets.set(live.id,{sourceId:String(live.accountId),targetId:id.slice(9)});}else{manualTargets.delete(live.id);manualCategories.set(live.id,{accountId:String(live.accountId),source:norm(live.category),categoryId:id});}refreshTransfers({rowIndex});},{placeholder:"Unassigned",compact:true,required:needsCategory(x)});
-  control.dataset.previewColumn=p.column.getColId();const input=control.querySelector("input");input.addEventListener("keydown",resizeFocusedColumn,true);
+  const control=categoryAutocomplete(choices,categorySelection(x),"MFP Category for "+x.description,(id,change={})=>{if(disposed||working||grid!==p.api||(!change.picked&&(change.unchanged||restoringGrid)))return;const live=preview.find(r=>String(r.id)===String(x.id));if(!live||live.status!=="Ready")return;const node=p.api.getRowNode(String(live.id)),rowIndex=node?.rowIndex??p.node.rowIndex;if(id.startsWith("transfer:")){manualCategories.delete(live.id);manualTargets.set(live.id,{sourceId:String(live.accountId),targetId:id.slice(9)});}else{manualTargets.delete(live.id);manualCategories.set(live.id,{accountId:String(live.accountId),source:norm(live.category),categoryId:id});}refreshTransfers({rowIndex,rowId:live.id});},{placeholder:"Unassigned",compact:true,required:needsCategory(x)});
+  control.dataset.previewColumn=p.column.getColId();control.dataset.previewRowId=String(x.id);const input=control.querySelector("input");input.addEventListener("keydown",resizeFocusedColumn,true);
   // Only the category input intercepts closed-popup vertical arrows. Other grid cells
   // and open autocomplete suggestions retain their original keyboard behavior.
   input.addEventListener("keydown",event=>{
