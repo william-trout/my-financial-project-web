@@ -85,6 +85,23 @@ body:has(#accountContent .budget-screen-grid)>main #detail{height:100%;min-heigh
 .budget-screen-grid .budget-group-row .ag-cell.budget-month-future{background:#dcecdc}
 
 .budget-screen-grid .ag-cell.budget-month-boundary,.budget-screen-grid .ag-header-cell.budget-month-boundary,.budget-screen-grid .ag-header-group-cell.budget-month-boundary{border-right:2px solid #000!important}
+
+.mfp-import-source-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:10px;margin:8px 0}
+.mfp-import-source-grid[hidden]{display:none!important}
+.mfp-import-source-grid .mfp-import-source-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-width:0;min-height:104px;padding:12px 8px;border:1px solid #b9cbd8;border-radius:10px;background:#fff;color:#173852;text-align:center;box-shadow:0 1px 3px #17385216;cursor:pointer}
+.mfp-import-source-card:focus-visible{outline:2px solid #2376b9;outline-offset:2px}
+.mfp-import-source-card:active{background:#e5eff7}
+.mfp-import-source-card:disabled{opacity:.5;cursor:default}
+.mfp-import-source-icon{display:grid;place-items:center;width:34px;height:34px;color:#2376a3}
+.mfp-import-source-icon svg{width:30px;height:30px}
+.mfp-import-source-name{font-size:14px;font-weight:650;overflow-wrap:anywhere}
+.mfp-import-source-detail{font-size:11px;font-weight:400;color:#526b7e;overflow-wrap:anywhere}
+.mfp-csv-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px;padding:4px 2px}
+.mfp-csv-fields>div{align-content:start}
+.mfp-csv-fields>div[hidden]{display:none!important}
+.mfp-csv-fields .mfp-shared-dropdown,.mfp-csv-fields input{width:100%;min-width:0;box-sizing:border-box}
+.mfp-csv-config .mfp-import-dialog-actions{margin-top:10px}
+
 </style>
 <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/dist/ag-grid-community.min.js" defer></script>
 <style>
@@ -101,6 +118,23 @@ body:has(#accountContent .budget-screen-grid)>main #detail{height:100%;min-heigh
 .mfp-settings-accordion .mfp-password-row input{flex:1;min-width:0;width:100%;box-sizing:border-box;min-height:42px;padding:8px;border:1px solid #aab7c5;border-radius:7px;font:inherit}
 .mfp-password-row input::-ms-reveal,.mfp-password-row input::-ms-clear{display:none}
 .mfp-settings-accordion .mfp-password-eye{display:inline-flex;flex:0 0 42px;width:42px;height:42px;align-items:center;justify-content:center;padding:0;border:1px solid #aab7c5;border-radius:7px;background:white;color:#173a59;cursor:pointer}
+
+.mfp-import-source-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:10px;margin:8px 0}
+.mfp-import-source-grid[hidden]{display:none!important}
+.mfp-import-source-grid .mfp-import-source-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-width:0;min-height:104px;padding:12px 8px;border:1px solid #b9cbd8;border-radius:10px;background:#fff;color:#173852;text-align:center;box-shadow:0 1px 3px #17385216;cursor:pointer}
+.mfp-import-source-card:focus-visible{outline:2px solid #2376b9;outline-offset:2px}
+.mfp-import-source-card:active{background:#e5eff7}
+.mfp-import-source-card:disabled{opacity:.5;cursor:default}
+.mfp-import-source-icon{display:grid;place-items:center;width:34px;height:34px;color:#2376a3}
+.mfp-import-source-icon svg{width:30px;height:30px}
+.mfp-import-source-name{font-size:14px;font-weight:650;overflow-wrap:anywhere}
+.mfp-import-source-detail{font-size:11px;font-weight:400;color:#526b7e;overflow-wrap:anywhere}
+.mfp-csv-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px;padding:4px 2px}
+.mfp-csv-fields>div{align-content:start}
+.mfp-csv-fields>div[hidden]{display:none!important}
+.mfp-csv-fields .mfp-shared-dropdown,.mfp-csv-fields input{width:100%;min-width:0;box-sizing:border-box}
+.mfp-csv-config .mfp-import-dialog-actions{margin-top:10px}
+
 </style>
 <style>
 .mfp-import-preview-grid .ag-row.mfp-preview-duplicate,
@@ -110,6 +144,23 @@ body:has(#accountContent .budget-screen-grid)>main #detail{height:100%;min-heigh
 .mfp-import-preview-grid .ag-cell-wrapper,.mfp-import-preview-grid .ag-cell-value{min-width:0;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .mfp-import-preview-grid .ag-cell .mfp-shared-dropdown{min-width:0;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;box-sizing:border-box}
 .mfp-import-preview-grid .ag-header-cell-text{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+
+.mfp-import-source-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:10px;margin:8px 0}
+.mfp-import-source-grid[hidden]{display:none!important}
+.mfp-import-source-grid .mfp-import-source-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-width:0;min-height:104px;padding:12px 8px;border:1px solid #b9cbd8;border-radius:10px;background:#fff;color:#173852;text-align:center;box-shadow:0 1px 3px #17385216;cursor:pointer}
+.mfp-import-source-card:focus-visible{outline:2px solid #2376b9;outline-offset:2px}
+.mfp-import-source-card:active{background:#e5eff7}
+.mfp-import-source-card:disabled{opacity:.5;cursor:default}
+.mfp-import-source-icon{display:grid;place-items:center;width:34px;height:34px;color:#2376a3}
+.mfp-import-source-icon svg{width:30px;height:30px}
+.mfp-import-source-name{font-size:14px;font-weight:650;overflow-wrap:anywhere}
+.mfp-import-source-detail{font-size:11px;font-weight:400;color:#526b7e;overflow-wrap:anywhere}
+.mfp-csv-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px;padding:4px 2px}
+.mfp-csv-fields>div{align-content:start}
+.mfp-csv-fields>div[hidden]{display:none!important}
+.mfp-csv-fields .mfp-shared-dropdown,.mfp-csv-fields input{width:100%;min-width:0;box-sizing:border-box}
+.mfp-csv-config .mfp-import-dialog-actions{margin-top:10px}
+
 </style>
 <style>
 dialog.mfp-import-config{width:calc(100vw - 8px);max-width:calc(100vw - 8px);padding:6px;box-sizing:border-box}
@@ -119,6 +170,23 @@ dialog.mfp-import-config{width:calc(100vw - 8px);max-width:calc(100vw - 8px);pad
 .mfp-import-config .mfp-mapping-table th:first-child{width:40%}
 .mfp-import-category-autocomplete{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
 .mfp-import-category-autocomplete .autocomplete-results[popover]{padding:0;border:1px solid #b9cbd8;background:white;color:#173a59;overflow-y:auto}
+
+.mfp-import-source-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:10px;margin:8px 0}
+.mfp-import-source-grid[hidden]{display:none!important}
+.mfp-import-source-grid .mfp-import-source-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-width:0;min-height:104px;padding:12px 8px;border:1px solid #b9cbd8;border-radius:10px;background:#fff;color:#173852;text-align:center;box-shadow:0 1px 3px #17385216;cursor:pointer}
+.mfp-import-source-card:focus-visible{outline:2px solid #2376b9;outline-offset:2px}
+.mfp-import-source-card:active{background:#e5eff7}
+.mfp-import-source-card:disabled{opacity:.5;cursor:default}
+.mfp-import-source-icon{display:grid;place-items:center;width:34px;height:34px;color:#2376a3}
+.mfp-import-source-icon svg{width:30px;height:30px}
+.mfp-import-source-name{font-size:14px;font-weight:650;overflow-wrap:anywhere}
+.mfp-import-source-detail{font-size:11px;font-weight:400;color:#526b7e;overflow-wrap:anywhere}
+.mfp-csv-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px;padding:4px 2px}
+.mfp-csv-fields>div{align-content:start}
+.mfp-csv-fields>div[hidden]{display:none!important}
+.mfp-csv-fields .mfp-shared-dropdown,.mfp-csv-fields input{width:100%;min-width:0;box-sizing:border-box}
+.mfp-csv-config .mfp-import-dialog-actions{margin-top:10px}
+
 </style>
 <style>
  .mfp-import-summary{margin:4px 0;font-size:12px;line-height:1.3}
@@ -130,6 +198,23 @@ dialog.mfp-import-config{width:calc(100vw - 8px);max-width:calc(100vw - 8px);pad
  .mfp-import-preview-grid{margin-bottom:0}
  .mfp-import-preview-grid .ag-header-cell-resize{width:12px;touch-action:none}
  .mfp-import-grid-tools .mfp-preview-resize-button{min-width:32px;font-size:18px;line-height:1;padding:4px 6px}
+
+.mfp-import-source-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:10px;margin:8px 0}
+.mfp-import-source-grid[hidden]{display:none!important}
+.mfp-import-source-grid .mfp-import-source-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-width:0;min-height:104px;padding:12px 8px;border:1px solid #b9cbd8;border-radius:10px;background:#fff;color:#173852;text-align:center;box-shadow:0 1px 3px #17385216;cursor:pointer}
+.mfp-import-source-card:focus-visible{outline:2px solid #2376b9;outline-offset:2px}
+.mfp-import-source-card:active{background:#e5eff7}
+.mfp-import-source-card:disabled{opacity:.5;cursor:default}
+.mfp-import-source-icon{display:grid;place-items:center;width:34px;height:34px;color:#2376a3}
+.mfp-import-source-icon svg{width:30px;height:30px}
+.mfp-import-source-name{font-size:14px;font-weight:650;overflow-wrap:anywhere}
+.mfp-import-source-detail{font-size:11px;font-weight:400;color:#526b7e;overflow-wrap:anywhere}
+.mfp-csv-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px;padding:4px 2px}
+.mfp-csv-fields>div{align-content:start}
+.mfp-csv-fields>div[hidden]{display:none!important}
+.mfp-csv-fields .mfp-shared-dropdown,.mfp-csv-fields input{width:100%;min-width:0;box-sizing:border-box}
+.mfp-csv-config .mfp-import-dialog-actions{margin-top:10px}
+
 </style>
 <style>
  .mfp-import-grid-tools{flex-wrap:nowrap;gap:4px;min-width:0;position:sticky;top:0;z-index:4;background:#fff;padding:2px 0}
@@ -141,12 +226,46 @@ dialog.mfp-import-config{width:calc(100vw - 8px);max-width:calc(100vw - 8px);pad
  body.mfp-title-collapsed>header{display:none!important}
  
  body:has(#accountContent .mfp-import-preview-stage) #pageText{display:none!important}
+
+.mfp-import-source-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:10px;margin:8px 0}
+.mfp-import-source-grid[hidden]{display:none!important}
+.mfp-import-source-grid .mfp-import-source-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-width:0;min-height:104px;padding:12px 8px;border:1px solid #b9cbd8;border-radius:10px;background:#fff;color:#173852;text-align:center;box-shadow:0 1px 3px #17385216;cursor:pointer}
+.mfp-import-source-card:focus-visible{outline:2px solid #2376b9;outline-offset:2px}
+.mfp-import-source-card:active{background:#e5eff7}
+.mfp-import-source-card:disabled{opacity:.5;cursor:default}
+.mfp-import-source-icon{display:grid;place-items:center;width:34px;height:34px;color:#2376a3}
+.mfp-import-source-icon svg{width:30px;height:30px}
+.mfp-import-source-name{font-size:14px;font-weight:650;overflow-wrap:anywhere}
+.mfp-import-source-detail{font-size:11px;font-weight:400;color:#526b7e;overflow-wrap:anywhere}
+.mfp-csv-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px;padding:4px 2px}
+.mfp-csv-fields>div{align-content:start}
+.mfp-csv-fields>div[hidden]{display:none!important}
+.mfp-csv-fields .mfp-shared-dropdown,.mfp-csv-fields input{width:100%;min-width:0;box-sizing:border-box}
+.mfp-csv-config .mfp-import-dialog-actions{margin-top:10px}
+
 </style>
-<style>.mfp-import-file-picker[hidden],.mfp-import-actions[hidden],.mfp-import-summary[hidden],.mfp-import-preview-stage[hidden]{display:none!important}</style>
+<style>.mfp-import-file-picker[hidden],.mfp-import-actions[hidden],.mfp-import-summary[hidden],.mfp-import-preview-stage[hidden]{display:none!important}
+.mfp-import-source-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:10px;margin:8px 0}
+.mfp-import-source-grid[hidden]{display:none!important}
+.mfp-import-source-grid .mfp-import-source-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-width:0;min-height:104px;padding:12px 8px;border:1px solid #b9cbd8;border-radius:10px;background:#fff;color:#173852;text-align:center;box-shadow:0 1px 3px #17385216;cursor:pointer}
+.mfp-import-source-card:focus-visible{outline:2px solid #2376b9;outline-offset:2px}
+.mfp-import-source-card:active{background:#e5eff7}
+.mfp-import-source-card:disabled{opacity:.5;cursor:default}
+.mfp-import-source-icon{display:grid;place-items:center;width:34px;height:34px;color:#2376a3}
+.mfp-import-source-icon svg{width:30px;height:30px}
+.mfp-import-source-name{font-size:14px;font-weight:650;overflow-wrap:anywhere}
+.mfp-import-source-detail{font-size:11px;font-weight:400;color:#526b7e;overflow-wrap:anywhere}
+.mfp-csv-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px;padding:4px 2px}
+.mfp-csv-fields>div{align-content:start}
+.mfp-csv-fields>div[hidden]{display:none!important}
+.mfp-csv-fields .mfp-shared-dropdown,.mfp-csv-fields input{width:100%;min-width:0;box-sizing:border-box}
+.mfp-csv-config .mfp-import-dialog-actions{margin-top:10px}
+
+</style>
 </head>
 <body>
 <div id="mfp-storage-guard" role="status" aria-live="polite" hidden style="display:none;position:fixed;inset:0;z-index:2147483647;background:#0005;align-items:center;justify-content:center;padding:16px;box-sizing:border-box"><div style="background:#fff;color:#173852;border:1px solid #aab8c5;border-radius:10px;padding:16px;max-width:320px;text-align:center;box-shadow:0 4px 16px #0003"><strong>Checking database…</strong><p style="margin:8px 0 0">This explicit database operation temporarily pauses editing. Automatic saving does not use this overlay.</p></div></div>
-<header style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><h1 style="font-size:clamp(12px,4.1vw,19px);white-space:nowrap;flex:1;min-width:0;margin:0">MFP TEST <small style="font-size:10px;font-weight:normal;white-space:nowrap">v346 · <span id="appBuild">JS pending</span> · <span id="dbBuild">DB —</span></small></h1><button id="collapseTitleButton" type="button" aria-label="Collapse application header" title="Collapse application header" aria-expanded="true">⌃</button><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header><div id="integration-save-state" role="status" aria-live="polite" hidden style="display:none;flex:none;padding:6px 10px;font-size:13px;background:#fff0e8;color:#a02828"><span id="integration-save-message"></span> <button id="integration-banner-authorize" type="button" hidden>Allow file access</button></div><div id="transactionContext"><button id="back" type="button" aria-label="Back to Home" title="Back to Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button><span id="contextAccount"></span><span id="contextBalance"></span><button id="restoreTitleButton" type="button" aria-label="Restore application header" title="Restore application header" aria-expanded="false" hidden>⌄</button></div>
+<header style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><h1 style="font-size:clamp(12px,4.1vw,19px);white-space:nowrap;flex:1;min-width:0;margin:0">MFP TEST <small style="font-size:10px;font-weight:normal;white-space:nowrap">v347 · <span id="appBuild">JS pending</span> · <span id="dbBuild">DB —</span></small></h1><button id="collapseTitleButton" type="button" aria-label="Collapse application header" title="Collapse application header" aria-expanded="true">⌃</button><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header><div id="integration-save-state" role="status" aria-live="polite" hidden style="display:none;flex:none;padding:6px 10px;font-size:13px;background:#fff0e8;color:#a02828"><span id="integration-save-message"></span> <button id="integration-banner-authorize" type="button" hidden>Allow file access</button></div><div id="transactionContext"><button id="back" type="button" aria-label="Back to Home" title="Back to Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button><span id="contextAccount"></span><span id="contextBalance"></span><button id="restoreTitleButton" type="button" aria-label="Restore application header" title="Restore application header" aria-expanded="false" hidden>⌄</button></div>
 <main>
 <section id="home">
 
@@ -220,9 +339,9 @@ document.addEventListener("keydown",function(e){
 <script src="bootstrap.js?v=20261206-345" defer></script>
 <script src="empower-preview-core.js?v=20261206-345" defer></script>
 <script src="transaction-file-readers.js?v=20261206-346" defer></script>
-<script src="empower-import.js?v=20261206-346" defer></script>
+<script src="empower-import.js?v=20261206-347" defer></script>
 <script src="reconciliation.js?v=20261206-345" defer></script>
- <script src="app.js?v=20261206-346" defer></script>
+ <script src="app.js?v=20261206-347" defer></script>
 <script src="ynab-schema.js?v=20261204-303" defer></script>
 <script src="../js/onedrive-browser.js?v=20261204-278" defer></script>
 <script src="ynab4-import.js?v=20261205-329" defer></script>

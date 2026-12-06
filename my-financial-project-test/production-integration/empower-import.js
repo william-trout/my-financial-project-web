@@ -265,24 +265,24 @@ const readers=()=>window.MFPTransactionReaders;
 function csvFormatDialog(text,formats,existing=null){
  return new Promise(resolve=>{
   const headers=Array.isArray(text)?text:readers().table(text).headers,d=modal("Custom CSV Import Configuration",true),name=el("input");name.value=existing?.name||"";
-  const select=(items,value)=>{const s=el("select");for(const [v,l] of items)s.add(new Option(l,v));s.value=value||"";return s;};
+  const select=(items,value,label)=>options(items,items.some(([v])=>v===value)?value:items[0][0],label);
   const old=existing?.columns||{},guess=(names)=>headers.find(h=>names.includes(norm(h)))||"";
-  const cols={};const make=(k,label,suggest="")=>{const s=select([["","Not provided"],...headers.map(h=>[h,h])],old[k]??suggest);cols[k]=s;return field(label,s);};
-  const amount=select([["signed","Single amount — expenses negative"],["reverse","Single amount — expenses positive"],["separate","Separate debit and credit"]],existing?.amountMode||(guess(["debit"])&&guess(["credit"])?"separate":"signed"));
-  const df=select([["auto","Automatic (US or ISO)"],["us","MM/DD/YYYY"],["iso","YYYY-MM-DD"],["eu","DD/MM/YYYY"]],existing?.dateFormat||"auto");
+  const cols={};const make=(k,label,suggest="")=>{const s=select([["","Not provided"],...headers.map(h=>[h,h])],old[k]??suggest,label);cols[k]=s;return field(label,s);};
+  const amount=select([["signed","Single amount — expenses negative"],["reverse","Single amount — expenses positive"],["separate","Separate debit and credit"]],existing?.amountMode||(guess(["debit","debit amount"])&&guess(["credit","credit amount"])?"separate":"signed"),"Amount format");
+  const df=select([["auto","Automatic (US or ISO)"],["us","MM/DD/YYYY"],["iso","YYYY-MM-DD"],["eu","DD/MM/YYYY"]],existing?.dateFormat||"auto","Date format");
   const date=make("date","Transaction date *",guess(["transaction date","trans. date","date","posted date"]));
   const payee=make("payee","Payee *",guess(["description","payee","merchant","name"]));
   const cat=make("category","Category",guess(["category"])),id=make("externalId","Transaction ID",guess(["transaction id","fitid"])),notes=make("notes","Notes",guess(["notes","memo"]));
   const acct=make("account","Account column (Not provided = choose account for each import)");
   const single=make("amount","Amount *",guess(["amount"])),debit=make("debit","Debit *",guess(["debit","debit amount"])),credit=make("credit","Credit *",guess(["credit","credit amount"]));
-  const change=()=>{single.hidden=amount.value==="separate";debit.hidden=credit.hidden=amount.value!=="separate";};amount.onchange=change;change();
+  const change=()=>{single.hidden=amount.value==="separate";debit.hidden=credit.hidden=amount.value!=="separate";for(const f of [single,debit,credit])f.style.display=f.hidden?"none":"grid";};amount.onchange=change;change();
   const error=el("p"),save=button("Save Configuration",()=>{
    try{const n=name.value.trim();if(!n||formats.some(f=>f.id!==existing?.id&&norm(f.name)===norm(n))||["empower","qfx / ofx","other bank csv"].includes(norm(n)))throw Error("Enter a unique source name.");
     const f={id:existing?.id||crypto.randomUUID(),name:n,amountMode:amount.value,dateFormat:df.value,columns:Object.fromEntries(Object.entries(cols).map(([k,s])=>[k,s.value])),headers:[...headers],lastAccount:existing?.lastAccount||""};
     readers().validFormat(f);resolve(f);d.close();
    }catch(e){error.textContent=e.message;}
   });save.className="editor-primary";
-  d.append(field("Import source name",name),date,payee,cat,id,notes,field("Date format",df),field("Amount format",amount),single,debit,credit,acct,error,button("Cancel",()=>d.close()),save);
+  const fields=el("div");fields.className="mfp-csv-fields";fields.append(field("Import source name",name),date,payee,cat,id,notes,field("Date format",df),field("Amount format",amount),single,debit,credit,acct);const actions=el("div");actions.className="mfp-import-dialog-actions";actions.append(button("Cancel",()=>d.close()),save);d.classList.add("mfp-csv-config");d.append(fields,error,actions);
   d.addEventListener("close",()=>resolve(null),{once:true});
  });
 }
@@ -319,8 +319,8 @@ function render(host){
  let raw=[],preview=[],accounts=[],categories=[],categoryMappings=[],payeeHistory=new Map(),view="Preview",expectedConfig="",previewBaseline=null,grid=null,working=false,generation=0,previewReady=false,filename="",matchTransfers=true,reviewRules=false;
  let draftKey="",draftId="",selectionSnapshot=null,position=null,filterState=null,sortState=null,restorePosition=false,restoringGrid=false,disposed=false,scrollTimer=0;
  const selected=new Set(),manualTargets=new Map(),manualCategories=new Map(),file=el("input");file.type="file";file.accept=".csv,text/csv,text/plain,application/vnd.ms-excel";file.setAttribute("aria-label","Choose Empower CSV file");
- let formats=[],sourceChoice="empower";const sources=el("div");sources.style.cssText="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0";
- function drawSources(){sources.replaceChildren();for(const [id,name] of [["empower","Empower"],["qfx","QFX / OFX"],...formats.map(f=>[f.id,f.name]),["new","Other Bank CSV"]]){const b=button(name,()=>{if(working||draftId)return;sourceChoice=id;file.accept=id==="qfx"?".qfx,.ofx,text/plain":".csv,text/csv,text/plain,application/vnd.ms-excel";file.click();});b.disabled=working||!draftKey||!!draftId;sources.append(b);}}
+ let formats=[],sourceChoice="empower";const sources=el("div");sources.className="mfp-import-source-grid";
+ function drawSources(){sources.replaceChildren();for(const [id,name] of [["empower","Empower"],["qfx","QFX / OFX"],...formats.map(f=>[f.id,f.name]),["new","Other Bank CSV"]]){const b=button(name,()=>{if(working||draftId)return;sourceChoice=id;file.accept=id==="qfx"?".qfx,.ofx,text/plain":".csv,text/csv,text/plain,application/vnd.ms-excel";file.click();});b.className="mfp-import-source-card";const kind=id==="empower"?"empower":id==="qfx"?"qfx":id==="new"?"new":"csv";const icons={empower:'<path d="M3 3v18h18M7 14l4-4 4 3 5-7"/>',qfx:'<path d="M7 3h7l4 4v14H6V3zM14 3v5h4M9 12h6m-6 4h6"/>',csv:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M9 5v14M15 5v14M3 15h18"/>',new:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M12 8v8m-4-4h8"/>'};const icon=el("span");icon.className="mfp-import-source-icon";icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+icons[kind]+'</svg>';const label=el("span",name);label.className="mfp-import-source-name";const detail=el("span",kind==="empower"?"CSV export":kind==="qfx"?"Bank transaction file":kind==="new"?"Set up a CSV format":"Saved CSV format");detail.className="mfp-import-source-detail";b.replaceChildren(icon,label,detail);b.disabled=working||!draftKey||!!draftId;sources.append(b);}}
  const picker=el("label");picker.className="mfp-settings-action mfp-import-file-picker";const pickerText=el("span","Choose File");picker.append(pickerText,file);
  const status=el("p","Checking for an unfinished import…");status.setAttribute("role","status");
  const draftWarning=el("p");draftWarning.setAttribute("role","alert");draftWarning.hidden=true;draftWarning.style.cssText="color:#a02828;margin:4px 0;font-size:12px";
@@ -446,7 +446,7 @@ function render(host){
    draftKey=draftPrefix+info.draftBudgetId;formats=info.config.customFormats||[];drawSources();
    let draft=readDraft(draftKey);
    if(draft&&draft.id===info.lastCompletedEmpowerDraft){try{completeDraft(draftKey,draft.id);}catch(e){showDraftWarning("The previous import completed, but draft cleanup failed: "+e.message);}draft=null;}
-   if(!draft){status.textContent="Choose the Empower CSV export. No transactions are changed during preview.";return;}
+   if(!draft){status.textContent="Choose an import source. No transactions are changed during preview.";return;}
    draftId=draft.id;filename=draft.filename||"Empower CSV";raw=draft.raw;
    for(const entry of draft.manualTargets||[])manualTargets.set(...entry);
    for(const entry of draft.manualCategories||[])manualCategories.set(...entry);
