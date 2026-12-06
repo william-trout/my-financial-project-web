@@ -102,11 +102,11 @@ function categoryChoices(data){
 }
 // Legacy source-only mappings become category-only rules.
 function mappingScope(x){const t=String(x?.sourceType||"");return t.startsWith("csv:")?t.split(":").slice(0,2).join(":"):t.startsWith("ofx:")?"ofx":"";}
-function categoryMapping(m){return {...(m?.scope?{scope:String(m.scope)}:{}),account:String(m?.account??"").trim(),description:String(m?.description??"").trim(),category:String(m?.category??m?.source??"").trim(),target:String(m?.target??"").trim()};}
-function categoryMappingKey(m){const r=categoryMapping(m);return JSON.stringify([r.scope||"",norm(r.account),norm(r.description),norm(r.category)]);}
-function categoryMappingSpecificity(m){const r=categoryMapping(m);return [r.account,r.description,r.category].filter(norm).length;}
-function orderedCategoryMappings(mappings){return (mappings||[]).map(categoryMapping).filter(m=>m.target).sort((a,b)=>categoryMappingSpecificity(b)-categoryMappingSpecificity(a));}
-function matchCategoryMapping(x,ordered){const scope=mappingScope(x),account=scope.startsWith("csv:")?String(x.account).split(" ["+scope.slice(4)+"] / ").slice(1).join(" ["+scope.slice(4)+"] / "):x.account;return ordered.find(m=>(m.scope||"")===scope&&["account","description","category"].every(k=>!norm(m[k])||norm(m[k])===norm(k==="account"?account:x[k])));}
+function categoryMapping(m){return {...(m?.scope?{scope:String(m.scope)}:{}),account:String(m?.account??"").trim(),...(m?.payee!==undefined?{payee:String(m.payee??"").trim()}:{description:String(m?.description??"").trim()}),category:String(m?.category??m?.source??"").trim(),target:String(m?.target??"").trim()};}
+function categoryMappingKey(m){const r=categoryMapping(m);return JSON.stringify([r.scope||"",norm(r.account),norm(r.payee??r.description),norm(r.category)]);}
+function categoryMappingSpecificity(m){const r=categoryMapping(m);return [r.account,r.payee??r.description,r.category].filter(norm).length;}
+function orderedCategoryMappings(mappings){return (mappings||[]).map(categoryMapping).filter(m=>m.target).sort((a,b)=>categoryMappingSpecificity(b)-categoryMappingSpecificity(a)||Number(b.payee!==undefined)-Number(a.payee!==undefined));}
+function matchCategoryMapping(x,ordered){const scope=mappingScope(x),account=scope.startsWith("csv:")?String(x.account).split(" ["+scope.slice(4)+"] / ").slice(1).join(" ["+scope.slice(4)+"] / "):x.account;return ordered.find(m=>(m.scope||"")===scope&&(!norm(m.account)||norm(m.account)===norm(account))&&(!norm(m.category)||norm(m.category)===norm(x.category))&&(m.payee!==undefined?(!norm(m.payee)||norm(m.payee)===norm(x.mfpPayee)):(!norm(m.description)||norm(m.description)===norm(x.description)||norm(m.description)===norm(x.mfpPayee))));}
 function assignOrdinaryCategories(rows,accounts,choices,mappings,overrides=new Map(),history=new Map()){
  const byId=new Map(choices.map(c=>[c.id,c])),ordered=orderedCategoryMappings(mappings),accountById=new Map(accounts.map(a=>[String(a.id),a]));
  for(const x of rows){if(x.status!=="Ready"||isTransfer(x))continue;
