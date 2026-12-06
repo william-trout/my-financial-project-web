@@ -35,7 +35,7 @@ function custom(text,f,destination){
    const debit=get("debit"),credit=get("credit");if(!debit&&!credit)throw Error("Missing debit and credit");
    cents=(credit?Math.abs(core.centsValue(credit)):0)-(debit?Math.abs(core.centsValue(debit)):0);
   }else cents=core.centsValue(get("amount"))*(f.amountMode==="reverse"?-1:1);
-  return {id:String(i+1),date:date(get("date"),f.dateFormat),account:f.name+" ["+f.id+"] / "+(c.account?bankAccount:destination.name),description:get("payee"),category:get("category"),tags:"",notes:get("notes"),externalId:get("externalId"),sourceType:c.account?sourceType+":"+bankAccount:sourceType,cents};
+  return {id:String(i+1),date:date(get("date"),f.dateFormat),account:f.name+" ["+f.id+"] / "+(c.account?bankAccount:destination.name),description:get("payee"),category:get("category"),tags:"",notes:get("notes"),notesMapped:!!c.notes,externalId:get("externalId"),sourceType:c.account?sourceType+":"+bankAccount:sourceType,cents};
  }catch(e){throw Error("CSV data row "+(i+1)+": "+e.message);}});
 }
 function qfx(text){
@@ -52,10 +52,11 @@ function qfx(text){
    const t=m[1],dt=value(t,"DTPOSTED"),match=dt.match(/^(\d{4})(\d{2})(\d{2})/);
    if(!match)throw Error("Invalid OFX posted date: "+dt);
    const description=value(t,"NAME")||value(t,"MEMO"),type=value(t,"TRNTYPE");
-   rows.push({id:String(rows.length+1),date:core.dateValue(match.slice(1).join("-")),account:"QFX / "+institution+" / "+account,description,category:/^(XFER)$/i.test(type)?"Transfer":"",tags:"",notes:value(t,"MEMO"),externalId:value(t,"FITID"),sourceType,cents:core.centsValue(value(t,"TRNAMT"))});
+   rows.push({id:String(rows.length+1),date:core.dateValue(match.slice(1).join("-")),account:"QFX / "+institution+" / "+account,description,category:/^(XFER)$/i.test(type)?"Transfer":"",tags:"",notes:value(t,"MEMO"),notesMapped:/<MEMO(?:\s|>)/i.test(t),externalId:value(t,"FITID"),sourceType,cents:core.centsValue(value(t,"TRNAMT"))});
   }
  }
  if(!rows.length)throw Error("No OFX transactions found.");
+ const mapped=rows.some(row=>row.notesMapped);for(const row of rows)row.notesMapped=mapped;
  return rows;
 }
 globalThis.MFPTransactionReaders=Object.freeze({table,validFormat,custom,qfx});
