@@ -1,6 +1,6 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261204-296";
 import {createDispatcher} from "./service-contract.js?v=20261205-341";
-import "./empower-preview-core.js?v=20261205-336";
+import "./empower-preview-core.js?v=20261206-345";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
@@ -1520,7 +1520,7 @@ async function saveBudgetAssignment(month,categoryId,amount,months,baseline,prev
  return loadBudgetWindow(months);
 }
 
-async function readImportConfiguration(){if(!native)throw Error("Load a budget first.");const data=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog();const raw=no("SELECT config_json FROM mfp_import_configuration WHERE source=?",["Empower"]);const x=raw?JSON.parse(raw.config_json):{};return {draftBudgetId:no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null,lastCompletedEmpowerDraft:no("SELECT value FROM mfp_s6_settings WHERE key='empower-last-completed-draft'")?.value??null,accounts:data.accounts.filter(a=>!a.closed),categories:catalog?.categories||[],groups:catalog?.groups||[],config:{accounts:Array.isArray(x.accounts)?x.accounts:[],categoryMappings:Array.isArray(x.categoryMappings)?x.categoryMappings:[],rules:Array.isArray(x.rules)?x.rules:[],matchTransfers:x.matchTransfers!==false},_occ:occToken(revision)};}
+async function readImportConfiguration(){if(!native)throw Error("Load a budget first.");const data=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog();const raw=no("SELECT config_json FROM mfp_import_configuration WHERE source=?",["Empower"]);const x=raw?JSON.parse(raw.config_json):{};return {draftBudgetId:no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null,lastCompletedEmpowerDraft:no("SELECT value FROM mfp_s6_settings WHERE key='empower-last-completed-draft'")?.value??null,accounts:data.accounts.filter(a=>!a.closed),categories:catalog?.categories||[],groups:catalog?.groups||[],config:{accounts:Array.isArray(x.accounts)?x.accounts:[],categoryMappings:Array.isArray(x.categoryMappings)?x.categoryMappings:[],rules:Array.isArray(x.rules)?x.rules:[],matchTransfers:x.matchTransfers!==false,customFormats:Array.isArray(x.customFormats)?x.customFormats:[]},_occ:occToken(revision)};}
 async function readImportPreviewData(){
  const data=await readImportConfiguration();
  const tx=nr("SELECT t.entity_id id,t.account_id account,t.txn_date date,t.amount_milliunits amount,t.import_id,p.name payee,t.category_id,t.target_account_id,t.transfer_transaction_id,EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AS is_split,EXISTS(SELECT 1 FROM mfp_split_transfers s WHERE s.counterpart_id=t.entity_id) AS is_split_counterpart FROM transactions t LEFT JOIN payees p ON p.entity_id=t.payee_id WHERE COALESCE(t.deleted,0)=0");
@@ -1553,7 +1553,7 @@ function commitEmpowerImport(raw,selection,baseline,draftId=null){
     const id=newIds.get(r.id);
     nx("INSERT INTO transactions(entity_id,account_id,payee_id,category_id,amount_milliunits,txn_date,cleared,accepted,deleted,target_account_id,transfer_transaction_id,import_id) VALUES(?,?,?,?,?,?,'Cleared',0,0,NULL,NULL,?)",[id,accountIds.get(String(r.accountId)),payeeFor(r.description),r.categoryId?categoryIds.get(String(r.categoryId)):null,r.cents/100,r.date,r.importId]);
     if(r.pendingTransferLabel)nx("INSERT INTO mfp_invalid_categories(transaction_id,label) VALUES(?,?)",[id,r.pendingTransferLabel]);
-    if(r.importReviewNote)nx("INSERT INTO mfp_transaction_notes(transaction_id,notes) VALUES(?,?)",[id,r.importReviewNote]);
+    if(r.notes||r.importReviewNote)nx("INSERT INTO mfp_transaction_notes(transaction_id,notes) VALUES(?,?)",[id,[r.notes,r.importReviewNote].filter(Boolean).join("\n")]);
    }
    for(const r of selected){
     if(!r.transferTargetId)continue;

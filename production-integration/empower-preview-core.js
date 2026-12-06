@@ -38,7 +38,7 @@ function ruleMatches(r,x){
   &&(!norm(r.tags)||norm(r.tags)===norm(x.tags)||tags.includes(norm(r.tags)))
   &&(!norm(r.description)||norm(x.description).includes(norm(r.description)));
 }
-function sourceExclusion(x,c){return c.rules.find(r=>ruleMatches(r,x));}
+function sourceExclusion(x,c){return x.sourceType?undefined:c.rules.find(r=>ruleMatches(r,x));}
 function needsRuleReview(config){return config.rules.some(r=>legacyRule(r)||!hasRuleCondition(r));}
 function ruleReason(r){return "Rule: "+[r.account,r.description,r.category,r.tags?"Tag: "+r.tags:""].filter(Boolean).join(" / ");}
 const sourceIsTransfer=x=>/^(transfers?|credit card payments?)$/i.test(String(x.category||"").trim());
@@ -102,8 +102,8 @@ function classify(raw,data){const c=data.config,accountMap=new Map(c.accounts.ma
  if(!m)return done("Unmapped","Configure account");
  if(m.mode==="ignore"||m.mode==="balance")return done("Excluded",m.mode==="ignore"?"Account ignored":"Balance only");
  if(!a||!["all","external"].includes(m.mode))return done("Unmapped","Choose an open destination account");
- if(m.mode==="external"&&(/^(investment income|securities trades)$/i.test(x.category)||/\b(purchase into core account|redemption from core account|reinvestment)\b/i.test(x.description)))return done("Excluded","Internal investment activity");
- r.importId=fingerprint(r.accountId,x.date,x.description,x.cents);const k=key(r.accountId,x.date,x.description,x.cents);
+ if(!x.sourceType&&m.mode==="external"&&(/^(investment income|securities trades)$/i.test(x.category)||/\b(purchase into core account|redemption from core account|reinvestment)\b/i.test(x.description)))return done("Excluded","Internal investment activity");
+ r.importId=x.externalId&&x.sourceType?"bank:v1:"+JSON.stringify([r.accountId,x.sourceType,x.externalId]):fingerprint(r.accountId,x.date,x.description,x.cents);const k=x.externalId&&x.sourceType?r.importId:key(r.accountId,x.date,x.description,x.cents);
  if(seen.has(k))return done("Duplicates","Repeated row in CSV");seen.add(k);
  if(ids.has(r.importId)){claimed.add(ids.get(r.importId).id);return done("Duplicates","Stored import ID");}
  const candidates=exact.get(k)||[];if(candidates.length){const t=candidates.find(t=>!t.import_id&&!claimed.has(t.id));if(t){r.linkId=t.id;claimed.add(t.id);}return done("Duplicates","Existing account/date/payee/amount");}
@@ -137,12 +137,12 @@ function validateEmpowerPlan(core,raw,data,selection){
  if(!Array.isArray(raw)||!Array.isArray(selection)||!selection.length)throw Error("Select transactions to import.");
  const ids=new Set();
  for(const r of raw){
-  if(!r||typeof r.id!=="string"||ids.has(r.id)||typeof r.account!=="string"||typeof r.description!=="string"||typeof r.category!=="string"||typeof r.tags!=="string"||!Number.isSafeInteger(r.cents)||typeof r.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(r.date))throw Error("Invalid Empower source row.");
+  if(!r||typeof r.id!=="string"||ids.has(r.id)||typeof r.account!=="string"||typeof r.description!=="string"||typeof r.category!=="string"||typeof r.tags!=="string"||(r.sourceType!==undefined&&(typeof r.sourceType!=="string"||!r.sourceType))||(r.externalId!==undefined&&typeof r.externalId!=="string")||(r.notes!==undefined&&typeof r.notes!=="string")||!Number.isSafeInteger(r.cents)||typeof r.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(r.date))throw Error("Invalid Empower source row.");
   const date=new Date(r.date+"T00:00:00Z");
   if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==r.date)throw Error("Invalid Empower transaction date.");
   ids.add(r.id);
  }
- if(core.needsRuleReview(data.config))throw Error("Review obsolete exclusion rules before importing.");
+ if(raw.some(r=>!r.sourceType)&&core.needsRuleReview(data.config))throw Error("Review obsolete exclusion rules before importing.");
  if(core.unmatchedAccounts(raw,data).length)throw Error("Resolve all account mappings before importing.");
  const fresh=core.classify(raw,data),byId=new Map(fresh.map(r=>[r.id,r])),accounts=new Map(data.accounts.map(a=>[String(a.id),a])),choices=core.categoryChoices(data),categories=new Set(choices.map(c=>c.id)),selected=new Set(),manualTargets=new Map(),manualCategories=new Map();
  for(const s of selection){
@@ -194,5 +194,5 @@ function validateEmpowerPlan(core,raw,data,selection){
  }
  return selectedRows;
 }
- globalThis.MFPEmpowerPreviewCore=Object.freeze({UNASSIGNED_MAPPING,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
+ globalThis.MFPEmpowerPreviewCore=Object.freeze({UNASSIGNED_MAPPING,csv,dateValue,centsValue,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
 })();
