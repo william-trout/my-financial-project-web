@@ -35,7 +35,7 @@ function custom(text,f,destination){
    const debit=get("debit"),credit=get("credit");if(!debit&&!credit)throw Error("Missing debit and credit");
    cents=(credit?Math.abs(core.centsValue(credit)):0)-(debit?Math.abs(core.centsValue(debit)):0);
   }else cents=core.centsValue(get("amount"))*(f.amountMode==="reverse"?-1:1);
-  return {id:String(i+1),date:date(get("date"),f.dateFormat),account:f.name+" ["+f.id+"] / "+(c.account?bankAccount:destination.name),description:get("payee"),category:get("category"),tags:"",notes:get("notes"),externalId:get("externalId"),sourceType,cents};
+  return {id:String(i+1),date:date(get("date"),f.dateFormat),account:f.name+" ["+f.id+"] / "+(c.account?bankAccount:destination.name),description:get("payee"),category:get("category"),tags:"",notes:get("notes"),externalId:get("externalId"),sourceType:c.account?sourceType+":"+bankAccount:sourceType,cents};
  }catch(e){throw Error("CSV data row "+(i+1)+": "+e.message);}});
 }
 function qfx(text){

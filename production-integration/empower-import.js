@@ -259,12 +259,12 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
  const actions=el("div");actions.className="mfp-import-dialog-actions";actions.append(cancel,save);d.append(actions);
  d.addEventListener("keydown",e=>{if(e.defaultPrevented||e.isComposing||e.repeat)return;if(e.key==="Escape"){e.preventDefault();e.stopPropagation();requestClose();}else if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();e.stopPropagation();save.click();}});
  }).catch(e=>alert(e.message));}
-function settings(host){if(!host||host.querySelector("#empower-import-settings"))return;const s=el("section");s.id="empower-import-settings";s.className="panel";const configure=button("Configure Empower Import",()=>configUI());configure.className="mfp-settings-action";s.append(el("h3","Transaction Import Configuration"),configure);host.append(s);}
+function settings(host){if(!host||host.querySelector("#empower-import-settings"))return;const s=el("section");s.id="empower-import-settings";s.className="panel";const configure=button("Configure Empower Import",()=>configUI());configure.className="mfp-settings-action";const custom=button("Manage Custom CSV Formats",()=>manageCSVFormats());custom.className="mfp-settings-action";s.append(el("h3","Transaction Import Configuration"),configure,custom);host.append(s);}
 
 const readers=()=>window.MFPTransactionReaders;
 function csvFormatDialog(text,formats,existing=null){
  return new Promise(resolve=>{
-  const {headers}=readers().table(text),d=modal("Custom CSV Import Configuration",true),name=el("input");name.value=existing?.name||"";
+  const headers=Array.isArray(text)?text:readers().table(text).headers,d=modal("Custom CSV Import Configuration",true),name=el("input");name.value=existing?.name||"";
   const select=(items,value)=>{const s=el("select");for(const [v,l] of items)s.add(new Option(l,v));s.value=value||"";return s;};
   const old=existing?.columns||{},guess=(names)=>headers.find(h=>names.includes(norm(h)))||"";
   const cols={};const make=(k,label,suggest="")=>{const s=select([["","Not provided"],...headers.map(h=>[h,h])],old[k]??suggest);cols[k]=s;return field(label,s);};
@@ -278,7 +278,7 @@ function csvFormatDialog(text,formats,existing=null){
   const change=()=>{single.hidden=amount.value==="separate";debit.hidden=credit.hidden=amount.value!=="separate";};amount.onchange=change;change();
   const error=el("p"),save=button("Save Configuration",()=>{
    try{const n=name.value.trim();if(!n||formats.some(f=>f.id!==existing?.id&&norm(f.name)===norm(n))||["empower","qfx / ofx","other bank csv"].includes(norm(n)))throw Error("Enter a unique source name.");
-    const f={id:existing?.id||crypto.randomUUID(),name:n,amountMode:amount.value,dateFormat:df.value,columns:Object.fromEntries(Object.entries(cols).map(([k,s])=>[k,s.value])),lastAccount:existing?.lastAccount||""};
+    const f={id:existing?.id||crypto.randomUUID(),name:n,amountMode:amount.value,dateFormat:df.value,columns:Object.fromEntries(Object.entries(cols).map(([k,s])=>[k,s.value])),headers:[...headers],lastAccount:existing?.lastAccount||""};
     readers().validFormat(f);resolve(f);d.close();
    }catch(e){error.textContent=e.message;}
   });save.className="editor-primary";
@@ -286,6 +286,30 @@ function csvFormatDialog(text,formats,existing=null){
   d.addEventListener("close",()=>resolve(null),{once:true});
  });
 }
+
+async function manageCSVFormats(){
+ try{
+  const initial=await api().readImportConfiguration(),formats=initial.config.customFormats||[],d=modal("Manage Custom CSV Formats"),body=el("div"),status=el("p");d.append(body,status,button("Close",()=>d.close()));
+  function render(){body.replaceChildren();if(!formats.length)body.append(el("p","No custom CSV formats saved."));
+   for(const format of formats){const line=el("div");line.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0";line.append(el("strong",format.name));
+    const edit=button("Edit",async()=>{try{const headers=format.headers;if(!Array.isArray(headers)||!headers.length)throw Error("Choose a new sample CSV to update this format.");const updated=await csvFormatDialog(headers,formats,format);if(updated)await persist(format,updated);}catch(e){status.textContent=e.message;}});
+    const input=el("input");input.type="file";input.accept=".csv,text/csv,text/plain";input.hidden=true;input.onchange=async()=>{try{const file=input.files?.[0];if(file){const updated=await csvFormatDialog(await file.text(),formats,format);if(updated)await persist(format,updated);}}catch(e){status.textContent=e.message;}finally{input.value="";}};
+    const sample=button("New sample",()=>input.click()),remove=button("Delete",async()=>{if(!confirm("Delete the saved format "+format.name+"? Existing transactions will not be changed."))return;try{await persist(format,null);}catch(e){status.textContent=e.message;}});
+    line.append(edit,sample,remove,input);body.append(line);
+   }
+  }
+  async function persist(old,updated){
+   const current=await api().readImportConfiguration(),list=current.config.customFormats||[],stored=list.find(x=>x.id===old.id);
+   if(JSON.stringify(stored)!==JSON.stringify(old))throw Error("Format changed; close and reopen this screen.");
+   const next=updated?list.map(x=>x.id===old.id?updated:x):list.filter(x=>x.id!==old.id);
+   const mappings=new Map(current.config.accounts.map(x=>[x.source,x]));
+   if(updated&&updated.name!==old.name){const prefix=old.name+" ["+old.id+"] / ",replacement=updated.name+" ["+old.id+"] / ";for(const m of current.config.accounts)if(m.source.startsWith(prefix)){const source=replacement+m.source.slice(prefix.length);mappings.set(source,{...m,source});}}
+   await api().saveImportConfiguration({...current.config,customFormats:next,accounts:[...mappings.values()]},current._occ);formats.splice(0,formats.length,...next);render();status.textContent="Saved.";
+  }
+  render();
+ }catch(e){alert(e.message);}
+}
+
 function destinationDialog(accounts,format){
  return new Promise(resolve=>{const d=modal("Choose destination account"),s=options([["","Choose account"],...window.MFPDropdown.accountItems(accounts)],accounts.some(a=>String(a.id)===format.lastAccount)?format.lastAccount:"","Destination account");
  const go=button("Continue",()=>{const a=accounts.find(a=>String(a.id)===s.value);if(a){resolve(a);d.close();}});d.append(field("Import all transactions into",s),button("Cancel",()=>d.close()),go);d.addEventListener("close",()=>resolve(null),{once:true});});
@@ -448,7 +472,7 @@ function render(host){
   e.preventDefault();if(!e.repeat&&!working&&!control.disabled)control.click();return true;
  }
  const ruleCol={headerName:"",colId:"excludeRule",width:38,minWidth:38,maxWidth:38,sortable:false,filter:false,resizable:false,suppressKeyboardEvent:p=>activatePreviewControl(p,"button"),cellRenderer:p=>{
-  const x=p.data,b=button("",()=>{if(working||document.querySelector("dialog[open]"))return;
+  const x=p.data;if(x.sourceType)return "";const b=button("",()=>{if(working||document.querySelector("dialog[open]"))return;
     capturePosition();
     const index=p.node.rowIndex,focused=p.api.getFocusedCell();
     position={...position,rowId:x.id,rowIndex:index,column:focused?.rowIndex===index?focused.column.getColId():"excludeRule"};
@@ -540,7 +564,7 @@ function render(host){
  }};
 
  layoutReady=false;
- function initialLayout(api){let saved=null;try{saved=JSON.parse(localStorage.getItem(layoutKey)||"null");}catch{}const state=Array.isArray(saved)?saved.filter(c=>c&&typeof c.colId==="string"&&Number.isFinite(c.width)&&c.width>0&&api.getColumn(c.colId)).map(c=>{const column=api.getColumn(c.colId),def=column.getColDef();return {colId:c.colId,width:boundedWidth(column,c.width)};}):[];if(state.length){if(!state.some(c=>c.colId==="transferPreview")){const i=state.findIndex(c=>c.colId==="categoryMappingRule");state.splice(i<0?state.length:i,0,{colId:"transferPreview",width:215,hide:false});}else{const category=state.find(c=>c.colId==="transferPreview");category.hide=false;if(category.width<140)category.width=215;}if(!state.some(c=>c.colId==="categoryMappingRule")){const i=state.findIndex(c=>c.colId==="transferPreview");state.splice(i<0?state.length:i+1,0,{colId:"categoryMappingRule",width:38});}api.applyColumnState({state,applyOrder:true});}else defaultLayout(api);api.setColumnsVisible?.(["transferPreview"],true);layoutReady=true;saveLayout(api);}
+ function initialLayout(api){let saved=null;try{saved=JSON.parse(localStorage.getItem(layoutKey)||"null");}catch{}const state=Array.isArray(saved)?saved.filter(c=>c&&typeof c.colId==="string"&&Number.isFinite(c.width)&&c.width>0&&api.getColumn(c.colId)).map(c=>{const column=api.getColumn(c.colId),def=column.getColDef();return {colId:c.colId,width:boundedWidth(column,c.width)};}):[];if(state.length){if(!state.some(c=>c.colId==="transferPreview")){const i=state.findIndex(c=>c.colId==="categoryMappingRule");state.splice(i<0?state.length:i,0,{colId:"transferPreview",width:215,hide:false});}else{const category=state.find(c=>c.colId==="transferPreview");category.hide=false;if(category.width<140)category.width=215;}if(!state.some(c=>c.colId==="categoryMappingRule")){const i=state.findIndex(c=>c.colId==="transferPreview");state.splice(i<0?state.length:i+1,0,{colId:"categoryMappingRule",width:38});}api.applyColumnState({state,applyOrder:true});}else defaultLayout(api);api.setColumnsVisible?.(["transferPreview"],true);api.setColumnsVisible?.(["tags","excludeRule"],raw.some(x=>!x.sourceType));layoutReady=true;saveLayout(api);}
  grid=window.agGrid.createGrid(gridHost,{theme:"legacy",rowData:data,isExternalFilterPresent:()=>view==="Needs category",doesExternalFilterPass:p=>needsCategory(p.data),suppressColumnVirtualisation:true,enableCellTextSelection:true,ensureDomOrder:true,onCellFocused:p=>{if(p.column?.getColDef()?.resizable!==false&&p.column)activeColumnId=p.column.getColId();updateResizeButtons();queuePosition();if(restoringGrid||p.column?.getColId()!=="transferPreview"||p.rowIndex==null)return;const active=document.activeElement;if(!active?.matches?.(".ag-cell")||!gridHost.contains(active))return;active.querySelector("input[role=combobox]")?.focus({preventScroll:true});},getRowId:p=>p.data.id,getRowClass:p=>p.data.status==="Excluded"?"mfp-preview-excluded":p.data.status==="Duplicates"?"mfp-preview-duplicate":undefined,defaultColDef:{sortable:true,filter:true,resizable:true},columnDefs:[ruleCol,{headerName:"✓",colId:"include",width:48,minWidth:48,maxWidth:48,resizable:false,sortable:false,filter:false,suppressKeyboardEvent:p=>activatePreviewControl(p,"input[type=checkbox]"),cellRenderer:p=>{const c=el("input");c.type="checkbox";const ready=p.data.status==="Ready";c.disabled=!ready;c.checked=ready&&selected.has(p.data.id);c.setAttribute("aria-label",ready?"Include transaction":p.data.status==="Excluded"?"Excluded — skipped":"Duplicate — skipped");c.onchange=()=>{if(!ready)return;if(c.checked)selected.add(p.data.id);else selected.delete(p.data.id);selectionSnapshot=[...selected];refreshTransfers();};return c;}},col("date","Date",105),col("target","MFP Account",145),col("description","Description",200),{...col("cents","Amount",100),valueFormatter:p=>(p.value/100).toFixed(2)},col("category","Source Category",150),col("reviewReason","Review / reason",220),transferCol,mappingCol,col("account","Source Account",155),col("tags","Tags",125)],rowHeight:32,headerHeight:32,onFirstDataRendered:p=>{initialLayout(p.api);const a=p.api,saved=position;if(filterState)a.setFilterModel(filterState);if(sortState?.length)a.applyColumnState({state:sortState,defaultState:{sort:null},applyOrder:false});requestAnimationFrame(()=>requestAnimationFrame(()=>{if(disposed||grid!==a)return;if(restorePosition&&saved)restoreGridFocus(a,saved);restorePosition=false;restoringGrid=false;queuePosition();}));},onBodyScrollEnd:queuePosition,onFilterChanged:queuePosition,onSortChanged:queuePosition,onColumnResized:p=>{if(layoutReady&&p.finished)saveLayout(p.api);updateResizeButtons();},onColumnMoved:p=>{if(layoutReady&&p.finished!==false)saveLayout(p.api);}});update();}
   function transferReviewCount(){const byId=new Map(accounts.map(a=>[String(a.id),a]));return preview.filter(x=>selected.has(x.id)&&isTransfer(x)&&(!x.transferTargetId||!x.transferPairId||!selected.has(x.transferPairId)||Boolean(byId.get(String(x.accountId))?.onBudget??byId.get(String(x.accountId))?.on_budget)!==Boolean(byId.get(String(x.transferTargetId))?.onBudget??byId.get(String(x.transferTargetId))?.on_budget))).length;}
  async function commitSelected(){
