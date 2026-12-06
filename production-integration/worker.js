@@ -1,5 +1,5 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261204-296";
-import {createDispatcher} from "./service-contract.js?v=20261205-319";
+import {createDispatcher} from "./service-contract.js?v=20261205-341";
 import "./empower-preview-core.js?v=20261205-336";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
@@ -877,6 +877,39 @@ function moveSelectedTransactions(ids,destination,baseline){
  }
  },"Move "+ids.length+" transaction(s) to "+destination,null,null,false,{kind:"transaction",baseline,ids,accountNames:[destination]});
 }
+
+// Reconciliation amounts are integer cents throughout. Read the source ledger,
+// not the cached account balance, and include outstanding historical entries.
+function reconciliationCents(amount){const cents=Math.round(Number(amount)*100);if(!Number.isSafeInteger(cents))throw Error("Invalid transaction amount.");return cents;}
+function reconciliationDate(value){if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(value))throw Error("Enter a valid reconciliation date.");const d=new Date(value+"T00:00:00Z");if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==value)throw Error("Enter a valid reconciliation date.");return value;}
+function loadReconciliation(accountId){
+ if(!native)throw Error("Open a budget first.");
+ const account=no("SELECT a.entity_id AS id,a.name,a.account_type AS type FROM accounts a WHERE a.entity_id=? AND COALESCE(a.deleted,0)=0 AND COALESCE(a.hidden,0)=0 AND NOT EXISTS(SELECT 1 FROM mfp_closed_accounts c WHERE c.account_id=a.entity_id)",[accountId]);
+ if(!account)throw Error("Choose an open account.");
+ const raw=nr("SELECT t.entity_id AS id,t.txn_date AS date,t.amount_milliunits AS amount,COALESCE(t.cleared,'') AS bank,p.name AS payee,CASE WHEN t.target_account_id IS NOT NULL AND t.target_account_id<>'' THEN 'Transfer : '||COALESCE(dest.name,'Unknown account') ELSE COALESCE(g.name||' → ','')||COALESCE(c.name,'') END AS category,t.accepted FROM transactions t LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=t.category_id LEFT JOIN category_groups g ON g.entity_id=c.group_id LEFT JOIN accounts dest ON dest.entity_id=t.target_account_id WHERE t.account_id=? AND COALESCE(t.deleted,0)=0 ORDER BY t.txn_date,t.entity_id",[account.id]);
+ let previousCents=0,lastDate=null,ledgerCents=0;const rows=[];
+ for(const t of raw){const cents=reconciliationCents(t.amount),bank=String(t.bank).toLowerCase();ledgerCents+=cents;if(bank==="reconciled"){previousCents+=cents;if(t.date&&(!lastDate||t.date>lastDate))lastDate=t.date;}else rows.push({id:t.id,date:t.date||"",cents,payee:t.payee||"",category:t.category||"",cleared:bank==="cleared",approved:Number(t.accepted)===1});}
+ return {account,previousCents,lastDate,ledgerCents,rows,_occ:{...occToken(revision),checkoutId:no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null}};
+}
+function reconciliationPlan(data,date,bankCents,clearedIds){
+ reconciliationDate(date);
+ if(data.lastDate&&date<data.lastDate)throw Error("The reconciliation date precedes the last reconciled transaction.");
+ if(!Number.isSafeInteger(bankCents)||!Array.isArray(clearedIds)||new Set(clearedIds.map(String)).size!==clearedIds.length)throw Error("Invalid reconciliation balance or selections.");
+ const eligible=data.rows.filter(t=>t.date&&t.date<=date),byId=new Map(eligible.map(t=>[String(t.id),t])),selected=new Set(clearedIds.map(String));
+ if(!selected.size)throw Error("Mark at least one eligible transaction cleared.");
+ let calculated=data.previousCents;
+ for(const id of selected){const t=byId.get(id);if(!t)throw Error("A selected transaction is no longer eligible. Refresh and review.");calculated+=t.cents;}
+ if(!Number.isSafeInteger(calculated)||calculated!==bankCents)throw Error("The cleared balance must exactly match the bank balance.");
+ return {reconcile:eligible.filter(t=>selected.has(String(t.id))),unclear:eligible.filter(t=>t.cleared&&!selected.has(String(t.id)))};
+}
+function finishReconciliation(accountId,date,bankCents,clearedIds,baseline){
+ const data=loadReconciliation(accountId);
+ if(!baseline||baseline.revision!==revision||baseline.checkoutId!==data._occ.checkoutId)throw conflict();
+ const plan=reconciliationPlan(data,date,bankCents,clearedIds);
+ const result=commitWorkingCopy(()=>{for(const t of plan.reconcile)nx("UPDATE transactions SET cleared='Reconciled' WHERE entity_id=?",[t.id]);for(const t of plan.unclear)nx("UPDATE transactions SET cleared='Uncleared' WHERE entity_id=?",[t.id]);},"Reconcile "+data.account.name+" through "+date+" · "+(bankCents/100).toFixed(2),null,null,false,{kind:"transaction",baseline,ids:[...plan.reconcile,...plan.unclear].map(t=>t.id)});
+ return {...result,reconciled:plan.reconcile.length,uncleared:plan.unclear.length};
+}
+
 function setSelectedTransactionStatus(ids,field,value,baseline){
  if(!Array.isArray(ids)||!ids.length)throw Error("Select at least one transaction.");
  const bank={uncleared:"Uncleared",cleared:"Cleared",reconciled:"Reconciled"};
@@ -1589,7 +1622,7 @@ async function prepareBudgetFile(bytes){
   try{candidate?.close();}finally{({native,adapter,revision,auditTables,invalidActivityCache}=saved);for(const path of [check,stage])if(pool.getFileNames().includes(path))pool.unlink(path);}
  }
 }
-const operations={prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+const operations={loadReconciliation,finishReconciliation,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);

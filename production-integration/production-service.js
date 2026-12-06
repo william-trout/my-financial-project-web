@@ -1,11 +1,11 @@
-import {DatabaseClient} from "./client.js?v=20261205-329";
+import {DatabaseClient} from "./client.js?v=20261205-341";
 import {LocalCheckout} from "./checkout.js?v=20261205-329";
 import {AutoSync} from "./auto-sync.js?v=20261204-301";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261205-329";
 import {backupSettings} from "./backup-settings.js?v=20261205-329";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261205-338&slot=checkout",import.meta.url).href);
+const client=new DatabaseClient(new URL("./worker.js?v=20261205-341&slot=checkout",import.meta.url).href);
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionAttempted=false,permissionBusy=false,loadMessage="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
@@ -151,9 +151,10 @@ export function installPanel(){
  $("integration-copy-log").onclick=action(()=>navigator.clipboard.writeText("MFP integration v329\n"+logs.join("\n")));
  render();
 }
-const reads=["prepareBudgetFile","readImportConfiguration","readImportPreviewData","loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];
+const reads=["loadReconciliation","prepareBudgetFile","readImportConfiguration","readImportPreviewData","loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];
 export const api=Object.freeze({
  initializeStorage,
+ finishReconciliation:(...args)=>write("finishReconciliation",args,{refresh:false}),
  ...Object.fromEntries(reads.map(n=>[n,(...args)=>read(n,...args)])),
  ordinaryTransaction:(next,old,remove,baseline)=>remove?write("deleteSelectedTransactions",[[old.id],baseline]):write("ordinaryTransaction",[next,old,false,baseline]),
  ...Object.fromEntries(["deleteSelectedTransactions","changeSelectedTransactionCategory","moveSelectedTransactions","setSelectedTransactionStatus"].map(n=>[n,(...args)=>write(n,args)])),
