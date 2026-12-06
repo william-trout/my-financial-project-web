@@ -40,7 +40,7 @@ async function init(){
  progress("Initialize private migration OPFS pool");pool=await sqlite.installOpfsSAHPoolVfs({name:"mfp-opfs-production-integration-v1",directory:".mfp-opfs-production-integration-v1",initialCapacity:6,clearOnInit:false,preserveOnInitFailure:true});
 }
 
-const TRACKED=["transactions","transaction_splits","mfp_split_transfers","payees","mfp_transaction_notes","mfp_invalid_categories","monthly_budgets","monthly_allocations","categories","category_groups","mfp_category_order","accounts","mfp_closed_accounts","mfp_s6_account_order","mfp_import_configuration"];
+const TRACKED=["transactions","transaction_splits","mfp_split_transfers","payees","mfp_transaction_notes","mfp_invalid_categories","monthly_budgets","monthly_allocations","categories","category_groups","mfp_category_order","accounts","mfp_closed_accounts","mfp_s6_account_order","mfp_import_configuration","mfp_s6_reconciliation_statement"];
 const qi=n=>'"'+String(n).replaceAll('"','""')+'"';
 const qs=n=>"'"+String(n).replaceAll("'","''")+"'";
 function nx(sql,bind=[]){return native.exec(execOptions(sql,bind));}
@@ -85,7 +85,7 @@ function encoded(side,col){
 }
 function snapshotExpr(side,cols){return "json_array("+[encoded(side,"rowid"),...cols.map(c=>encoded(side,c))].join(",")+")";}
 function installAudit(){
- tx(()=>{nx("CREATE TABLE IF NOT EXISTS mfp_category_order (entity_id TEXT PRIMARY KEY,position INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS mfp_closed_accounts (account_id TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS mfp_s6_account_order (account_id PRIMARY KEY,position INTEGER NOT NULL)");if(!nr("PRAGMA table_info(accounts)").some(c=>["note","notes","memo"].includes(c.name)))nx("ALTER TABLE accounts ADD COLUMN note TEXT");});
+ tx(()=>{nx("CREATE TABLE IF NOT EXISTS mfp_category_order (entity_id TEXT PRIMARY KEY,position INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS mfp_closed_accounts (account_id TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS mfp_s6_account_order (account_id PRIMARY KEY,position INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS mfp_s6_reconciliation_statement (account_id TEXT PRIMARY KEY,statement_date TEXT NOT NULL,statement_cents INTEGER NOT NULL)");if(!nr("PRAGMA table_info(accounts)").some(c=>["note","notes","memo"].includes(c.name)))nx("ALTER TABLE accounts ADD COLUMN note TEXT");});
  auditTables=new Map();
  nx("CREATE TEMP TABLE IF NOT EXISTS mfp_s6_capture(seq INTEGER PRIMARY KEY,table_name TEXT NOT NULL,old_json TEXT,new_json TEXT); CREATE TEMP TABLE IF NOT EXISTS mfp_s6_recording(onoff INTEGER NOT NULL); DELETE FROM mfp_s6_recording; INSERT INTO mfp_s6_recording VALUES(0);");
  for(const table of TRACKED){
@@ -889,14 +889,16 @@ function loadReconciliation(accountId){
  const raw=nr("SELECT t.entity_id AS id,t.txn_date AS date,t.amount_milliunits AS amount,COALESCE(t.cleared,'') AS bank,p.name AS payee,CASE WHEN t.target_account_id IS NOT NULL AND t.target_account_id<>'' THEN 'Transfer : '||COALESCE(dest.name,'Unknown account') ELSE COALESCE(g.name||' → ','')||COALESCE(c.name,'') END AS category,t.accepted FROM transactions t LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=t.category_id LEFT JOIN category_groups g ON g.entity_id=c.group_id LEFT JOIN accounts dest ON dest.entity_id=t.target_account_id WHERE t.account_id=? AND COALESCE(t.deleted,0)=0 ORDER BY t.txn_date,t.entity_id",[account.id]);
  let previousCents=0,lastDate=null,ledgerCents=0;const rows=[];
  for(const t of raw){const cents=reconciliationCents(t.amount),bank=String(t.bank).trim().toLowerCase(),date=String(t.date||"").trim().slice(0,10);ledgerCents+=cents;if(bank==="reconciled"){previousCents+=cents;if(date&&(!lastDate||date>lastDate))lastDate=date;}else rows.push({id:t.id,date,cents,payee:t.payee||"",category:t.category||"",cleared:bank==="cleared",approved:Number(t.accepted)===1});}
- return {account,previousCents,lastDate,ledgerCents,rows,_occ:{...occToken(revision),checkoutId:no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null}};
+ const statement=no("SELECT statement_date AS date,statement_cents AS cents FROM mfp_s6_reconciliation_statement WHERE account_id=?",[account.id]);
+ return {account,previousCents,lastDate,lastStatementDate:statement?.date??null,lastStatementCents:statement?.cents??null,ledgerCents,rows,_occ:{...occToken(revision),checkoutId:no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null}};
 }
 function reconciliationPlan(data,date,bankCents,clearedIds){
  reconciliationDate(date);
  if(data.lastDate&&date<data.lastDate)throw Error("The reconciliation date precedes the last reconciled transaction.");
+ if(data.lastStatementDate&&date<data.lastStatementDate)throw Error("The reconciliation date precedes the last completed statement.");
  if(!Number.isSafeInteger(bankCents)||!Array.isArray(clearedIds)||new Set(clearedIds.map(String)).size!==clearedIds.length)throw Error("Invalid reconciliation balance or selections.");
  const eligible=data.rows.filter(t=>t.date&&t.date<=date),byId=new Map(eligible.map(t=>[String(t.id),t])),selected=new Set(clearedIds.map(String));
- if(!selected.size)throw Error("Mark at least one eligible transaction cleared.");
+ if(!selected.size&&data.lastStatementDate&&date<=data.lastStatementDate)throw Error("Choose a later statement date or mark at least one eligible transaction cleared.");
  let calculated=data.previousCents;
  for(const id of selected){const t=byId.get(id);if(!t)throw Error("A selected transaction is no longer eligible. Refresh and review.");calculated+=t.cents;}
  if(!Number.isSafeInteger(calculated)||calculated!==bankCents)throw Error("The cleared balance must exactly match the bank balance.");
@@ -906,7 +908,7 @@ function finishReconciliation(accountId,date,bankCents,clearedIds,baseline){
  const data=loadReconciliation(accountId);
  if(!baseline||baseline.revision!==revision||baseline.checkoutId!==data._occ.checkoutId)throw conflict();
  const plan=reconciliationPlan(data,date,bankCents,clearedIds);
- const result=commitWorkingCopy(()=>{for(const t of plan.reconcile)nx("UPDATE transactions SET cleared='Reconciled' WHERE entity_id=?",[t.id]);for(const t of plan.unclear)nx("UPDATE transactions SET cleared='Uncleared' WHERE entity_id=?",[t.id]);},"Reconcile "+data.account.name+" through "+date+" · "+(bankCents/100).toFixed(2),null,null,false,{kind:"transaction",baseline,ids:[...plan.reconcile,...plan.unclear].map(t=>t.id)});
+ const result=commitWorkingCopy(()=>{for(const t of plan.reconcile)nx("UPDATE transactions SET cleared='Reconciled' WHERE entity_id=?",[t.id]);for(const t of plan.unclear)nx("UPDATE transactions SET cleared='Uncleared' WHERE entity_id=?",[t.id]);nx("INSERT INTO mfp_s6_reconciliation_statement(account_id,statement_date,statement_cents) VALUES(?,?,?) ON CONFLICT(account_id) DO UPDATE SET statement_date=excluded.statement_date,statement_cents=excluded.statement_cents",[String(data.account.id),date,bankCents]);},"Reconcile "+data.account.name+" through "+date+" · "+(bankCents/100).toFixed(2),null,null,false,{kind:"transaction",baseline,ids:[...plan.reconcile,...plan.unclear].map(t=>t.id)});
  return {...result,reconciled:plan.reconcile.length,uncleared:plan.unclear.length};
 }
 
