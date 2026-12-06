@@ -24,8 +24,8 @@ function parse(text){const r=csv(text);if(!r.length)throw Error("Empty CSV");con
 function unmatchedAccounts(raw,data){
  const names=[...new Set(raw.filter(x=>!sourceExclusion(x,data.config)).map(x=>x.account))].sort((a,b)=>a.localeCompare(b));
  const mappings=new Map(data.config.accounts.map(x=>[x.source,x]));
- const destinations=new Set(data.accounts.map(x=>String(x.id)));
- return names.filter(name=>{const m=mappings.get(name);return !m||(!["ignore","balance"].includes(m.mode)&&(!["all","external"].includes(m.mode)||!destinations.has(String(m.target))));});
+ const destinations=new Set(data.accounts.map(x=>String(x.id))),bankNames=new Set(raw.filter(x=>x.sourceType).map(x=>x.account));
+ return names.filter(name=>{const m=mappings.get(name);return !m||(bankNames.has(name)&&(!["all","external"].includes(m.mode)||!destinations.has(String(m.target))))||(!["ignore","balance"].includes(m.mode)&&(!["all","external"].includes(m.mode)||!destinations.has(String(m.target))));});
 }
 // Older rules with non-CSV conditions need explicit review; never silently broaden them.
 function legacyRule(r){return !!r.accountId||!!norm(r.accountType);}
@@ -78,17 +78,18 @@ function categoryChoices(data){
  return [...income,...ordinary];
 }
 // Legacy source-only mappings become category-only rules.
-function categoryMapping(m){return {account:String(m?.account??"").trim(),description:String(m?.description??"").trim(),category:String(m?.category??m?.source??"").trim(),target:String(m?.target??"").trim()};}
-function categoryMappingKey(m){const r=categoryMapping(m);return JSON.stringify([norm(r.account),norm(r.description),norm(r.category)]);}
+function mappingScope(x){const t=String(x?.sourceType||"");return t.startsWith("csv:")?t.split(":").slice(0,2).join(":"):t.startsWith("ofx:")?"ofx":"";}
+function categoryMapping(m){return {...(m?.scope?{scope:String(m.scope)}:{}),account:String(m?.account??"").trim(),description:String(m?.description??"").trim(),category:String(m?.category??m?.source??"").trim(),target:String(m?.target??"").trim()};}
+function categoryMappingKey(m){const r=categoryMapping(m);return JSON.stringify([r.scope||"",norm(r.account),norm(r.description),norm(r.category)]);}
 function categoryMappingSpecificity(m){const r=categoryMapping(m);return [r.account,r.description,r.category].filter(norm).length;}
 function orderedCategoryMappings(mappings){return (mappings||[]).map(categoryMapping).filter(m=>m.target).sort((a,b)=>categoryMappingSpecificity(b)-categoryMappingSpecificity(a));}
-function matchCategoryMapping(x,ordered){return ordered.find(m=>["account","description","category"].every(k=>!norm(m[k])||norm(m[k])===norm(x[k])));}
+function matchCategoryMapping(x,ordered){const scope=mappingScope(x),account=scope.startsWith("csv:")?String(x.account).split(" ["+scope.slice(4)+"] / ").slice(1).join(" ["+scope.slice(4)+"] / "):x.account;return ordered.find(m=>(m.scope||"")===scope&&["account","description","category"].every(k=>!norm(m[k])||norm(m[k])===norm(k==="account"?account:x[k])));}
 function assignOrdinaryCategories(rows,accounts,choices,mappings,overrides=new Map(),history=new Map()){
  const byId=new Map(choices.map(c=>[c.id,c])),ordered=orderedCategoryMappings(mappings),accountById=new Map(accounts.map(a=>[String(a.id),a]));
  for(const x of rows){if(x.status!=="Ready"||isTransfer(x))continue;
   const manual=overrides.get(x.id),explicit=manual&&manual.accountId===String(x.accountId)&&manual.source===norm(x.category),historical=history.get(norm(x.description))?.find(t=>t.date<=x.date&&t.sign===Math.sign(x.cents)),mapped=matchCategoryMapping(x,ordered),target=explicit?manual.categoryId:mapped?mapped.target:historical?.id;
   const category=byId.get(target);x.mappedUnassigned=target===UNASSIGNED_MAPPING;x.categoryId=category?.id??null;x.transferPreview=x.mappedUnassigned?"Unassigned":category?.label||"";
-  const base=String(x.reason||"").split("; ").filter(n=>n&&n!=="Needs category");x.categorySource=explicit?"Manual":mapped?"Empower mapping ("+categoryMappingSpecificity(mapped)+" fields)":historical?"Payee history":"";if((category||x.mappedUnassigned)&&x.categorySource)base.push(x.categorySource+(x.mappedUnassigned?" — deliberately unassigned":""));
+  const base=String(x.reason||"").split("; ").filter(n=>n&&n!=="Needs category");x.categorySource=explicit?"Manual":mapped?(x.sourceType?"Source mapping (":"Empower mapping (")+categoryMappingSpecificity(mapped)+" fields)":historical?"Payee history":"";if((category||x.mappedUnassigned)&&x.categorySource)base.push(x.categorySource+(x.mappedUnassigned?" — deliberately unassigned":""));
   const a=accountById.get(String(x.accountId));if(!category&&!x.mappedUnassigned&&(a?.onBudget??a?.on_budget))base.push("Needs category");
   x.reviewReason=base.join("; ");
  }
@@ -100,7 +101,7 @@ function classify(raw,data){const c=data.config,accountMap=new Map(c.accounts.ma
  const m=accountMap.get(x.account),a=accounts.get(String(m?.target));if(a){r.accountId=String(a.id);r.target=a.name;}
  const sourceRule=sourceExclusion(x,c);if(sourceRule)return done("Excluded",ruleReason(sourceRule));
  if(!m)return done("Unmapped","Configure account");
- if(m.mode==="ignore"||m.mode==="balance")return done("Excluded",m.mode==="ignore"?"Account ignored":"Balance only");
+ if(m.mode==="ignore"||m.mode==="balance")return x.sourceType?done("Unmapped","Choose an open destination account"):done("Excluded",m.mode==="ignore"?"Account ignored":"Balance only");
  if(!a||!["all","external"].includes(m.mode))return done("Unmapped","Choose an open destination account");
  if(!x.sourceType&&m.mode==="external"&&(/^(investment income|securities trades)$/i.test(x.category)||/\b(purchase into core account|redemption from core account|reinvestment)\b/i.test(x.description)))return done("Excluded","Internal investment activity");
  r.importId=x.externalId&&x.sourceType?"bank:v1:"+JSON.stringify([r.accountId,x.sourceType,x.externalId]):fingerprint(r.accountId,x.date,x.description,x.cents);const k=x.externalId&&x.sourceType?r.importId:key(r.accountId,x.date,x.description,x.cents);
@@ -194,5 +195,5 @@ function validateEmpowerPlan(core,raw,data,selection){
  }
  return selectedRows;
 }
- globalThis.MFPEmpowerPreviewCore=Object.freeze({UNASSIGNED_MAPPING,csv,dateValue,centsValue,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
+ globalThis.MFPEmpowerPreviewCore=Object.freeze({UNASSIGNED_MAPPING,mappingScope,csv,dateValue,centsValue,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
 })();
