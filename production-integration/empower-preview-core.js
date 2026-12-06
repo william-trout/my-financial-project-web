@@ -57,6 +57,7 @@ function applyCategoryOverrides(rows,manualTargets,manualCategories,mappings=[])
 function categorySelection(x){return x.mappedUnassigned?UNASSIGNED_MAPPING:isTransfer(x)?(x.transferTargetId?"transfer:"+x.transferTargetId:""):String(x.categoryId??"");}
 // Match existing payee names exactly (case-insensitive, outer spaces ignored).
 const payeeKey=name=>String(name??"").trim().toLowerCase();
+const blankPayee=name=>!String(name??"").trim();
 function payeeIndex(payees=[]){const result=new Map();for(const item of payees){const name=String(typeof item==="string"?item:item.name??"").trim(),key=payeeKey(name);if(key&&!result.has(key))result.set(key,name);}return result;}
 function proposedPayee(description,index){
  const original=String(description??""),star=original.search(/[*#]/);
@@ -174,6 +175,7 @@ function validateEmpowerPlan(core,raw,data,selection){
   selected.add(s.id);
   if(s.mfpPayee!==undefined){if(typeof s.mfpPayee!=="string")throw Error("Invalid imported payee.");r.mfpPayee=existingPayeeIndex.get(payeeKey(s.mfpPayee))??s.mfpPayee.trim();}
   if(s.mfpNotes!==undefined){if(typeof s.mfpNotes!=="string")throw Error("Invalid imported notes.");r.mfpNotes=importNotes(r.description,s.mfpNotes,hasMappedNotes(r,data.config));}
+  if(blankPayee(r.mfpPayee))throw Error("Import stopped: blank MFP Payee for transaction "+r.date+" ("+r.description+"). No transactions were imported.");
   if(s.transferMode===true||(s.transferMode===undefined&&core.isTransfer(r))){
    if(s.categoryId)throw Error("A transfer cannot also use an ordinary category in this build.");
    if(s.transferTargetId){const target=String(s.transferTargetId);if(!accounts.has(target)||target===String(r.accountId))throw Error("Invalid transfer destination.");manualTargets.set(r.id,{sourceId:String(r.accountId),targetId:target});}
@@ -219,5 +221,5 @@ function validateEmpowerPlan(core,raw,data,selection){
  }
  return selectedRows;
 }
- globalThis.MFPEmpowerPreviewCore=Object.freeze({UNASSIGNED_MAPPING,mappingScope,payeeKey,payeeIndex,proposedPayee,hasMappedNotes,importNotes,applyPayeeNotes,csv,dateValue,centsValue,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
+ globalThis.MFPEmpowerPreviewCore=Object.freeze({UNASSIGNED_MAPPING,mappingScope,payeeKey,blankPayee,payeeIndex,proposedPayee,hasMappedNotes,importNotes,applyPayeeNotes,csv,dateValue,centsValue,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
 })();
