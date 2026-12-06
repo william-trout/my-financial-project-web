@@ -1,0 +1,336 @@
+:root{font-family:system-ui,-apple-system,Arial,sans-serif;color:#183247;background:#f3f6fa}
+*{box-sizing:border-box}body{margin:0}header{background:#173a59;color:white;padding:20px 18px;display:flex;align-items:center;justify-content:space-between}
+h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}h2{font-size:1.25rem;margin:0 0 8px}p{color:#526778;line-height:1.5}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:20px}
+.tile{border:1px solid #d9e3eb;background:white;border-radius:14px;padding:20px 12px;min-height:140px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;text-align:center;color:#173a59;cursor:pointer;box-shadow:0 2px 6px #1d35420d}
+.tile:focus-visible,.back:focus-visible{outline:3px solid #2376b9;outline-offset:2px}
+.symbol{font-size:1.8rem}.tile strong{font-size:1.03rem}.tile small{font-size:.8rem;color:#617487}
+.panel{background:white;border:1px solid #d9e3eb;border-radius:14px;padding:22px;margin-top:20px}
+.back{border:0;border-radius:9px;background:#173a59;color:white;padding:12px 18px;font:inherit;cursor:pointer}
+.account-group{margin:18px 0;border:1px solid #d9e3eb;border-radius:12px;overflow:hidden;background:white}.account-group h3{font-size:1rem;margin:0;padding:14px;background:#e8eff5}.account-row{display:flex;width:100%;align-items:center;justify-content:space-between;gap:8px;border:0;border-top:1px solid #e5ebef;background:white;padding:15px;font:inherit;text-align:left;color:#183247;cursor:pointer}.account-row:focus-visible{outline:3px solid #2376b9}.amount{font-variant-numeric:tabular-nums;white-space:nowrap}.subtotal{display:flex;justify-content:space-between;padding:13px 15px;font-weight:700;background:#f4f7fa}.overall{display:flex;justify-content:space-between;font-weight:700;font-size:1.1rem;padding:16px 2px}.register-nav{display:flex;align-items:center;justify-content:space-between;gap:4px;margin:18px 0;flex-wrap:nowrap}.register-nav button{padding:6px 3px;font-size:.7rem;line-height:1.1;white-space:nowrap}.register-nav strong{font-size:1rem;white-space:nowrap;flex-shrink:0}.register-nav .range-toggle{font-size:.68rem;padding:6px 3px}@media(max-width:390px){.register-nav{gap:2px}.register-nav button{font-size:.65rem;padding:6px 2px}.register-nav strong{font-size:.94rem}}.register-nav button,.register-nav select{font-family:inherit;border:1px solid #b9cbd8;border-radius:8px;background:white;color:#183247}.register-nav button{cursor:pointer}.register-summary{display:grid;grid-template-columns:1fr auto;gap:9px;padding:14px;background:#eef3f7;border-radius:10px;font-size:.95rem}.transaction{padding:13px 0;border-bottom:1px solid #e3e9ee}.transaction-top{display:flex;justify-content:space-between;gap:8px}.transaction-meta{color:#607383;font-size:.82rem;margin-top:4px}.transaction-balance{text-align:right;color:#526778;font-size:.82rem;margin-top:4px}.split-lines{margin:7px 0 0 12px;padding-left:12px;border-left:2px solid #d7e3ec;font-size:.82rem;color:#526778}.split-line{display:flex;justify-content:space-between;gap:8px;margin:4px 0}.note{font-size:.85rem;margin-top:22px}footer{text-align:center;color:#748390;font-size:.78rem;padding:18px}
+[hidden]{display:none!important}
+.register-tools{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+.register-tools label{font-size:.8rem;color:#526778;display:block;margin-bottom:4px}
+.register-tools input,.register-tools select{width:100%;min-width:0;padding:10px 7px;border:1px solid #b9cbd8;border-radius:8px;background:white;font:inherit;color:#183247}
+.register-tools .search-field{grid-column:1/-1}
+.register-tools .filter-field{grid-column:1/-1}
+@media(min-width:520px){.register-tools{grid-template-columns:2fr 1fr 1fr}.register-tools .search-field,.register-tools .filter-field{grid-column:auto}}
+
+.selection-bar{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:14px 0;padding:12px;background:#eef3f7;border-radius:10px}
+.selection-bar .selection-count{flex:1 0 100%;font-size:.9rem}
+.selection-bar button,.selection-bar select{font:inherit;font-size:.82rem;border-radius:8px;padding:9px 7px;border:1px solid #aebfcd;background:white;color:#173a59;max-width:100%}
+.selection-bar .action-primary{background:#173a59;color:white;border-color:#173a59}
+.selection-bar button:disabled,.selection-bar select:disabled{opacity:.45}
+.selection-bar select{flex:1 1 140px;min-width:0}
+.transaction-identity{display:flex;align-items:center;gap:10px;min-width:0}
+.transaction-identity input{width:19px;height:19px;flex-shrink:0;accent-color:#173a59}
+.needs-approval{font-size:.77rem;color:#965314;margin:5px 0 0 29px}
+.selection-status{font-size:.82rem;color:#526778;margin:4px 0}
+
+.selection-bar .action-danger{background:#fff1f0;border-color:#b42318;color:#912018;font-weight:600}
+.selection-bar .action-danger:disabled{opacity:.45}
+
+.selection-panel{margin:14px 0;border:1px solid #c7d8e5;border-radius:10px;background:#eef3f7;overflow:hidden}
+.selection-panel>summary{cursor:pointer;padding:12px 14px;font-weight:700;color:#173a59;list-style-position:inside}
+.selection-panel .selection-bar{margin:0;padding:0 12px 12px;background:transparent}
+.selection-panel[hidden]{display:none!important}
+
+.add-transaction,.editor-primary{background:#173a59;color:white;border:0;border-radius:8px;padding:11px 14px;font:inherit;font-weight:600;cursor:pointer}
+.add-transaction{margin:10px 0}
+.edit-transaction{border:1px solid #b9cbd8;border-radius:7px;background:white;color:#173a59;padding:4px 9px;font-size:.8rem;cursor:pointer;margin-left:auto}
+.transaction-top .amount{margin-left:5px}
+.all-search{width:100%;padding:11px;border:1px solid #b9cbd8;border-radius:8px;font:inherit}
+.editor-overlay{position:fixed;inset:0;background:#13293b9c;z-index:1000;display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:18px 10px}
+.editor-dialog{width:min(100%,520px);background:white;border-radius:14px;padding:20px;box-shadow:0 10px 40px #102b4260}
+.editor-dialog h3{margin:0 0 14px}
+.transaction-form{display:grid;gap:12px}
+.transaction-form>label:not(.editor-check){display:grid;gap:5px;font-size:.9rem;font-weight:600}
+.transaction-form input:not([type=checkbox]),.transaction-form select{width:100%;min-width:0;border:1px solid #b9cbd8;border-radius:8px;padding:10px;font:inherit}
+.editor-check{display:flex;align-items:center;gap:8px}
+.editor-check input{width:18px;height:18px}
+.editor-splits{display:grid;gap:8px}
+.editor-split-line{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;gap:6px}
+.editor-split-line button{border:1px solid #b9cbd8;background:white;border-radius:8px;padding:0 12px;font-size:1.3rem}
+.editor-actions{display:flex;justify-content:flex-end;gap:10px}
+.editor-secondary{background:white;border:1px solid #b9cbd8;color:#173a59;border-radius:8px;padding:10px 12px;font:inherit}
+.editor-error{color:#a5221c;margin:0;font-size:.88rem}
+
+.autocomplete-field{position:relative}
+.autocomplete-results{position:absolute;top:100%;left:0;right:0;z-index:50;background:white;border:1px solid #b9cbd8;border-radius:8px;max-height:180px;overflow-y:auto;box-shadow:0 3px 8px #102b4226}
+.autocomplete-results[hidden]{display:none!important}
+.autocomplete-option{display:block;width:100%;border:0;border-bottom:1px solid #e4e9ee;background:white;text-align:left;padding:10px;color:#173a59;font:inherit;cursor:pointer}
+.autocomplete-option:focus,.autocomplete-option:hover{background:#e8eff5}
+.editor-split-line .autocomplete-results{grid-column:1/-1}
+
+.invalid-category-row{border-left:3px solid #bb3e26;padding-left:9px}.invalid-category-label,.category-warning{color:#a12d1d;font-size:.84rem;font-weight:600;margin:5px 0}.transaction-form input[aria-invalid="true"]{border-color:#b42318!important;background:#fff6f4}.all-status{display:block;width:100%;padding:10px;border:1px solid #b9cbd8;border-radius:8px;background:white;font:inherit;margin:9px 0}
+
+.editor-split-line{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}.editor-split-line>select:first-child{grid-column:1/-1}.editor-split-line>input[aria-label="Split amount"]{grid-column:2}.editor-split-line>button{grid-column:3}.editor-split-line>select[aria-label="Split destination account"]{grid-column:1}.editor-split-line>.autocomplete-field{grid-column:1}
+
+.editor-amount-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}.editor-amount-row label{display:grid;gap:5px;font-size:.9rem;font-weight:600}.account-setup-button{display:block;margin:0 12px 9px auto;border:0;background:transparent;color:#23658c;text-decoration:underline;font-size:.75rem;padding:3px 4px;cursor:pointer}
+
+.editor-split-line{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:7px;padding:10px 0;border-bottom:1px solid #e4e9ee}.editor-split-line>input[aria-label="Split payee"]{grid-column:1/-1}.editor-split-line>input[aria-label="Split category or account"]{grid-column:1}.editor-split-line>input[aria-label="Split amount"]{grid-column:2}.editor-split-line>button{grid-column:3;grid-row:2}.editor-split-line>.autocomplete-results{grid-column:1/-1}
+
+.register-tools .sort-field{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.register-tools .sort-field>span{width:100%}.filter-toggle{padding:9px 14px;border-radius:8px;border:1px solid #8c9ba9;background:#f5f8fc;color:#193e60;font-weight:600;cursor:pointer}.register-filter-panel:not([hidden]){display:flex;flex-wrap:wrap;gap:12px;padding:14px;margin:10px 0 16px;border:1px solid #d4dfe9;border-radius:10px;background:#f7f9fc}.register-filter-panel .filter-field{display:flex;flex-direction:column;gap:5px;min-width:160px;flex:1}.register-filter-panel select{max-width:100%;padding:9px;border:1px solid #aab7c5;border-radius:7px}
+
+.register-tools{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px}.register-tools .sort-field{display:flex;flex-direction:column;flex:1 1 180px;min-width:0;align-items:stretch}.register-tools .sort-field>span{width:auto}.register-tools .sort-field select{width:100%}.register-tools>.filter-toggle{display:inline-flex!important;align-items:center;justify-content:center;flex:0 0 auto;min-height:43px;white-space:nowrap;margin:0 0 4px}.register-filter-panel .filter-field input[type=search]{width:100%;padding:9px;border:1px solid #aab7c5;border-radius:7px;box-sizing:border-box}
+
+.register-tools .sort-field{flex:0 1 205px;max-width:205px;min-width:145px}.register-tools>.filter-toggle{gap:6px;font-size:1rem}.register-tools>.filter-toggle svg{width:1em;height:1em;flex:none;vertical-align:middle}
+@media(max-width:390px){.register-tools .sort-field{flex:1 1 145px;max-width:195px}}
+
+.search-panel-header{display:flex;align-items:center;justify-content:space-between;width:100%;gap:10px}.search-panel-close{border:1px solid #aab7c5;border-radius:8px;background:white;color:#173a59;font-size:1.4rem;line-height:1;padding:5px 12px;cursor:pointer}.editor-split-line>.split-payee-wrap{grid-column:1/-1;min-width:0}.editor-split-line>.split-category-wrap{grid-column:1;min-width:0}.editor-split-line>.split-category-wrap input,.editor-split-line>.split-payee-wrap input{width:100%;box-sizing:border-box}.editor-split-line>input[aria-label="Split amount"]{grid-column:2;min-width:0}.editor-split-line>button{grid-column:3;grid-row:2}.editor-split-line .autocomplete-results{grid-column:auto}.editor-split-line .autocomplete-option{border:0;border-bottom:1px solid #e4e9ee;border-radius:0;padding:10px;font-size:inherit;line-height:inherit}.editor-split-line .autocomplete-option:last-child{border-bottom:0}
+
+.register-add-bottom{display:block;width:100%;margin:18px 0 12px}
+
+.transaction-pager{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin:12px 0;padding:10px 0}.transaction-pager button{padding:9px 12px;border:1px solid #aebfcd;border-radius:8px;background:white;color:#173a59;font:inherit}.transaction-pager button:disabled{opacity:.4}.transaction-pager span{font-size:.85rem;color:#526778;text-align:center}.register-filter-panel input[type=search]{width:100%;min-width:0;box-sizing:border-box}
+
+.transaction-position{position:sticky;bottom:8px;z-index:4;width:max-content;max-width:calc(100% - 20px);margin:12px auto;padding:7px 14px;border:1px solid #c7d7e3;border-radius:22px;background:#f4f8fc;color:#173a59;box-shadow:0 2px 7px #102b421a;font-size:.85rem;text-align:center}.transaction-load-sentinel{text-align:center;color:#526778;font-size:.85rem;padding:14px 0;min-height:20px}
+
+.filter-toggle.has-active-filters{background:#173a59;color:#fff;border-color:#173a59;font-weight:700}.filter-toggle.has-active-filters:after{content:"●";font-size:.65em;margin-left:3px}.filter-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;margin:12px 0;color:#526778;font-size:.9rem}.filter-summary.is-filtered{border-left:3px solid #173a59;background:#eef4fa;color:#173a59}.filter-clear{font:inherit;font-weight:600;color:#173a59;background:white;border:1px solid #a9bdcf;border-radius:7px;padding:7px 10px}
+
+/* Compact category labels and transaction selection controls on mobile */
+.register-filter-panel select[aria-label="Filter by category"]{font-size:.78rem;line-height:1.2;padding:7px 5px;letter-spacing:-.01em}
+.transaction-identity input[type="checkbox"]{width:15px;height:15px;min-width:15px;flex-shrink:0}
+@media(max-width:480px){.register-filter-panel select[aria-label="Filter by category"]{font-size:.75rem}}
+
+/* Match Search category dropdown to transaction category autocomplete. Explicit font size overrides inherited label styles. */
+.register-filter-panel select[aria-label="Filter by category"],.register-filter-panel select[aria-label="Filter by category"] option,.autocomplete-results .autocomplete-option{font-family:inherit;font-size:13px;line-height:1.3;font-weight:400;letter-spacing:normal}
+.register-filter-panel select[aria-label="Filter by category"]{width:100%;padding:8px 5px}
+
+/* Browser-independent category picker with the same typography as autocomplete. */
+.native-category-select{display:none!important}
+.custom-category-picker{position:relative;width:100%;min-width:0}
+.custom-category-trigger{display:block;width:100%;padding:9px 28px 9px 9px;text-align:left;border:1px solid #aab7c5;border-radius:7px;background:white;color:#183247;font:inherit;font-size:13px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.custom-category-trigger:after{content:"▾";position:absolute;right:11px}
+.custom-category-menu{position:absolute;top:100%;left:0;right:0;max-height:245px;overflow-y:auto;z-index:30;background:white;border:1px solid #b9cbd8;border-radius:8px;box-shadow:0 4px 12px #102b4226}
+.custom-category-option{display:block;width:100%;padding:9px 8px;border:0;border-bottom:1px solid #e4e9ee;background:white;text-align:left;color:#173a59;font-family:inherit;font-size:13px;line-height:1.3;white-space:nowrap;cursor:pointer}
+.custom-category-option:hover,.custom-category-option:focus{background:#e8eff5}
+.clearable-input{position:relative;display:block;width:100%;min-width:0}
+.clearable-input>input{width:100%;padding-right:32px!important;box-sizing:border-box}
+.clear-input-button{position:absolute;right:3px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:#657787;font-size:19px;line-height:1;min-width:28px;min-height:28px;padding:2px;cursor:pointer;z-index:2}
+.clear-input-button[hidden]{display:none!important}
+.editor-split-line>.split-amount-wrap{grid-column:2;min-width:0}
+.editor-split-line>.split-amount-wrap input{width:100%;min-width:0}
+.editor-split-line .clearable-input{min-width:0}
+
+/* Keep category input structurally separate from its autocomplete suggestions. */
+.transaction-form .category-editor-field{display:grid;gap:5px;font-size:.9rem;font-weight:600;min-width:0}
+.transaction-form .category-editor-field>label{display:block}
+.transaction-form .category-editor-field>.clearable-input{display:block}
+.transaction-form .category-editor-field .autocomplete-results{position:absolute;display:block;font-weight:400}
+.transaction-form .category-editor-field .autocomplete-results[hidden]{display:none!important}
+
+/* Limit checkbox hit area to the checkbox and its text, not the full editor width. */
+.transaction-form>label.editor-check{display:inline-flex;justify-self:start;align-self:start;width:max-content;max-width:100%;cursor:pointer}
+
+/* Version 40: inline calculator for transaction and split dollar amounts. */
+.amount-input-tools{display:flex;align-items:stretch;gap:5px;min-width:0;width:100%}
+.amount-input-tools>.clearable-input{flex:1 1 auto;min-width:0}
+.amount-input-tools>.clearable-input input{min-width:0}
+.amount-calculator-button{flex:0 0 34px;width:34px;min-height:39px;border:1px solid #aab7c5;border-radius:7px;background:#eef4fa;color:#173a59;font-size:23px;line-height:1;cursor:pointer}
+.amount-calculator-overlay{position:fixed;inset:0;z-index:1200;background:#102b421c;display:flex;align-items:center;justify-content:center;padding:4px;box-sizing:border-box}
+.amount-calculator{box-sizing:border-box;width:min(100%,252px);max-height:calc(100dvh - 8px);overflow:auto;background:white;border-radius:9px;padding:9px;box-shadow:0 6px 22px #102b4260;border:1px solid #9aafc0}
+.amount-calculator>strong.calculator-drag-handle{display:flex;align-items:center;justify-content:space-between;font-size:14px;line-height:22px;margin:-9px -9px 4px;padding:4px 9px;background:#e5edf5;color:#173a59;cursor:move;touch-action:none;user-select:none;border-bottom:1px solid #c7d7e3;position:sticky;top:-9px;z-index:1}.calculator-drag-handle::after{content:"⠿";font-size:18px;color:#536779}
+.calculator-expression{height:17px;text-align:right;color:#617487;font-size:12px}
+.calculator-display{display:block;min-height:32px;margin:2px 0 6px;padding:4px 6px;text-align:right;border:1px solid #b9cbd8;border-radius:5px;background:#f7f9fc;color:#173a59;font-size:1.3rem;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.calculator-display.calculator-error{color:#b42318}
+.calculator-keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.calculator-key{min-height:34px;padding:3px;border:1px solid #c7d7e3;border-radius:5px;background:white;color:#173a59;font-size:1.05rem;cursor:pointer}
+.calculator-operator{background:#e8f0f7;font-weight:700}
+.calculator-actions{display:flex;justify-content:flex-end;gap:5px;margin-top:7px}
+.calculator-actions button{min-width:65px;min-height:32px;padding:4px 8px;font-size:13px}
+
+/* Version 41: keep selection count and select-all visible; hide bulk actions until needed. */
+.selection-panel .selection-header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px}
+.selection-panel .selection-header .selection-count{font-size:.9rem;color:#173a59}
+.selection-panel .selection-header button{font:inherit;font-size:.82rem;padding:8px 11px;border:1px solid #aebfcd;border-radius:8px;background:white;color:#173a59}
+.selection-panel .selection-bar[hidden]{display:none!important}
+.selection-panel .selection-bar{margin-top:0}
+
+/* Account selection in All Transactions search */
+.account-filter-list{border:1px solid #b9cbd8;border-radius:8px;padding:10px;max-height:240px;overflow:auto;width:100%;box-sizing:border-box}
+.account-filter-list legend{font-weight:600;padding:0 5px}
+.account-filter-buttons{display:flex;gap:8px;margin-bottom:8px}
+.account-filter-item{display:flex;align-items:center;gap:7px;padding:5px 2px;font-size:.9rem}
+.account-filter-item input{width:17px;height:17px;flex:none}
+.account-order-controls{display:flex;align-items:center;gap:2px}
+.account-order-controls button{border:1px solid #aebfcd;border-radius:5px;background:white;color:#173a59;min-width:26px;height:28px;cursor:pointer;padding:0}
+
+/* Accounts view: a compact title panel and full-width grids outside it. */
+main:has(#detail:not([hidden]) .account-group){max-width:none;width:100%;padding:10px 6px}
+#detail:has(.account-group)>.panel{display:contents}
+#detail:has(.account-group) #pageTitle{display:block;margin:5px 0 0;padding:9px 12px 0;background:white;border:1px solid #d9e3eb;border-bottom:0;border-radius:9px 9px 0 0;font-size:1.15rem}
+#detail:has(.account-group) #pageText{margin:0 0 8px;padding:0 12px 9px;background:white;border:1px solid #d9e3eb;border-top:0;border-radius:0 0 9px 9px;font-size:.8rem}
+#detail:has(.account-group) #accountContent{width:100%;min-width:0}
+#detail:has(.account-group) .account-group{margin:8px 0;border-radius:7px}
+#detail:has(.account-group) .financial-grid{width:100%}
+.account-order-controls{gap:0}
+.financial-grid .account-order-controls button{display:inline-flex;align-items:center;justify-content:center;width:27px;height:30px;min-width:0;padding:0!important;border:0!important;background:transparent!important;box-shadow:none!important;color:#173a59}
+.account-order-controls button svg{pointer-events:none}
+.account-order-controls button:focus-visible{outline:2px solid currentColor}
+
+/* Full-width account register, matching Accounts layout. */
+main:has(#detail:not([hidden]) .register-nav){max-width:none;width:100%;padding:10px 6px}
+#detail:has(.register-nav)>.panel{display:contents}
+#detail:has(.register-nav) #pageTitle{display:block;margin:5px 0 0;padding:9px 12px 0;background:white;border:1px solid #d9e3eb;border-bottom:0;border-radius:9px 9px 0 0;font-size:1.15rem}
+#detail:has(.register-nav) #pageText{margin:0 0 8px;padding:0 12px 9px;background:white;border:1px solid #d9e3eb;border-top:0;border-radius:0 0 9px 9px;font-size:.8rem}
+#detail:has(.register-nav) #accountContent{width:100%;min-width:0}
+#detail:has(.register-nav) .financial-grid{width:100%}
+#detail:has(.register-nav) #accountContent{width:100%;min-width:0}
+
+/* All-transactions uses the same full-width layout as account registers. */
+#detail:has(.register-tools)>.panel{display:contents}
+#detail:has(.register-tools) #pageTitle{display:block;margin:5px 0 0;padding:9px 12px 0;background:white;border:1px solid #d9e3eb;border-bottom:0;border-radius:9px 9px 0 0;font-size:1.15rem}
+#detail:has(.register-tools) #pageText{margin:0 0 8px;padding:0 12px 9px;background:white;border:1px solid #d9e3eb;border-top:0;border-radius:0 0 9px 9px;font-size:.8rem}
+#detail:has(.register-tools) #accountContent{width:100%;min-width:0}
+#detail:has(.register-tools) .financial-grid{width:100%}
+#detail:has(.register-tools) #accountContent{width:100%;min-width:0}
+.transaction-grid-toolbar .grid-add-button{flex:0 0 auto;}
+
+.autocomplete-field:has(.autocomplete-results:not([hidden])){z-index:51}
+
+.transaction-grid-toolbar .grid-add-button{margin-left:auto;}
+.transaction-grid-toolbar select{margin-left:5px;}
+
+/* Floating nonmodal transaction search */
+.register-filter-panel:not([hidden]){position:fixed;z-index:1500;box-sizing:border-box;margin:0;overflow:auto;overscroll-behavior:contain;box-shadow:0 8px 28px #0004;gap:8px;padding:12px;background:#f7f9fc;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);}
+.register-filter-panel .filter-field{min-width:0;flex:1 1 145px;}
+.register-filter-panel .search-panel-header{flex:1 0 100%;}
+
+/* Search layout and top-layer category list */
+.register-filter-panel .filter-field{flex:1 0 100%;min-width:0;}
+.register-filter-panel .filter-field.search-status-field{flex:1 1 calc(50% - 4px);min-width:0;}
+.register-filter-panel .search-status-field select{width:100%;min-width:0;}
+.custom-category-menu[popover]{position:fixed;inset:auto;margin:0;box-sizing:border-box;padding:0;overflow-y:auto;overscroll-behavior:contain;}
+.custom-category-menu[popover]:not(:popover-open){display:none;}
+
+/* Shared compact dropdown, matching autocomplete */
+.floating-select-menu{font:inherit;font-size:13px;background:white;}
+.floating-select-menu .custom-category-option{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #e4e9ee;border-radius:0;padding:10px;font:inherit;color:#173a59;background:white;white-space:normal;}
+.floating-select-menu .floating-select-active{background:#e2effb;outline:1px solid #1769aa;outline-offset:-1px;}
+
+.editor-split-line{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) auto;gap:4px;align-items:center;padding:4px 0}.editor-split-line>.split-category-wrap{grid-column:1;grid-row:1;min-width:0}.editor-split-line>.split-amount-wrap{grid-column:2;grid-row:1;min-width:0}.editor-split-line>button{grid-column:3;grid-row:1;padding:0 6px;min-width:24px}
+
+.editor-split-line .amount-calculator-button,.amount-calculator-button{display:inline-flex;align-items:center;justify-content:center;padding:0;line-height:1;align-self:center}
+button.clear-input-button,.editor-split-line button.clear-input-button{border:0!important;background:transparent!important;box-shadow:none!important;outline:none!important;padding:0;min-width:24px;min-height:24px;border-radius:0}
+button.editor-primary:focus,button.action-primary:focus,button.add-transaction:focus,button:focus-visible:not(.clear-input-button){outline:3px solid #2376b9;outline-offset:3px}button.editor-primary:focus,button.action-primary:focus,button.add-transaction:focus{background:#245b83;box-shadow:inset 0 0 0 2px white}
+
+/* v143: keep AG Grid scrollbars inside their own clipped viewport. */
+.financial-grid{box-sizing:border-box;min-height:140px;min-width:0;overflow:hidden;}
+.financial-grid .ag-body-viewport{overflow-y:auto!important;overscroll-behavior:contain;scrollbar-gutter:stable;}
+.financial-grid .ag-body-horizontal-scroll-viewport{overflow-x:auto;}
+
+/* Account group accordion controls: consistent visible keyboard focus */
+.account-group > .account-closed-toggle{display:block;width:100%;min-height:44px;padding:10px 12px;text-align:left;font-weight:700;background:#e8eff5;color:#173852;border:1px solid #879caf;border-radius:7px;cursor:pointer}
+.account-group > .account-closed-toggle:focus,.account-group > .account-closed-toggle:focus-visible{outline:3px solid #1768ac;outline-offset:2px;border-color:#1768ac}
+.account-group > .account-closed-toggle[aria-expanded="true"]{border-color:#173852}
+
+/* Strong, unambiguous keyboard focus for account section toggles */
+.account-group > .account-closed-toggle:focus,.account-group > .account-closed-toggle:focus-visible{outline:4px solid #081b35!important;outline-offset:2px!important;border:2px solid #081b35!important;box-shadow:0 0 0 3px #f7b733!important;background:#d3e3f4!important}
+
+/* Do not reserve a toolbar row after its controls move into the AG Grid toolbar. */
+#detail:has(.register-tools) .register-tools:empty{display:none!important;margin:0!important;padding:0!important;min-height:0!important}
+/* Match the gap above the selection panel to the gap below it. */
+#detail:has(.register-tools) #accountContent>.selection-panel{margin-top:8px}
+#detail:has(.register-tools) #pageText[hidden]{display:none!important;margin:0!important;padding:0!important;border:0!important}
+
+/* v260: compact, viewport-aware database upgrade; shared settings/import actions. */
+.mfp-upgrade-dialog{width:min(94vw,460px);max-height:calc(100dvh - 16px);overflow:auto;box-sizing:border-box;border:1px solid #173852;border-radius:10px;padding:10px 12px;color:#173852;background:white;font-size:14px;line-height:1.25}
+.mfp-upgrade-dialog h3{font-size:1.1rem;margin:0 0 5px;line-height:1.2}
+.mfp-upgrade-dialog p{margin:4px 0;line-height:1.25}
+.mfp-upgrade-dialog p.mfp-upgrade-step{margin:2px 0;min-height:0;font-weight:400;line-height:1.2}
+.mfp-upgrade-dialog .mfp-upgrade-status:empty{display:none}
+.mfp-upgrade-dialog .mfp-upgrade-actions,.mfp-import-dialog-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;margin-top:7px}
+.mfp-upgrade-dialog .mfp-upgrade-actions button,.mfp-import-dialog-actions button{min-height:40px;padding:7px 12px;border-radius:8px;font:inherit;font-weight:600;box-sizing:border-box}
+.mfp-settings-action{display:block;width:100%;min-height:44px;margin-top:8px;padding:10px 12px;border:1px solid #173852;border-radius:8px;background:#173852;color:white;font:inherit;font-size:16px;cursor:pointer}
+.mfp-import-dialog select,.mfp-import-dialog input:not([type=checkbox]){box-sizing:border-box;max-width:100%;min-width:0;padding:7px;border:1px solid #b9cbd8;border-radius:7px;font:inherit;color:#173852;background:white}
+.mfp-import-dialog-actions{position:sticky;bottom:0;background:white;padding:6px 0}
+@media(max-height:420px){.mfp-upgrade-dialog{padding:7px 10px;font-size:12px;max-height:calc(100dvh - 10px)}.mfp-upgrade-dialog h3{font-size:15px;margin-bottom:3px}.mfp-upgrade-dialog p{margin:3px 0}.mfp-upgrade-dialog p.mfp-upgrade-step{margin:1px 0}.mfp-upgrade-dialog .mfp-upgrade-actions{margin-top:4px}.mfp-upgrade-dialog .mfp-upgrade-actions button{min-height:34px;padding:5px 10px}}
+
+/* v261: native Android file chooser styled as a primary action; gated preview. */
+.mfp-import-file-picker{position:relative;overflow:hidden;box-sizing:border-box;text-align:center;font-weight:600;margin:8px 0}
+.mfp-import-file-picker input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:100px;margin:0}
+.mfp-import-file-picker:focus-within{outline:3px solid #2376b9;outline-offset:3px}
+.mfp-import-file-picker[aria-disabled=true]{opacity:.55;cursor:default}
+.mfp-import-preview-stage[hidden]{display:none!important}
+.mfp-account-match-list{display:grid;gap:5px}
+.mfp-account-match-row{display:grid;gap:3px;border-bottom:1px solid #dbe2e9;padding:5px 0}
+.mfp-account-match-row small{color:#526778}
+.mfp-account-match-row select{width:100%}
+.mfp-account-match-dialog h3{margin:0 0 6px}
+.mfp-account-match-dialog p{margin:5px 0}
+
+/* v262: touch-safe in-dialog destination picker; do not use native select overlays. */
+html:has(dialog.mfp-account-match-dialog[open]),body:has(dialog.mfp-account-match-dialog[open]){overflow:hidden!important;overscroll-behavior:none}
+body:has(dialog.mfp-account-match-dialog[open])>main{overflow:hidden!important;overscroll-behavior:none}
+dialog.mfp-account-match-dialog{overscroll-behavior:contain;touch-action:pan-y;max-height:calc(100dvh - 16px)!important}
+.mfp-match-view[hidden]{display:none!important}
+.mfp-account-choice{width:100%;text-align:left;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:8px;touch-action:manipulation}
+.mfp-account-choice:after{content:"▾";flex:none;color:#173852}
+.mfp-account-choice.mfp-account-selected{background:#eef5fa}
+.mfp-destination-picker{display:flex;flex-direction:column;gap:6px;min-height:0}
+.mfp-picker-source{font-weight:600;overflow-wrap:anywhere}
+.mfp-destination-picker input{width:100%;min-height:40px}
+.mfp-destination-list{max-height:min(48dvh,360px);min-height:54px;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;border:1px solid #b9cbd8;border-radius:7px}
+.mfp-destination-option{display:block;width:100%;text-align:left;min-height:44px;padding:8px 10px;border:0;border-bottom:1px solid #dbe2e9;background:white;color:#173852;font:inherit;cursor:pointer;touch-action:pan-y;overflow-wrap:anywhere}
+.mfp-destination-option:last-child{border-bottom:0}
+.mfp-destination-option.mfp-destination-selected{background:#e5eff7;font-weight:600}
+.mfp-destination-option:focus-visible{outline:2px solid #2376b9;outline-offset:-2px}
+.mfp-destination-picker>button{align-self:flex-end;min-height:38px}
+@media(max-height:420px){.mfp-destination-list{max-height:38dvh}.mfp-account-match-dialog{padding:8px!important}}
+
+/* v263: use Accounts screen order and budget sections in import account picker. */
+.mfp-destination-group{padding:6px 10px;background:#e8eff5;color:#173852;font-size:.85rem;font-weight:700;border-bottom:1px solid #b9cbd8;position:sticky;top:0;z-index:1;pointer-events:none}
+.mfp-destination-option{scroll-margin-top:30px}
+
+/* v264: shared compact dropdown; actual modal top layer isolates mobile touch and scroll. */
+.mfp-shared-dropdown{position:relative;display:block;width:100%;min-width:0;box-sizing:border-box;min-height:34px;text-align:left;padding:7px 24px 7px 8px;border:1px solid #b9cbd8;border-radius:7px;background:#fff;color:#173852;font:inherit;font-size:inherit;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;touch-action:manipulation}
+.mfp-shared-dropdown:after{content:"▾";position:absolute;right:8px;top:50%;transform:translateY(-50%);pointer-events:none}
+.mfp-import-dialog .mfp-shared-dropdown{min-height:40px;font-size:14px}
+.mfp-import-preview-stage .mfp-shared-dropdown{width:auto;min-width:110px}
+.mfp-shared-dropdown-menu{position:fixed;inset:auto;margin:0;box-sizing:border-box;padding:0;border:1px solid #aab7c5;border-radius:7px;background:white;color:#173852;box-shadow:0 5px 18px #17385240;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;font:inherit;font-size:14px}
+.mfp-shared-dropdown-menu::backdrop{background:transparent;touch-action:none}
+.mfp-shared-dropdown-list{display:block;overscroll-behavior:contain;touch-action:pan-y}
+.mfp-shared-dropdown-option{display:block;width:100%;box-sizing:border-box;padding:8px 10px;min-height:39px;border:0;border-bottom:1px solid #e4e9ee;background:#fff;text-align:left;font:inherit;color:#173852;white-space:normal;overflow-wrap:anywhere;touch-action:pan-y;cursor:pointer;scroll-margin-top:28px}
+.mfp-shared-dropdown-option[aria-pressed=true]{background:#e5eff7;font-weight:600}
+.mfp-shared-dropdown-option:focus-visible{outline:2px solid #2376b9;outline-offset:-2px;background:#e5eff7}
+.mfp-shared-dropdown-group{position:sticky;top:0;z-index:1;pointer-events:none;padding:5px 10px;background:#e8eff5;color:#173852;font-size:12px;font-weight:700;border-bottom:1px solid #b9cbd8}
+html:has(dialog.mfp-import-dialog[open]),body:has(dialog.mfp-import-dialog[open]),html:has(dialog.mfp-shared-dropdown-menu[open]),body:has(dialog.mfp-shared-dropdown-menu[open]){overflow:hidden!important;overscroll-behavior:none}
+body:has(dialog.mfp-import-dialog[open])>main,body:has(dialog.mfp-shared-dropdown-menu[open])>main,body:has(dialog.mfp-shared-dropdown-menu[open]) .editor-dialog,body:has(dialog.mfp-shared-dropdown-menu[open]) .mfp-import-dialog{overflow:hidden!important;overscroll-behavior:none}
+dialog.mfp-import-dialog{overscroll-behavior:contain;touch-action:pan-y}
+
+/* v265: compact import configuration tabs, two-column account matching and rule summaries. */
+.mfp-import-config{font-size:14px}
+.mfp-import-config h3,.mfp-rule-editor h3{margin:0 0 8px}
+.mfp-config-tabs{display:flex;gap:2px;border-bottom:1px solid #b9cbd8;margin-bottom:8px;position:sticky;top:0;z-index:2;background:white}
+.mfp-config-tabs button{flex:1;min-width:0;min-height:39px;padding:6px 4px;background:#eef4f8;color:#173852;border:1px solid #b9cbd8;border-radius:6px 6px 0 0;font:inherit;font-weight:600;cursor:pointer}
+.mfp-config-tabs button[aria-selected=true]{background:#173852;color:white;border-color:#173852}
+.mfp-config-body p{margin:6px 0;line-height:1.3}
+.mfp-mapping-table{width:100%;table-layout:fixed;border-collapse:collapse}
+.mfp-mapping-table th{font-weight:700;text-align:left;background:#e8eff5;color:#173852;padding:5px 4px}
+.mfp-mapping-table th:first-child{width:43%}
+.mfp-mapping-table td{padding:3px 4px;border-bottom:1px solid #dbe2e9;vertical-align:middle;overflow-wrap:anywhere;font-size:12px;line-height:1.25}
+.mfp-mapping-table .mfp-shared-dropdown{font-size:12px;min-height:33px;padding:5px 19px 5px 5px}
+.mfp-mapping-table .mfp-shared-dropdown:after{right:5px}
+.mfp-config-add-account{display:flex;gap:4px;margin-top:8px}
+.mfp-config-add-account input{flex:1;min-width:0}
+.mfp-config-add-account button{padding:6px 10px}
+.mfp-config-check{display:flex;gap:6px;align-items:center;margin:9px 0;font-size:12px}
+.mfp-config-check input{flex:none}
+.mfp-rule-list-header{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;font-size:12px}
+.mfp-rule-list-header button{flex:none;padding:7px 9px;font-size:12px}
+.mfp-rule-summary{display:flex;gap:5px;align-items:center;border-bottom:1px solid #dbe2e9;padding:6px 2px}
+.mfp-rule-summary-text{flex:1;min-width:0;display:grid;gap:2px;overflow-wrap:anywhere}
+.mfp-rule-summary-text strong{font-size:13px;line-height:1.2}
+.mfp-rule-summary-text small{color:#526778;font-size:12px;line-height:1.25}
+.mfp-rule-row-actions{display:flex;gap:4px;flex:none}
+.mfp-rule-row-actions button{font-size:12px;padding:5px 8px;min-height:33px}
+.mfp-rule-fields{display:grid;gap:6px}
+.mfp-rule-fields .mfp-shared-dropdown{min-height:34px}
+.mfp-rule-editor{max-width:460px}
+
+/* v268: compact four-column CSV exclusion rules. */
+.mfp-rule-table-toolbar{display:flex;gap:5px;align-items:center;margin:5px 0}.mfp-rule-table-toolbar button{min-height:33px;padding:5px 9px;font-size:12px}.mfp-exclusion-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px;line-height:1.3}.mfp-exclusion-table th,.mfp-exclusion-table td{border:1px solid #d1dce5;padding:5px 4px;text-align:left;vertical-align:top;overflow-wrap:anywhere;white-space:normal}.mfp-exclusion-table th{background:#e8eff5;color:#173852;font-weight:700}.mfp-exclusion-table th:nth-child(1){width:29%}.mfp-exclusion-table th:nth-child(2){width:32%}.mfp-exclusion-table th:nth-child(3){width:25%}.mfp-exclusion-table th:nth-child(4){width:14%}.mfp-exclusion-table tbody tr{cursor:pointer}.mfp-exclusion-table tbody tr.mfp-rule-obsolete{background:#fff4d9}.mfp-exclusion-table tbody tr.mfp-rule-selected{background:#dcecff;outline:2px solid #2d648e;outline-offset:-2px}.mfp-exclusion-table tbody tr.mfp-rule-obsolete.mfp-rule-selected{background:#ffe8b0}.mfp-exclusion-table td:empty:after{content:"";display:inline-block;min-height:1em}
+
+/* Settings controls honor hidden even when the shared button class sets display. */
+#mfp-database-storage .mfp-settings-action[hidden],#local-database-setup .mfp-settings-action[hidden]{display:none!important}
+#mfp-database-storage .mfp-settings-action,#local-database-setup .mfp-settings-action{box-sizing:border-box;font-weight:600}
