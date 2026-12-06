@@ -28,5 +28,10 @@
     "schema": 4,
     "commit": "d265e7d84b15283aef6f25c210af4d2572c0fe3a",
     "path": "releases/v258/"
+  },
+  "340": {
+    "schema": 6,
+    "commit": "badef2b54567d292984c602b8da8b019c36ec862",
+    "path": "releases/v340/"
   }
 }

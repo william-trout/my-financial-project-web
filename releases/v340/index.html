@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#173a59">
+<title>My Financial Project</title>
+<link rel="stylesheet" href="css/styles.css?v=20261204-278">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/styles/ag-grid.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/styles/ag-theme-quartz.css">
+<style>
+.financial-grid{width:100%;min-width:0;font-size:14px;margin-bottom:12px}
+.grid-toolbar{display:flex;justify-content:flex-end;margin:8px 0}
+.grid-toolbar button,.financial-grid button,.grid-columns-dialog button{padding:6px 10px;border:1px solid #aab8c5;border-radius:5px;background:#fff;color:#173a59;cursor:pointer}
+.grid-columns-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.grid-columns-heading h3{margin:0}.grid-columns-dialog .grid-columns-close{font-size:24px;line-height:1;width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;background:transparent;color:#173a59}\n.grid-columns-dialog{width:min(340px,90vw);max-height:80vh;border:1px solid #aab8c5;border-radius:10px;padding:16px;color:#173a59;background:white}
+.grid-columns-dialog::backdrop{background:#0005}
+.grid-column-option{display:flex;align-items:center;gap:6px;margin:8px 0}
+.grid-column-option label{flex:1}
+.grid-columns-dialog>button{margin:8px 6px 0 0}
+.financial-grid .ag-cell{display:flex;align-items:center}.financial-grid .ag-cell[style*="right"]{justify-content:flex-end}
+.grid-diagnostic{display:none!important}.grid-error{padding:8px;color:#a00}
+
+.account-grid-header{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#e8eff5;padding:0 14px 0 0}.account-grid-header h3{margin:0}.account-grid-header .grid-toolbar{margin:0}.account-group .ag-row{cursor:pointer}
+.account-group .account-grid-header{background:#e8eff5!important;display:flex;align-items:center;justify-content:space-between;padding:0 12px 0 0}.account-group .account-grid-header h3,.account-group .account-grid-header .grid-toolbar{background:transparent!important}.grid-icon-button{display:inline-flex;align-items:center;justify-content:center;width:36px;height:34px;padding:0!important;vertical-align:middle;line-height:1}.grid-icon-button svg{pointer-events:none}
+.financial-grid{--ag-cell-horizontal-padding:2px;--ag-header-column-separator-width:1px}.financial-grid .ag-cell,.financial-grid .ag-header-cell{padding-left:2px;padding-right:2px}.financial-grid .financial-left-header .ag-header-cell-label{justify-content:flex-start}.financial-grid .financial-right-header .ag-header-cell-label{justify-content:flex-end}.financial-grid .ag-cell .grid-icon-button{margin-left:0;margin-right:0;width:34px}
+.financial-grid input[data-transaction-id]{width:20px;height:20px;margin:0;vertical-align:middle;cursor:pointer}
+.transaction-grid-toolbar{display:flex!important;justify-content:space-between!important;align-items:center;gap:8px;width:100%}
+.floating-search-panel:not([hidden]){display:block!important;position:fixed!important;top:50%;left:50%;transform:translate(-50%,-50%);width:min(92vw,480px);max-height:80dvh;overflow:auto;z-index:1000;background:white;box-shadow:0 0 0 100vmax #0005,0 8px 30px #0004;border-radius:12px;padding:16px;box-sizing:border-box}.floating-search-panel[hidden]{display:none!important}
+.compact-transaction-cell{display:flex;flex-direction:column;justify-content:center;height:100%;line-height:16px;padding:2px 0;box-sizing:border-box;overflow:hidden}.compact-transaction-cell>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.compact-transaction-cell .tx-primary{font-size:14px;font-weight:600}.compact-transaction-cell .tx-secondary{font-size:11px;color:#526778}
+.compact-transaction-cell.transaction-combined{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:6px;width:100%}.transaction-combined-details{flex:1;min-width:0;text-align:left}.transaction-combined-amounts{flex:none;text-align:right}.transaction-combined-details>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.transaction-grid-toolbar{justify-content:flex-start!important;gap:8px}.transaction-grid-toolbar select{min-width:0;max-width:100%;padding:7px;border:1px solid #b9cbd8;border-radius:7px;background:white;font:inherit}
+.tx-status-icon{display:inline-block;width:14px;font-size:11px;font-weight:700;text-align:center;margin-right:2px}.tx-status-ok{color:#16803d}.tx-status-pending{color:#8a6200}.compact-transaction-cell .tx-invalid{color:#b42318;font-weight:600}
+.tx-reconciliation{flex:0 0 14px;text-align:center;font-size:13px;font-weight:700;align-self:center}.tx-status-icon.tx-approval-dot{color:#b42318;font-size:9px;width:10px;margin-right:3px}
+.transaction-combined-details .tx-date-line{display:flex;align-items:center;gap:5px}.tx-needs-approval{color:#b42318;font-size:10px;font-weight:600;white-space:nowrap;margin-left:auto}
+.compact-transaction-cell.transaction-combined{gap:2px}.tx-reconciliation{flex:0 0 11px}.financial-grid:has(.transaction-combined) .ag-cell:has(input[type=checkbox]){padding-left:0!important;padding-right:0!important;display:flex;align-items:center;justify-content:center}.financial-grid:has(.transaction-combined) .ag-cell:has(.grid-icon-button){padding-left:0!important;padding-right:0!important}.financial-grid:has(.transaction-combined) .grid-icon-button{min-width:0;width:28px;padding:2px}
+button.grid-icon-button[aria-label="Edit"]{border:0!important;background:transparent!important;box-shadow:none!important}button.grid-icon-button[aria-label="Edit"]:focus-visible{outline:2px solid currentColor;outline-offset:-2px}.transaction-combined-details .tx-needs-approval{margin-left:auto;margin-right:auto}
+.editor-transaction-status{display:flex;align-items:center;gap:20px;grid-column:1/-1}.editor-transaction-status .editor-check{margin:0}.editor-dialog.editor-bank-cleared{background:#e4f5e7!important}.editor-dialog.editor-bank-cleared form,.editor-dialog.editor-bank-cleared .editor-header,.editor-dialog.editor-bank-cleared .editor-actions{background:transparent!important}
+.tx-reconciliation.tx-reconciled{border:1px solid currentColor;border-radius:50%;box-sizing:border-box;height:13px;flex-basis:13px;line-height:11px;font-size:10px}.tx-reconciliation{flex-basis:13px}
+.transaction-grid-toolbar{gap:4px!important;flex-wrap:nowrap!important}.transaction-grid-toolbar select{min-width:0;flex:0 1 auto}.transaction-grid-toolbar .grid-jump-button{display:inline-flex;align-items:center;justify-content:center;flex:0 0 30px;width:30px;height:34px;padding:0!important;border:0!important;background:transparent!important;box-shadow:none!important;color:inherit}.grid-jump-button:focus-visible{outline:2px solid currentColor}
+.transaction-grid-toolbar .filter-toggle{display:inline-flex;align-items:center;justify-content:center;flex:0 0 34px;width:34px;min-width:0;height:34px;padding:0!important}.transaction-grid-toolbar .filter-toggle svg{width:22px;height:22px;flex:none}
+ .account-group .ag-row-drag{cursor:grab;touch-action:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:32px}.account-group .ag-row-drag:active{cursor:grabbing}.account-group .ag-row-drag .ag-icon{font-size:17px}
+.account-group .ag-cell[col-id="order"],.account-group .ag-cell[col-id="edit"]{padding-left:1px!important;padding-right:1px!important;justify-content:center}.account-group .ag-cell[col-id="edit"] .grid-icon-button{width:32px;height:32px}.account-group .ag-cell[col-id="order"] .ag-row-drag{width:24px;height:32px}
+
+#detail #pageTitle.account-register-title{display:flex!important;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.account-header-balance{margin-left:auto;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}#pageText{white-space:pre-wrap}#pageText[hidden]{display:none!important}.transaction-form textarea{width:100%;box-sizing:border-box;border:1px solid #b9cbd8;border-radius:8px;padding:10px;font:inherit;resize:vertical}
+.editor-dialog :focus-visible,.amount-calculator :focus-visible{outline:2px solid #1769aa!important;outline-offset:2px}
+.financial-grid .ag-cell:focus-visible,.financial-grid .ag-cell-focus{outline:2px solid #1769aa!important;outline-offset:-2px}.grid-toolbar :focus-visible,.register-filter-panel :focus-visible{outline:2px solid #1769aa!important;outline-offset:2px}
+body:has(#transactionContext:not([hidden])){height:100dvh;display:flex;flex-direction:column;overflow:hidden}body:has(#transactionContext:not([hidden]))>header{flex:none}#transactionContext{box-sizing:border-box;flex:none;display:flex;align-items:center;justify-content:flex-start;gap:7px;min-height:0;height:40px;margin:0;padding:0 10px;background:#e8eff5;color:#173a59;border-top:1px solid #a9bdce;border-bottom:1px solid #a9bdce;box-shadow:inset 0 1px 3px #173a591a;font-size:15px;font-weight:600;line-height:1}
+#transactionContext[hidden]{display:none!important}
+#transactionContext #back{box-sizing:border-box;flex:0 0 32px;display:flex;align-items:center;justify-content:center;align-self:center;width:32px;height:32px;min-height:0;min-width:0;margin:0;padding:0;border:0;border-radius:50%;background:transparent;color:inherit;box-shadow:none;cursor:pointer;line-height:1}
+#transactionContext #back svg{display:block;width:16px;height:16px;flex:none;stroke:currentColor}
+#transactionContext #back:hover{background:#173a5912}
+#transactionContext #back:active{background:#173a5924}
+#transactionContext #back[hidden]{display:none!important}
+#transactionContext #back:focus-visible{outline:3px solid #f5b841;outline-offset:1px}
+#transactionContext #contextAccount{box-sizing:border-box;display:flex;align-items:center;flex:1;min-width:0;height:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;font-weight:700;line-height:1}
+#transactionContext #contextBalance{align-self:center;white-space:nowrap;font-size:14px;font-variant-numeric:tabular-nums}
+body:has(#transactionContext:not([hidden])){height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+body:has(#transactionContext:not([hidden]))>header{flex:none}
+body:has(#transactionContext:not([hidden]))>main{flex:1;min-height:0;overflow-y:auto;overscroll-behavior-y:contain;scrollbar-width:none}
+body:has(#transactionContext:not([hidden]))>main::-webkit-scrollbar{display:none}
+body:has(#transactionContext:not([hidden]))>footer{display:none}
+body:has(#transactionContext:not([hidden])) #pageTitle{display:none!important}
+body:has(#transactionContext:not([hidden])) #pageText:not([hidden]){border:0!important;background:transparent!important;padding:4px 2px!important;margin:0 0 6px!important}
+body:has(#transactionContext:not([hidden])) #pageHeading{display:contents}
+body:has(#transactionContext:not([hidden]))>main{width:100%;max-width:none;margin:0;padding:8px 6px;box-sizing:border-box}body:has(#transactionContext:not([hidden])) #detail>.panel{display:contents}body:has(#transactionContext:not([hidden])) #accountContent{width:100%;min-width:0}body:has(#transactionContext:not([hidden])) #home>.panel{padding:6px;margin:0}
+body:has(#accountContent .budget-loading),body:has(#accountContent .budget-screen-grid){height:100dvh;overflow:hidden}body:has(#accountContent .budget-screen-grid) #pageHeading{display:none!important}body:has(#accountContent .budget-screen-grid)>main{padding:2px!important;width:100%;max-width:none}body:has(#accountContent .budget-screen-grid) #detail>.panel{display:contents}body:has(#accountContent .budget-screen-grid)>footer{display:none}
+.budget-screen-grid{--ag-header-background-color:#e5e7eb;--ag-odd-row-background-color:#fff}.budget-screen-grid .ag-header,.budget-screen-grid .ag-header-group-cell,.budget-screen-grid .ag-header-cell{background:#e5e7eb}.budget-screen-grid .ag-cell.budget-category-cell{background:#f1f2f4}.budget-screen-grid .budget-group-row .ag-cell{background:#dce0e4;font-weight:700}.budget-screen-grid .ag-header-group-cell{padding:2px 6px}.budget-screen-grid button{border:0!important;background:transparent!important;box-shadow:none!important}
+.budget-screen-grid .ag-cell{font-size:12px}.budget-screen-grid .ag-header-cell{font-size:11px}.budget-screen-grid .ag-cell.budget-category-cell>div{width:100%}
+.budget-screen-grid .ag-cell.budget-readonly{background:#f1f2f4}.budget-screen-grid .ag-row:not(.budget-group-row) .ag-cell.budget-editable{background:#fff}.budget-screen-grid .budget-group-row .ag-cell{background:#dce0e4}.budget-month-panel{flex:1;min-width:0;border:1px solid #91a8bd;border-radius:9px;background:#f5f9fc;padding:4px 5px;line-height:16px}.budget-month-panel span{font-variant-numeric:tabular-nums}.budget-screen-grid .ag-header-group-cell button{font-size:20px;padding:0 2px!important}
+body:has(#accountContent .budget-screen-grid)>main #detail{height:100%;min-height:0}body:has(#accountContent .budget-screen-grid) #accountContent{height:100%;min-height:0;display:flex;flex-direction:column}body:has(#accountContent .budget-screen-grid) .budget-screen-grid{flex:1 1 0;min-height:0!important;height:auto!important}
+.budget-screen-grid{--ag-cell-horizontal-padding:3px;--ag-grid-size:3px;--ag-font-size:11px}
+.budget-screen-grid .ag-cell{font-size:11px;padding-left:3px;padding-right:3px}
+.budget-screen-grid .ag-header-cell,.budget-screen-grid .ag-header-group-cell{padding:1px 3px;font-size:10px}
+.budget-screen-grid .budget-month-panel{padding:2px 3px;line-height:12px;border-radius:5px}
+.budget-screen-grid .ag-header-group-cell button{font-size:16px}
+
+/* Month status uses the actual local calendar month. Inputs stay white; totals remain dark. */
+.budget-screen-grid .ag-header-group-cell.budget-month-current,.budget-screen-grid .ag-header-cell.budget-month-current{background:#c4dfc7}
+.budget-screen-grid .ag-header-group-cell.budget-month-future,.budget-screen-grid .ag-header-cell.budget-month-future{background:#e0f0e0}
+.budget-screen-grid .budget-month-panel.budget-month-current{background:#e3f1e3;border-color:#81ac87}
+.budget-screen-grid .budget-month-panel.budget-month-future{background:#f1f8f0;border-color:#b0cbb2}
+.budget-screen-grid .ag-cell.budget-readonly.budget-month-current{background:#e1efe1}
+.budget-screen-grid .ag-cell.budget-readonly.budget-month-future{background:#f0f7ef}
+.budget-screen-grid .budget-group-row .ag-cell.budget-month-current{background:#c4dfc7}
+.budget-screen-grid .budget-group-row .ag-cell.budget-month-future{background:#dcecdc}
+
+.budget-screen-grid .ag-cell.budget-month-boundary,.budget-screen-grid .ag-header-cell.budget-month-boundary,.budget-screen-grid .ag-header-group-cell.budget-month-boundary{border-right:2px solid #000!important}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/dist/ag-grid-community.min.js" defer></script>
+<style>
+.mfp-settings-accordion .mfp-settings-action{display:block;width:100%;box-sizing:border-box;min-height:44px;margin:8px 0 0;padding:10px 12px;border:1px solid #173a59;border-radius:8px;background:#173a59;color:#fff;font:inherit;font-weight:600;text-align:center;cursor:pointer}
+.mfp-settings-accordion .mfp-settings-action[hidden]{display:none!important}
+.mfp-settings-accordion .mfp-settings-action:disabled{opacity:.45;cursor:default}
+.mfp-settings-accordion .mfp-settings-action:focus-visible{outline:3px solid #2376b9;outline-offset:2px}
+.mfp-settings-accordion .mfp-settings-action:focus{background:#245b83}
+.mfp-settings-accordion .mfp-settings-actions{display:grid;gap:8px;margin:10px 0}
+.mfp-settings-accordion .mfp-settings-actions>.mfp-settings-action{margin:0}
+.mfp-settings-accordion .mfp-settings-subgroup{margin:10px 0 14px 14px;padding:0 0 0 10px;border-left:2px solid #d0dce6}
+.mfp-settings-accordion .mfp-settings-subgroup .mfp-settings-action{width:auto;min-height:40px}
+.mfp-settings-accordion .mfp-password-row{display:flex;align-items:center;gap:6px;min-width:0;margin-top:5px}
+.mfp-settings-accordion .mfp-password-row input{flex:1;min-width:0;width:100%;box-sizing:border-box;min-height:42px;padding:8px;border:1px solid #aab7c5;border-radius:7px;font:inherit}
+.mfp-password-row input::-ms-reveal,.mfp-password-row input::-ms-clear{display:none}
+.mfp-settings-accordion .mfp-password-eye{display:inline-flex;flex:0 0 42px;width:42px;height:42px;align-items:center;justify-content:center;padding:0;border:1px solid #aab7c5;border-radius:7px;background:white;color:#173a59;cursor:pointer}
+</style>
+<style>
+.mfp-import-preview-grid .ag-row.mfp-preview-duplicate,
+.mfp-import-preview-grid .ag-row.mfp-preview-excluded{background-color:#f2f3f4;color:#87919b}
+.mfp-import-preview-grid .ag-row.mfp-preview-excluded .mfp-preview-text{text-decoration:line-through}
+.mfp-import-preview-grid .ag-cell{overflow:hidden;white-space:nowrap;min-width:0;text-overflow:ellipsis}
+.mfp-import-preview-grid .ag-cell-wrapper,.mfp-import-preview-grid .ag-cell-value{min-width:0;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mfp-import-preview-grid .ag-cell .mfp-shared-dropdown{min-width:0;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;box-sizing:border-box}
+.mfp-import-preview-grid .ag-header-cell-text{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+</style>
+<style>
+dialog.mfp-import-config{width:calc(100vw - 8px);max-width:calc(100vw - 8px);padding:6px;box-sizing:border-box}
+.mfp-import-config h3{margin:4px 0 8px}
+.mfp-import-config .mfp-config-tabs,.mfp-import-config .mfp-config-body,.mfp-import-config .mfp-mapping-table,.mfp-import-config .mfp-exclusion-table{width:100%;max-width:100%;box-sizing:border-box}
+.mfp-import-config .mfp-config-tabs button{flex:1 1 0;min-width:0;overflow-wrap:anywhere;font-size:clamp(11px,3.4vw,14px)}
+.mfp-import-config .mfp-mapping-table th:first-child{width:40%}
+.mfp-import-category-autocomplete{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
+.mfp-import-category-autocomplete .autocomplete-results[popover]{padding:0;border:1px solid #b9cbd8;background:white;color:#173a59;overflow-y:auto}
+</style>
+<style>
+ .mfp-import-summary{margin:4px 0;font-size:12px;line-height:1.3}
+ .mfp-import-actions,.mfp-import-grid-tools{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+ .mfp-import-actions{margin:4px 0 8px}
+ .mfp-import-grid-tools{margin:0 0 5px}
+ .mfp-import-actions button,.mfp-import-grid-tools button{margin:0;min-height:30px;padding:4px 8px;font-size:12px}
+ .mfp-import-actions .editor-primary{margin-left:auto}
+ .mfp-import-preview-grid{margin-bottom:0}
+ .mfp-import-preview-grid .ag-header-cell-resize{width:12px;touch-action:none}
+ .mfp-import-grid-tools .mfp-preview-resize-button{min-width:32px;font-size:18px;line-height:1;padding:4px 6px}
+</style>
+<style>
+ .mfp-import-grid-tools{flex-wrap:nowrap;gap:4px;min-width:0;position:sticky;top:0;z-index:4;background:#fff;padding:2px 0}
+ .mfp-import-grid-tools .mfp-shared-dropdown{min-width:0;max-width:160px;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .mfp-import-grid-tools button{flex-shrink:0;white-space:nowrap}
+ #collapseTitleButton,#restoreTitleButton{display:inline-flex;align-items:center;justify-content:center;width:28px;min-width:28px;height:28px;padding:0;margin:0;border:0;border-radius:4px;font-size:19px;line-height:1;background:transparent;color:inherit;cursor:pointer}
+ #transactionContext #restoreTitleButton{flex:0 0 28px;position:static;background:#173a59;color:#fff;height:28px;width:28px;min-width:28px;box-shadow:0 1px 3px #0004}
+ #restoreTitleButton[hidden]{display:none!important}
+ body.mfp-title-collapsed>header{display:none!important}
+ 
+ body:has(#accountContent .mfp-import-preview-stage) #pageText{display:none!important}
+</style>
+<style>.mfp-import-file-picker[hidden],.mfp-import-actions[hidden],.mfp-import-summary[hidden],.mfp-import-preview-stage[hidden]{display:none!important}</style>
+</head>
+<body>
+<div id="mfp-storage-guard" role="status" aria-live="polite" hidden style="display:none;position:fixed;inset:0;z-index:2147483647;background:#0005;align-items:center;justify-content:center;padding:16px;box-sizing:border-box"><div style="background:#fff;color:#173852;border:1px solid #aab8c5;border-radius:10px;padding:16px;max-width:320px;text-align:center;box-shadow:0 4px 16px #0003"><strong>Checking database…</strong><p style="margin:8px 0 0">This explicit database operation temporarily pauses editing. Automatic saving does not use this overlay.</p></div></div>
+<header style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><h1 style="font-size:clamp(12px,4.1vw,19px);white-space:nowrap;flex:1;min-width:0;margin:0">My Financial Project <small style="font-size:10px;font-weight:normal;white-space:nowrap">v340 · <span id="appBuild">JS pending</span> · <span id="dbBuild">DB —</span></small></h1><button id="collapseTitleButton" type="button" aria-label="Collapse application header" title="Collapse application header" aria-expanded="true">⌃</button><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header><div id="integration-save-state" role="status" aria-live="polite" hidden style="display:none;flex:none;padding:6px 10px;font-size:13px;background:#fff0e8;color:#a02828"><span id="integration-save-message"></span> <button id="integration-banner-authorize" type="button" hidden>Allow file access</button></div><div id="transactionContext"><button id="back" type="button" aria-label="Back to Home" title="Back to Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button><span id="contextAccount"></span><span id="contextBalance"></span><button id="restoreTitleButton" type="button" aria-label="Restore application header" title="Restore application header" aria-expanded="false" hidden>⌄</button></div>
+<main>
+<section id="home">
+
+<div class="grid">
+<button class="tile" data-page="Accounts"><span class="symbol">💼</span><strong>Accounts</strong><small>Balances &amp; registers</small></button>
+<button class="tile" data-page="Transactions"><span class="symbol">↔️</span><strong>Transactions</strong><small>Search &amp; manage</small></button>
+<button class="tile" data-page="Budget"><span class="symbol">📊</span><strong>Budget</strong><small>Categories &amp; balances</small></button>
+<button class="tile" data-page="Import"><span class="symbol">📥</span><strong>Transaction Import</strong><small>Empower CSV preview</small></button>
+<button class="tile" data-page="Reports"><span class="symbol">📅</span><strong>Reports</strong><small>Monthly summaries</small></button>
+<button class="tile" data-page="Settings"><span class="symbol">⚙️</span><strong>Settings</strong><small>Backups &amp; preferences</small></button>
+</div>
+
+</section>
+<script>
+document.addEventListener("keydown",function(e){
+  if(e.key!=="Enter"||!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey||e.repeat||e.isComposing)return;
+  const popup=[...document.querySelectorAll(".editor-overlay,dialog[open]")].filter(el=>el.getClientRects().length).at(-1);
+  const scope=popup||document.getElementById("detail");
+  if(!scope||(!popup&&scope.hidden))return;
+  const primary=scope.querySelector('[data-primary-action="true"]:not(:disabled),button.editor-primary:not(:disabled),button[type="submit"].editor-primary:not(:disabled)');
+  if(!primary||!primary.getClientRects().length)return;
+  e.preventDefault();e.stopImmediatePropagation();primary.click();
+},true);
+function mainMenuArrowTarget(rects,index,key){
+ if(!rects.length)return -1;
+ if(index<0)return 0;
+ const rows=[];
+ for(const i of rects.map((_,i)=>i).sort((a,b)=>rects[a].top-rects[b].top||rects[a].left-rects[b].left)){
+  const row=rows.find(r=>Math.abs(rects[r[0]].top-rects[i].top)<2);
+  if(row)row.push(i);else rows.push([i]);
+ }
+ for(const row of rows)row.sort((a,b)=>rects[a].left-rects[b].left);
+ const r=rows.findIndex(row=>row.includes(index)),col=rows[r].indexOf(index);
+ if(key==="ArrowLeft"||key==="ArrowRight")return rows[r][col+(key==="ArrowLeft"?-1:1)]??index;
+ const adjacent=rows[r+(key==="ArrowUp"?-1:1)];
+ if(!adjacent)return index;
+ const center=i=>rects[i].left+rects[i].width/2;
+ return adjacent.reduce((best,i)=>Math.abs(center(i)-center(index))<Math.abs(center(best)-center(index))?i:best,adjacent[0]);
+}
+function focusMainMenuFirst(){
+  const home=document.getElementById("home");
+  if(home&&!home.hidden&&getComputedStyle(home).display!=="none")home.querySelector("button.tile:not(:disabled)")?.focus();
+}
+document.addEventListener("DOMContentLoaded",()=>{if(!location.hash){focusMainMenuFirst();requestAnimationFrame(()=>requestAnimationFrame(focusMainMenuFirst));setTimeout(focusMainMenuFirst,350);setTimeout(focusMainMenuFirst,900);}});
+document.addEventListener("keydown",function(e){
+  if(!["ArrowDown","ArrowUp","ArrowRight","ArrowLeft"].includes(e.key)||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+  const home=document.getElementById("home");
+  if(!home||home.hidden||getComputedStyle(home).display==="none"||document.querySelector("dialog[open],.editor-overlay,.amount-calculator-overlay"))return;
+  const tiles=[...home.querySelectorAll("button.tile:not(:disabled)")].filter(b=>b.getClientRects().length);
+  if(!tiles.length)return;
+  const active=document.activeElement;
+  if(active?.closest("input,textarea,select,[contenteditable=true]"))return;
+  if(active&&!tiles.includes(active)&&active!==document.body&&active!==document.documentElement)return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  const next=mainMenuArrowTarget(tiles.map(b=>b.getBoundingClientRect()),tiles.indexOf(active),e.key);
+  if(next>=0)tiles[next].focus();
+},true);
+</script>
+<section id="detail" hidden>
+
+<div class="panel"><div id="pageHeading"><h2 id="pageTitle"></h2><p id="pageText"></p></div><div id="accountContent"></div></div>
+</section>
+</main>
+
+<script src="js/transaction-lookups.js?v=20261204-278" defer></script>
+<script src="production-integration/dropdown.js?v=20261205-337" defer></script>
+<script src="production-integration/transaction-editor.js?v=20261205-340" defer></script>
+<script src="js/memory-diagnostics.js?v=20261204-278" defer></script>
+<script src="production-integration/bootstrap.js?v=20261205-338" defer></script>
+<script src="production-integration/empower-preview-core.js?v=20261205-336" defer></script>
+<script src="production-integration/empower-import.js?v=20261205-337" defer></script>
+<script src="production-integration/app.js?v=20261205-340" defer></script>
+<script src="production-integration/ynab-schema.js?v=20261204-303" defer></script>
+<script src="js/onedrive-browser.js?v=20261204-278" defer></script>
+<script src="production-integration/ynab4-import.js?v=20261205-329" defer></script>
+<script src="production-integration/budget-grid.js?v=20261205-340" defer></script>
+</body>
+</html>
