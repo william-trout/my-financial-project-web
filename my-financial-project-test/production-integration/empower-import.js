@@ -7,7 +7,7 @@ function readDraft(key){const cached=draftMemory.get(key);if(cached&&!finishedDr
 function writeDraft(key,draft){if(finishedDrafts.has(draft.id))return;draftMemory.set(key,draft);localStorage.setItem(key,JSON.stringify(draft));}
 function removeDraft(key,id){const current=readDraft(key);if(current&&current.id!==id)return false;const persisted=localStorage.getItem(key);if(persisted&&JSON.parse(persisted).id!==id)return false;finishedDrafts.add(id);draftMemory.delete(key);localStorage.removeItem(key);if(localStorage.getItem(key)!==null)throw Error("Draft storage deletion could not be verified.");return true;}
 function completeDraft(key,id){finishedDrafts.add(id);const cached=draftMemory.get(key);if(cached?.id===id)draftMemory.delete(key);const persisted=localStorage.getItem(key);if(persisted&&JSON.parse(persisted).id===id)localStorage.removeItem(key);const remaining=localStorage.getItem(key);if(remaining&&JSON.parse(remaining).id===id)throw Error("Draft storage deletion could not be verified.");}
-const {UNASSIGNED_MAPPING,mappingScope,payeeKey,payeeIndex,hasMappedNotes,importNotes,applyPayeeNotes,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,applyCategoryOverrides,historicalCategories,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets}=globalThis.MFPEmpowerPreviewCore;
+const {UNASSIGNED_MAPPING,mappingScope,payeeIndex,hasMappedNotes,importNotes,applyPayeeNotes,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,applyCategoryOverrides,historicalCategories,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets}=globalThis.MFPEmpowerPreviewCore;
 const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 const button=(text,fn)=>{const b=el("button",text);b.type="button";b.onclick=fn;return b;};
 function options(list,value,label="Choose option",gridNavigation=false){return window.MFPDropdown.create(list,value,{label,minWidth:320,gridNavigation});}
@@ -695,7 +695,7 @@ function render(host){
   const commit=()=>{
    if(disposed||working||grid!==p.api||restoringGrid||!input.isConnected)return;
    const live=preview.find(r=>r.id===x.id);if(!live||live.status!=="Ready")return;
-   const next=isPayee?(existingPayees.get(payeeKey(input.value))??input.value.trim()):importNotes(live.description,input.value,true);
+   const next=isPayee?input.value.trim():importNotes(live.description,input.value,true);
    if(next===committed){dirty=false;input.value=next;return;}
    committed=next;dirty=false;input.value=next;input.title=next;
    if(isPayee){manualPayees.set(live.id,next);live.mfpPayee=next;}else{manualNotes.set(live.id,next);live.mfpNotes=next;}
@@ -703,10 +703,7 @@ function render(host){
    const rowIndex=p.api.getRowNode(String(live.id))?.rowIndex??p.node.rowIndex;
    if(isPayee)refreshTransfers({rowIndex,rowId:live.id,column:fieldName});else requestAnimationFrame(()=>{if(grid===p.api&&!disposed)grid.refreshCells({rowNodes:[p.node],columns:[fieldName],force:true});});
   };
-  if(isPayee){
-   const search=q=>{const key=payeeKey(q),items=new Map(existingPayees);for(const name of manualPayees.values())if(name&&!items.has(payeeKey(name)))items.set(payeeKey(name),name);return [...items.values()].filter(name=>!key||payeeKey(name).includes(key)).sort((a,b)=>a.localeCompare(b)).slice(0,100);};
-   window.TransactionEditor.attachAutocomplete(input,"payee",[],()=>"",()=>{dirty=true;commit();},{search,floating:true,gridNavigation:true});
-  }
+  if(isPayee){input.setAttribute("autocomplete","off");input.spellcheck=false;}
   input.addEventListener("input",()=>{dirty=true;});
   input.addEventListener("focus",()=>input.select());
   input.addEventListener("blur",()=>{if(dirty)commit();});
