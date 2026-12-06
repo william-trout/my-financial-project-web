@@ -1,6 +1,6 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261204-296";
 import {createDispatcher} from "./service-contract.js?v=20261205-341";
-import "./empower-preview-core.js?v=20261206-349";
+import "./empower-preview-core.js?v=20261206-352";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
@@ -1525,7 +1525,8 @@ async function readImportPreviewData(){
  const data=await readImportConfiguration();
  const tx=nr("SELECT t.entity_id id,t.account_id account,t.txn_date date,t.amount_milliunits amount,t.import_id,p.name payee,t.category_id,t.target_account_id,t.transfer_transaction_id,EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AS is_split,EXISTS(SELECT 1 FROM mfp_split_transfers s WHERE s.counterpart_id=t.entity_id) AS is_split_counterpart FROM transactions t LEFT JOIN payees p ON p.entity_id=t.payee_id WHERE COALESCE(t.deleted,0)=0");
  const payeeHistory=nr("SELECT t.entity_id id,t.txn_date date,t.amount_milliunits amount,t.category_id,p.name payee FROM transactions t JOIN payees p ON p.entity_id=t.payee_id JOIN accounts a ON a.entity_id=t.account_id WHERE COALESCE(t.deleted,0)=0 AND COALESCE(p.deleted,0)=0 AND COALESCE(t.accepted,0)=1 AND a.on_budget=1 AND t.category_id IS NOT NULL AND COALESCE(t.target_account_id,\'\')=\'\' AND COALESCE(t.transfer_transaction_id,\'\')=\'\' AND NOT EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers s WHERE s.counterpart_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_invalid_categories c WHERE c.transaction_id=t.entity_id)");
- return {...data,tx,payeeHistory};
+ const payees=nr("SELECT name FROM payees WHERE COALESCE(deleted,0)=0 ORDER BY rowid");
+ return {...data,tx,payeeHistory,payees};
 }
 function commitEmpowerImport(raw,selection,baseline,draftId=null){
  if(!native||baseline?.revision!==revision)throw conflict();
@@ -1547,13 +1548,13 @@ function commitEmpowerImport(raw,selection,baseline,draftId=null){
    };
    const txId=idFactory("transactions"),payeeId=idFactory("payees");
    const newIds=new Map(selected.map(r=>[r.id,txId()])),existingIds=new Map(data.tx.map(t=>[String(t.id),t.id])),generatedIds=new Map(selected.filter(r=>r.createTransferCounterpart).map(r=>[r.id,txId()])),accountById=new Map(data.accounts.map(a=>[String(a.id),a]));
-   const payees=new Map(nr("SELECT entity_id,name FROM payees WHERE COALESCE(deleted,0)=0 ORDER BY rowid").map(p=>[String(p.name),p.entity_id]));
-   const payeeFor=name=>{if(!name)return null;if(!payees.has(name)){const id=payeeId();nx("INSERT INTO payees(entity_id,name,deleted,hidden) VALUES(?,?,0,0)",[id,name]);payees.set(name,id);}return payees.get(name);};
+   const payees=new Map();for(const p of nr("SELECT entity_id,name FROM payees WHERE COALESCE(deleted,0)=0 ORDER BY rowid")){const key=core.payeeKey(p.name);if(key&&!payees.has(key))payees.set(key,p.entity_id);}
+   const payeeFor=name=>{name=String(name??"").trim();const key=core.payeeKey(name);if(!key)return null;if(!payees.has(key)){const id=payeeId();nx("INSERT INTO payees(entity_id,name,deleted,hidden) VALUES(?,?,0,0)",[id,name]);payees.set(key,id);}return payees.get(key);};
    for(const r of selected){
     const id=newIds.get(r.id);
-    nx("INSERT INTO transactions(entity_id,account_id,payee_id,category_id,amount_milliunits,txn_date,cleared,accepted,deleted,target_account_id,transfer_transaction_id,import_id) VALUES(?,?,?,?,?,?,'Cleared',0,0,NULL,NULL,?)",[id,accountIds.get(String(r.accountId)),payeeFor(r.description),r.categoryId?categoryIds.get(String(r.categoryId)):null,r.cents/100,r.date,r.importId]);
+    nx("INSERT INTO transactions(entity_id,account_id,payee_id,category_id,amount_milliunits,txn_date,cleared,accepted,deleted,target_account_id,transfer_transaction_id,import_id) VALUES(?,?,?,?,?,?,'Cleared',0,0,NULL,NULL,?)",[id,accountIds.get(String(r.accountId)),payeeFor(r.mfpPayee),r.categoryId?categoryIds.get(String(r.categoryId)):null,r.cents/100,r.date,r.importId]);
     if(r.pendingTransferLabel)nx("INSERT INTO mfp_invalid_categories(transaction_id,label) VALUES(?,?)",[id,r.pendingTransferLabel]);
-    if(r.notes||r.importReviewNote)nx("INSERT INTO mfp_transaction_notes(transaction_id,notes) VALUES(?,?)",[id,[r.notes,r.importReviewNote].filter(Boolean).join("\n")]);
+    if(r.mfpNotes||r.importReviewNote)nx("INSERT INTO mfp_transaction_notes(transaction_id,notes) VALUES(?,?)",[id,[r.mfpNotes,r.importReviewNote].filter(Boolean).join("\n")]);
    }
    for(const r of selected){
     if(!r.transferTargetId)continue;
@@ -1561,7 +1562,7 @@ function commitEmpowerImport(raw,selection,baseline,draftId=null){
     const otherId=r.transferPairId?newIds.get(r.transferPairId):r.existingTransferId?existingIds.get(r.existingTransferId):generatedIds.get(r.id);
     if(otherId==null||targetAccount==null)throw Error("Missing transfer counterpart.");
     if(r.createTransferCounterpart){
-     nx("INSERT INTO transactions(entity_id,account_id,payee_id,category_id,amount_milliunits,txn_date,cleared,accepted,deleted,target_account_id,transfer_transaction_id,import_id) VALUES(?,?,?,NULL,?,?,'Uncleared',0,0,?,?,NULL)",[otherId,targetAccount,payeeFor(r.description),-r.cents/100,r.date,sourceAccount,sourceId]);
+     nx("INSERT INTO transactions(entity_id,account_id,payee_id,category_id,amount_milliunits,txn_date,cleared,accepted,deleted,target_account_id,transfer_transaction_id,import_id) VALUES(?,?,?,NULL,?,?,'Uncleared',0,0,?,?,NULL)",[otherId,targetAccount,payeeFor(r.mfpPayee),-r.cents/100,r.date,sourceAccount,sourceId]);
     }else if(r.existingTransferId){
      const old=no("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[otherId]);
      if(!old||old.account_id!==targetAccount||old.txn_date!==r.date||Math.round(Number(old.amount_milliunits)*100)!==-r.cents||old.target_account_id||old.transfer_transaction_id||no("SELECT 1 AS found FROM transaction_splits WHERE parent_transaction_id=?",[otherId])||no("SELECT 1 AS found FROM mfp_split_transfers WHERE counterpart_id=?",[otherId]))throw Error("Existing transfer counterpart changed.");
