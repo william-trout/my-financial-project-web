@@ -13,7 +13,7 @@ export class AutoSync extends EventTarget{
   if(this.error?.code==="MFP_EXTERNAL_MISSING")return {kind:"warning",text:"External file missing — working database retained. Recover to new file."};
   if(s.simulation||s.conflict||this.error?.code==="MFP_EXTERNAL_CONFLICT")return {kind:"conflict",text:"Database conflict — both versions retained"};
   if(this.running)return {kind:"saving",text:"Saving to external database…"};
-  if(this.error?.code==="MFP_EXTERNAL_PERMISSION")return s.clean?{kind:"pending",text:"External verification awaiting file permission"}:{kind:"warning",text:"External save paused — allow file access. Changes retained locally."};
+  if(this.error?.code==="MFP_EXTERNAL_PERMISSION")return s.clean?{kind:"pending",text:"Last check-in recorded — use Check In Now to verify the external file"}:{kind:"pending",text:"Saved locally in OPFS — Check In Now to update the external file"};
   if(this.error)return {kind:"warning",text:"Saved locally — "+this.error.message};
   if(s.clean&&this.verified)return {kind:"saved",text:"All changes saved to "+s.name};
   if(s.clean)return {kind:"pending",text:"Last check-in recorded — external verification pending"};
@@ -52,7 +52,7 @@ export class AutoSync extends EventTarget{
    await this.execute(()=>this.provider.checkIn());
    this.error=null;this.checkRequested=this.verifyGeneration!==generation;
    this.verified=!this.checkRequested;this.firstDirty=null;
-  }catch(e){this.error=e;this.verified=false;throw e;}
+  }catch(e){this.error=(e.name==="NotAllowedError"||e.name==="SecurityError")?Object.assign(Error("External file permission unavailable. Use Check In Now."),{code:"MFP_EXTERNAL_PERMISSION"}):e;this.verified=false;throw this.error;}
   finally{
    this.running=false;this.notify();
    if(!this.error&&(!this.provider.status(this.revision()).clean||this.checkRequested))this.wake();

@@ -76,7 +76,7 @@ export function backupSettings({status,snapshot,prepare,activate,pick,log,onErro
     if(await activate(handle)){prepared=null;box.hidden=true;box.replaceChildren();message.textContent="Verified schema-6 budget loaded. Source unchanged.";}
     else message.textContent="Budget switch cancelled; current budget unchanged.";
    }
-   select.onclick=()=>{if(busy)return;let selected;try{selected=pick();}catch(e){message.textContent=e.message;return;}run(async()=>{const [handle]=await selected;if(!handle)return;await handle.requestPermission({mode:"readwrite"});await finish(handle);});};
+   select.onclick=()=>{if(busy)return;let selected;try{selected=pick();}catch(e){message.textContent=e.message;return;}run(async()=>{const [handle]=await selected;if(!handle)return;await finish(handle);});};
    save.onclick=()=>{if(busy||!prepared)return;
     try{verifiedSchema6Bytes(prepared.bytes);}catch(e){clearDestination();message.textContent=e.message;return;}
     if(typeof window.showSaveFilePicker!=="function"){download(prepared.bytes,prepared.filename);select.hidden=false;message.textContent="Select the downloaded SQLite file using the button below to complete loading.";return;}

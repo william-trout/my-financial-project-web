@@ -27,8 +27,8 @@ async function replaceExternal(handle,bytes,expected){
  let stream=await handle.createWritable({keepExistingData:false,mode:"exclusive"});
  try{await stream.write(bytes);if(!matches((await snapshot(handle)).fingerprint,expected))throw externalConflict();await stream.close();stream=null;}finally{if(stream)try{await stream.abort();}catch{}}
 }
-async function permission(handle,request=false){const opts={mode:"readwrite"};if(await handle.queryPermission(opts)==="granted")return true;return request&&await handle.requestPermission(opts)==="granted";}
-const permissionRequired=()=>Object.assign(Error("External file access required — allow read/write access to resume automatic saving."),{code:"MFP_EXTERNAL_PERMISSION"});
+async function permission(handle){return await handle.queryPermission({mode:"readwrite"})==="granted";}
+const permissionRequired=()=>Object.assign(Error("External file access required — use Check In Now. Your OPFS changes are retained."),{code:"MFP_EXTERNAL_PERMISSION"});
 export class LocalCheckout{
  constructor(rpc,log,background){this.rpc=rpc;this.log=log;this.background=background;this.record=null;this.identity={connected:false};this.available=typeof window.showOpenFilePicker==="function";}
  async load(){this.record=await store(null,true);this.identity=await this.rpc("checkoutIdentity");if(this.record&&!this.identity.connected&&this.record.phase==="releasing"){await store(null);this.record=null;}return this.status();}
@@ -45,7 +45,7 @@ export class LocalCheckout{
   this.log("Selected external budget file: "+handle.name);
   await this.rpc("validateCheckoutFile",source.bytes);
   this.log("Validated schema 6 and database marker.");
-  if(!confirmed&&!window.confirm("Open this budget?\n\n"+handle.name+"\n\nAutomatic saving will write to this selected file. Keep a backup of your original database."))return null;
+  if(!confirmed&&!window.confirm("Open this budget?\n\n"+handle.name+"\n\nEdits are saved to the local working database. Check In Now updates this selected file; automatic check-in runs only when permission is already available. Keep a backup of your original database."))return null;
   const record={id,name:handle.name,handle,baseline:source.fingerprint,lastCheckedRevision:null,pending:null,phase:"checking-out"};
   // Persist before importing. If interrupted, never silently attach a different file.
   await this.save(record);this.log("Checkout source SHA-256 "+source.fingerprint.hash.slice(0,16)+"… · "+source.fingerprint.size+" bytes");
