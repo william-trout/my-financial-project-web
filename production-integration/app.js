@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 341";
+document.getElementById("appBuild").textContent="JS 342";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -246,31 +246,30 @@ async function editTransaction(t=null,defaultAccount=null,origin=null,bulkEdit=n
  const baseline=window.MFPRealData?(t?._occ||await window.MFPInstalledDatabase.captureConcurrency()):null;
  TransactionEditor.open({transaction:t,accounts:accountsInDisplayOrder(),transactions:window.MFPRealData?(t?[t]:[]):sampleTransactions,defaultAccount:defaultAccount||activeAccount?.name,onSave:(next,old)=>withEditFocus(()=>saveTransaction(next,old,baseline)),onDelete:window.MFPRealData?t=>withEditFocus(()=>window.MFPInstalledDatabase.deleteSelectedTransactions([t.id],t._occ||baseline)):null,onConflict:window.MFPRealData?async()=>{if(bulkEdit)return;await new Promise(resolve=>setTimeout(resolve,120));await loadInstalledRecords();return editTransaction(t?{id:t.id}:null,defaultAccount);}:null,bulkEdit,onFinish:bulkEdit?.onFinish});return true;
 }
-async function runSequentialBulkEdit(ids,viewKey){
+async function runSequentialBulkEdit(ids,viewKey,hooks=null){
  if(bulkEditRunning||!ids.length)return;
  bulkEditRunning=true;
  const container=document.getElementById("accountContent");
- const active=()=>currentTransactionViewKey===viewKey&&!document.getElementById("detail").hidden&&(viewKey==="all-transactions"?document.getElementById("pageTitle").textContent==="Transactions":document.getElementById("pageTitle").classList.contains("account-register-title"));
+ const active=hooks?.active||(()=>currentTransactionViewKey===viewKey&&!document.getElementById("detail").hidden&&(viewKey==="all-transactions"?document.getElementById("pageTitle").textContent==="Transactions":document.getElementById("pageTitle").classList.contains("account-register-title")));
  const completed=new Set();
+ function markComplete(id){completed.add(id);if(hooks)hooks.onComplete?.(id);else{selectedTransactionIds.delete(id);container._refreshTransactionSelection?.();}}
  try{
   for(let i=0;i<ids.length&&active();i++){
    let finish;
    const result=new Promise(resolve=>{finish=resolve;});
    const opened=await editTransaction({id:ids[i]},null,null,{index:i+1,total:ids.length,onFinish:finish});
-   if(!opened){completed.add(ids[i]);continue;}
+   if(!opened){markComplete(ids[i]);continue;}
    const outcome=await result;
    // Do not push a new modal history entry until the previous history.back() settles.
    if(modalClosePending)await new Promise(resolve=>window.addEventListener("popstate",resolve,{once:true}));
    await databaseRefreshPromise;
    if(outcome==="abort"||outcome==="conflict"||!active())break;
-   completed.add(ids[i]);
-   for(const id of completed)selectedTransactionIds.delete(id);
-   container._refreshTransactionSelection?.();
+   markComplete(ids[i]);
   }
  }catch(e){alert("Bulk edit stopped: "+e.message);}
  finally{
   bulkEditRunning=false;
-  if(active()){for(const id of completed)selectedTransactionIds.delete(id);container._refreshTransactionSelection?.();persistSelectedIds();}
+  if(active()&&!hooks){for(const id of completed)selectedTransactionIds.delete(id);container._refreshTransactionSelection?.();persistSelectedIds();}
  }
 }
 const baseDate="2026-10-01";
@@ -693,7 +692,7 @@ const home=!page;
 document.getElementById("home").hidden=!home;
 document.getElementById("detail").hidden=home;
 if(home)requestAnimationFrame(()=>{if(!document.getElementById("home").hidden)window.focusMainMenuFirst?.();});
-if(!home){document.getElementById("pageTitle").classList.remove("account-register-title");document.getElementById("pageText").hidden=false;document.getElementById("pageTitle").textContent=page==="Import"?"Transaction Import":page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":page==="Transactions"?"":descriptions[page]||"";document.getElementById("pageText").hidden=!document.getElementById("pageText").textContent.trim();document.getElementById("pageText").style.display=document.getElementById("pageText").hidden?"none":"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();if(page==="Budget")renderBudget();if(page==="Bank Reconciliation"){activeAccount=null;currentTransactionViewKey=null;window.MFPReconciliation?.render(document.getElementById("accountContent"),{accounts:accountsInDisplayOrder().filter(a=>!a.closed),edit:(id,account)=>editTransaction(id==null?null:{id},account),home:()=>show(null),setBack:()=>{setBackButton("Account selection");document.getElementById("back").onclick=()=>window.MFPReconciliation.back();}});}if(page==="Import"){const host=document.getElementById("accountContent");if(window.MFPEmpowerImport)window.MFPEmpowerImport.render(host);else host.textContent="Transaction import module could not load. Refresh the application.";}if(page==="Settings"){window.MFPEmpowerImport?.settings(document.getElementById("accountContent"));window.MFPEnsureSettingsPanel?.();requestAnimationFrame(()=>{window.MFPEnsureSettingsPanel?.();arrangeSettingsAccordions();});}setBackButton("Home");document.getElementById("back").onclick=()=>page==="Budget"?window.MFPBudgetHome():show(null);if(page==="Bank Reconciliation"){setBackButton("Account selection");document.getElementById("back").onclick=()=>window.MFPReconciliation.back();}else if(page!=="Budget"&&(!same||!refreshGridState.size))focusPageFirst();}
+if(!home){document.getElementById("pageTitle").classList.remove("account-register-title");document.getElementById("pageText").hidden=false;document.getElementById("pageTitle").textContent=page==="Import"?"Transaction Import":page;document.getElementById("pageText").textContent=page==="Accounts"?"On-budget and off-budget accounts, together on one screen.":page==="Transactions"?"":descriptions[page]||"";document.getElementById("pageText").hidden=!document.getElementById("pageText").textContent.trim();document.getElementById("pageText").style.display=document.getElementById("pageText").hidden?"none":"";document.getElementById("accountContent").replaceChildren();if(page==="Accounts")renderAccounts();if(page==="Transactions")renderAllTransactions();if(page==="Budget")renderBudget();if(page==="Bank Reconciliation"){activeAccount=null;currentTransactionViewKey=null;window.MFPReconciliation?.render(document.getElementById("accountContent"),{accounts:accountsInDisplayOrder().filter(a=>!a.closed),edit:(id,account)=>editTransaction(id==null?null:{id},account),bulkEdit:(ids,hooks)=>runSequentialBulkEdit(ids,"reconciliation",hooks),home:()=>show(null),setBack:()=>{setBackButton("Account selection");document.getElementById("back").onclick=()=>window.MFPReconciliation.back();}});}if(page==="Import"){const host=document.getElementById("accountContent");if(window.MFPEmpowerImport)window.MFPEmpowerImport.render(host);else host.textContent="Transaction import module could not load. Refresh the application.";}if(page==="Settings"){window.MFPEmpowerImport?.settings(document.getElementById("accountContent"));window.MFPEnsureSettingsPanel?.();requestAnimationFrame(()=>{window.MFPEnsureSettingsPanel?.();arrangeSettingsAccordions();});}setBackButton("Home");document.getElementById("back").onclick=()=>page==="Budget"?window.MFPBudgetHome():show(null);if(page==="Bank Reconciliation"){setBackButton("Account selection");document.getElementById("back").onclick=()=>window.MFPReconciliation.back();}else if(page!=="Budget"&&(!same||!refreshGridState.size))focusPageFirst();}
 }
 document.querySelectorAll("[data-page]").forEach(button=>button.addEventListener("click",()=>show(button.dataset.page)));
 
