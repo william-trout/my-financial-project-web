@@ -92,20 +92,46 @@ function categoryAutocomplete(choices,current,label,onChange,{placeholder="Unass
 function mappingChoices(accounts,categories,sourceId=null){
  return [...categories.map(c=>[c.id,c.label,c.group]),...window.MFPDropdown.accountItems(accounts.filter(a=>sourceId==null||String(a.id)!==String(sourceId))).map(([id,name,group])=>["transfer:"+id,"Transfer : "+name,group])];
 }
+// Category mapping sort changes only the visible row order, never rule precedence.
+const mappingCollator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
+function sortedMappingRows(rows,index,direction,readValue){
+ return rows.map((row,order)=>({row,order,value:readValue(row,index)})).sort((a,b)=>direction*mappingCollator.compare(a.value,b.value)||a.order-b.order).map(x=>x.row);
+}
+function sortableMappingHeaders(hr,tb,labels,state){
+ const buttons=[];
+ const readValue=(row,index)=>{const cell=row.cells[index],input=cell?.querySelector("input");return String(input?input.value:cell?.textContent??"").trim();};
+ const apply=()=>{
+  for(const [i,{th,b,label}] of buttons.entries()){
+   const active=state.index===i;
+   th.setAttribute("aria-sort",active?(state.direction===1?"ascending":"descending"):"none");
+   b.textContent=label+(active?(state.direction===1?" ▲":" ▼"):"");
+  }
+  if(state.index==null)return;
+  const rows=[...tb.rows],sorted=sortedMappingRows(rows,state.index,state.direction,readValue);
+  for(const row of sorted)tb.append(row);
+ };
+ for(const [i,label] of labels.entries()){
+  const th=el("th");th.scope="col";th.style.cssText="width:auto;white-space:nowrap";
+  const b=button(label,()=>{state.direction=state.index===i?-state.direction:1;state.index=i;apply();});
+  b.style.cssText="font:inherit;font-weight:inherit;color:inherit;background:transparent;border:0;box-shadow:none;margin:0;padding:0;text-align:left;white-space:nowrap;min-height:0;cursor:pointer";
+  b.title="Sort by "+label+"; click again to reverse";th.append(b);hr.append(th);buttons.push({th,b,label});
+ }
+ const action=el("th");action.scope="col";hr.append(action);return apply;
+}
 function editCategoryMapping(initial,choices,onSave,sourceFields=[["account","Empower Account"],["description","Empower Description"],["category","Empower Category"]]){
  const d=modal("Remember Category Mapping"),rule=categoryMapping(initial),fields=el("div");if(!rule.target)rule.target=UNASSIGNED_MAPPING;fields.className="mfp-rule-fields";
  for(const [k,label] of sourceFields){const input=el("input");input.type="text";input.value=rule[k];input.placeholder="Any";input.oninput=()=>{rule[k]=input.value;};fields.append(field(label,input));}
- fields.append(field("MFP Category",categoryAutocomplete([[UNASSIGNED_MAPPING,"Unassigned",""],...choices],rule.target,"MFP Category",id=>{rule.target=id||UNASSIGNED_MAPPING;})));
+ const categoryControl=categoryAutocomplete([[UNASSIGNED_MAPPING,"Unassigned",""],...choices],rule.target,"MFP Category",id=>{rule.target=id||UNASSIGNED_MAPPING;});fields.append(field("MFP Category",categoryControl));
  const error=el("p");error.setAttribute("role","status");const actions=el("div");actions.className="mfp-import-dialog-actions";let busy=false;
  const cancel=button("Cancel",()=>d.close());cancel.className="editor-secondary";
  const save=button("Save Mapping",async()=>{if(busy)return;const m=categoryMapping(rule);if(!m.target){error.textContent="Choose an MFP category.";return;}if(!categoryMappingSpecificity(m)&&!confirm("All source fields are blank. Use this category as the default for every otherwise unmatched transaction?"))return;
   try{busy=true;save.disabled=cancel.disabled=true;await onSave(m);d.close();}catch(e){error.textContent=e.message;}finally{busy=false;save.disabled=cancel.disabled=false;}
  });save.className="editor-primary";d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
- actions.append(cancel,save);d.append(el("p","Clear any source field to match any value. Rules with more populated fields take priority. Unassigned is a saved match, not an exclusion."),fields,error,actions);return d;
+ actions.append(cancel,save);d.append(el("p","Clear any source field to match any value. Rules with more populated fields take priority. Unassigned is a saved match, not an exclusion."),fields,error,actions);const categoryInput=categoryControl.querySelector("input");categoryInput.focus({preventScroll:true});categoryInput.select();return d;
 }
 function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().then(data=>{
  const d=modal("Transaction Import Configuration",true),c=structuredClone(data.config);d.classList.add("mfp-import-config");
- let busy=false,activeTab="accounts",selectedRule=null;const otherMappings=(c.categoryMappings||[]).map(categoryMapping).filter(m=>m.scope);c.categoryMappings=(c.categoryMappings||[]).map(categoryMapping).filter(m=>!m.scope);
+ let busy=false,activeTab="accounts",selectedRule=null;const categorySort={index:null,direction:1};const otherMappings=(c.categoryMappings||[]).map(categoryMapping).filter(m=>m.scope);c.categoryMappings=(c.categoryMappings||[]).map(categoryMapping).filter(m=>!m.scope);
  // Compare actual editable configuration, not generated empty suggestion rows.
  function configSnapshot(config){return JSON.stringify({...config,accounts:config.accounts.filter(a=>a.target||a.mode!=="all"),categoryMappings:config.categoryMappings.map(categoryMapping).filter(m=>m.target)});}
  const original=configSnapshot(c);
@@ -175,8 +201,8 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
   const existing=new Set(c.categoryMappings.map(categoryMappingKey));
   for(const x of raw){if(!norm(x.category)||sourceExclusion(x,c))continue;const m=categoryMapping({category:x.category});const k=categoryMappingKey(m);if(!existing.has(k)){existing.add(k);c.categoryMappings.push(m);}}
   const toolbar=el("div");toolbar.className="mfp-rule-table-toolbar";
-  const add=button("+ Add Mapping",()=>{const m=categoryMapping({target:UNASSIGNED_MAPPING});c.categoryMappings.unshift(m);draw();body.querySelector("input[data-mapping-field]")?.focus();});add.className="editor-primary";toolbar.append(add);body.append(toolbar);
-  body.append(el("p","Blank source fields match anything. Most populated fields win (3, 2, 1, 0); ties use the first saved rule. Matching ignores case and extra spaces. Saved mappings take priority over payee history; a manual preview choice takes priority over all mappings."));
+  const add=button("+ Add Mapping",()=>{const m=categoryMapping({target:UNASSIGNED_MAPPING});c.categoryMappings.unshift(m);draw();[...body.querySelectorAll("tbody tr")].find(r=>r._mappingRule===m)?.querySelector("input")?.focus();});add.className="editor-primary";toolbar.append(add);body.append(toolbar);
+  body.append(el("p","Click a column heading to sort the display without changing rule priority. Blank source fields match anything. Most populated fields win (3, 2, 1, 0); ties use the first saved rule. Matching ignores case and extra spaces. Saved mappings take priority over payee history; a manual preview choice takes priority over all mappings."));
   const wrapper=el("div");wrapper.style.cssText="overflow-x:auto;min-width:0;width:100%";
   const t=el("table");t.className="mfp-mapping-table";t.style.cssText="min-width:0;max-width:none;table-layout:fixed";
   const cols=el("colgroup");for(let i=0;i<5;i++)cols.append(el("col"));t.append(cols);
@@ -197,11 +223,10 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
    [...cols.children].forEach((col,i)=>col.style.width=actual[i]+"px");
    t.style.width=actual.reduce((sum,n)=>sum+n,0)+"px";
   }
-  const h=el("thead"),hr=el("tr");for(const label of ["Empower Account","Empower Description","Empower Category","MFP Category",""]){const th=el("th",label);th.scope="col";th.style.width="auto";th.style.whiteSpace="nowrap";hr.append(th);}h.append(hr);t.append(h);
-  const tb=el("tbody");t.append(tb);
+  const h=el("thead"),hr=el("tr"),tb=el("tbody");const applySort=sortableMappingHeaders(hr,tb,["Empower Account","Empower Description","Empower Category","MFP Category"],categorySort);h.append(hr);t.append(h,tb);
   const choices=[[UNASSIGNED_MAPPING,"Unassigned",""],...mappingChoices(data.accounts,categoryItems)];
   for(const m of c.categoryMappings){
-   const tr=el("tr");
+   const tr=el("tr");tr._mappingRule=m;
    for(const [k,label] of [["account","Empower account"],["description","Empower description"],["category","Empower category"]]){
     const td=el("td"),input=el("input");input.type="text";input.value=m[k];input.placeholder="Any";input.dataset.mappingField=k;input.setAttribute("aria-label",label);input.style.cssText="width:100%;min-width:0;box-sizing:border-box";input.oninput=()=>{m[k]=input.value;};input.addEventListener("blur",sizeMappingColumns);td.append(input);tr.append(td);
    }
@@ -210,7 +235,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
    const right=el("td");right.append(dest);tr.append(right);
    const remove=button("×",()=>{c.categoryMappings=c.categoryMappings.filter(x=>x!==m);tr.remove();sizeMappingColumns();});remove.title="Remove mapping";remove.setAttribute("aria-label","Remove mapping");remove.className="editor-secondary";const action=el("td");action.append(remove);tr.append(action);tb.append(tr);
   }
-  wrapper.append(t);body.append(wrapper);sizeMappingColumns();
+  applySort();wrapper.append(t);body.append(wrapper);sizeMappingColumns();
   body.append(el("p","Choose Unassigned to deliberately leave the imported transaction uncategorized and remove it from Needs category. No mapping (blank) is not saved. Transfer destinations are available in the same picker."));
  }
  function editRule(index){editExclusionRule(index==null?{}:c.rules[index],index!=null,rule=>{if(index==null)c.rules.push(rule);else c.rules[index]=rule;selectedRule=rule;draw();});}
@@ -328,7 +353,7 @@ async function bankConfigUI(raw,text,onSave){
   if(isCSV&&!originalFormat)throw Error("Saved CSV format is unavailable. Discard this draft and select the file again.");
   const d=modal((originalFormat?.name||"QFX / OFX")+" — Configuration",true);d.classList.add("mfp-import-config","mfp-csv-config");
   const tabs=el("div"),body=el("div"),status=el("p"),formatPanel=el("div");tabs.className="mfp-config-tabs";tabs.setAttribute("role","tablist");body.className="mfp-config-body";status.setAttribute("role","status");
-  let tab=isCSV?"format":"accounts",form=null,busy=false,dirty=false,workingFormat=originalFormat,workingRows=raw,sourceText=text||"",rules=c.categoryMappings.map(categoryMapping).filter(m=>(m.scope||"")===scope),accountMap=new Map(c.accounts.map(m=>[m.source,{...m}]));
+  let tab=isCSV?"format":"accounts",form=null,busy=false,dirty=false,workingFormat=originalFormat,workingRows=raw,sourceText=text||"",rules=c.categoryMappings.map(categoryMapping).filter(m=>(m.scope||"")===scope),accountMap=new Map(c.accounts.map(m=>[m.source,{...m}]));const categorySort={index:null,direction:1};
   const accountChoices=[["","Choose destination account"],...window.MFPDropdown.accountItems(data.accounts)],categoryItems=[[UNASSIGNED_MAPPING,"Unassigned",""],...mappingChoices(data.accounts,categoryChoices(data))];
   const fmtTab=button("CSV Format",()=>switchTab("format")),acctTab=button("Account Matching",()=>switchTab("accounts")),catTab=button("Category Matching",()=>switchTab("categories"));
   const tabItems=[...(isCSV?[["format",fmtTab]]:[]),["accounts",acctTab],["categories",catTab]];
@@ -364,12 +389,12 @@ async function bankConfigUI(raw,text,onSave){
     body.append(table);return;
    }
    const fields=sourceFieldsFor(workingFormat,scope);
-   const add=button("+ Add Mapping",()=>{rules.unshift(categoryMapping({scope,target:UNASSIGNED_MAPPING}));dirty=true;draw();body.querySelector("input")?.focus();});add.className="editor-primary";body.append(add,el("p","Blank source fields match anything. More specific rules win; manual choices and payee history work as before."));
+   const add=button("+ Add Mapping",()=>{const rule=categoryMapping({scope,target:UNASSIGNED_MAPPING});rules.unshift(rule);dirty=true;draw();[...body.querySelectorAll("tbody tr")].find(r=>r._mappingRule===rule)?.querySelector("input")?.focus();});add.className="editor-primary";body.append(add,el("p","Click a column heading to sort the display without changing rule priority. Blank source fields match anything. More specific rules win; manual choices and payee history work as before."));
    const wrap=el("div"),table=el("table"),head=el("thead"),hr=el("tr"),tb=el("tbody");wrap.style.cssText="overflow-x:auto;width:100%";table.className="mfp-mapping-table";table.style.cssText="min-width:"+((fields.length+1)*145+40)+"px;table-layout:fixed";
-   for(const [,label] of fields)hr.append(el("th",label));hr.append(el("th","MFP Category"),el("th",""));head.append(hr);table.append(head,tb);
-   for(const rule of rules){const tr=el("tr");for(const [key,label] of fields){const td=el("td"),input=el("input");input.value=rule[key];input.placeholder="Any";input.setAttribute("aria-label",label);input.style.cssText="width:100%;box-sizing:border-box";input.oninput=()=>{rule[key]=input.value;dirty=true;};td.append(input);tr.append(td);}
+   const applySort=sortableMappingHeaders(hr,tb,[...fields.map(([,label])=>label),"MFP Category"],categorySort);head.append(hr);table.append(head,tb);
+   for(const rule of rules){const tr=el("tr");tr._mappingRule=rule;for(const [key,label] of fields){const td=el("td"),input=el("input");input.value=rule[key];input.placeholder="Any";input.setAttribute("aria-label",label);input.style.cssText="width:100%;box-sizing:border-box";input.oninput=()=>{rule[key]=input.value;dirty=true;};td.append(input);tr.append(td);}
     const td=el("td");td.append(categoryAutocomplete(categoryItems,rule.target,"MFP Category",id=>{rule.target=id;dirty=true;},{placeholder:"No mapping",gridNavigation:true}));const action=el("td"),remove=button("×",()=>{rules=rules.filter(r=>r!==rule);dirty=true;draw();});remove.setAttribute("aria-label","Remove mapping");action.append(remove);tr.append(td,action);tb.append(tr);}
-   wrap.append(table);body.append(wrap);
+   applySort();wrap.append(table);body.append(wrap);
   }
   body.addEventListener("keydown",e=>{if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)||e.target.getAttribute("aria-expanded")==="true")return;const cell=e.target.closest("td"),row=cell?.parentElement;if(!cell||!row)return;const rows=[...row.parentElement.rows],i=rows.indexOf(row),j=cell.cellIndex,vertical=e.key==="ArrowUp"||e.key==="ArrowDown",delta=e.key==="ArrowUp"||e.key==="ArrowLeft"?-1:1;const next=vertical?rows[i+delta]?.cells[j]:row.cells[j+delta],control=next?.querySelector("input,button");if(control){e.preventDefault();e.stopPropagation();control.focus();}});
   function requestClose(){if(!busy&&(!dirty||confirm("Abandon unsaved import configuration changes?")))d.close();}
