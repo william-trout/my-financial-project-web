@@ -138,7 +138,7 @@ function addAmountCalculator(input){
  const tools=document.createElement("div");tools.className="amount-input-tools";wrap.before(tools);tools.append(wrap);
  const button=document.createElement("button");button.type="button";button.className="amount-calculator-button";button.setAttribute("aria-label","Open calculator for "+(input.getAttribute("aria-label")||"amount"));button.title="Calculator";button.textContent="▦";button.onclick=()=>openAmountCalculator(input);tools.append(button);bindAmountCalculator(input);
 }
-function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCancel,onDelete,onConflict,bulkEdit=null,onFinish=null}){
+function open({transaction=null,accounts,transactions,defaultAccount,defaultDate=null,onSave,onCancel,onDelete,onConflict,bulkEdit=null,onFinish=null}){
  const previousFocus=document.activeElement;
  const existing=document.getElementById("transaction-editor-overlay");if(existing)existing.remove();
  const overlay=document.createElement("div");overlay.className="editor-overlay";overlay.id="transaction-editor-overlay";
@@ -154,7 +154,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,onSave,onCa
  const accountWrap=document.createElement("label");accountWrap.textContent="Account";
  const account=window.MFPDropdown.create(window.MFPDropdown.accountItems(accounts,a=>a.name),transaction?.account||defaultAccount||accounts[0]?.name||"",{label:"Account",minWidth:240});
  accountWrap.append(account);form.append(accountWrap);
- const date=field("Date","date",transaction?.date||new Date().toLocaleDateString("en-CA"),true);
+ const date=field("Date","date",transaction?.date||defaultDate||new Date().toLocaleDateString("en-CA"),true);
  const firstLine=document.createElement("div");firstLine.className="editor-account-date-line";firstLine.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 36px;align-items:end;gap:6px;grid-column:1/-1";const dateWrap=date.closest("label");form.insertBefore(firstLine,accountWrap);firstLine.append(accountWrap,dateWrap);const notesButton=document.createElement("button");notesButton.type="button";notesButton.innerHTML='<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h6"/></svg>';notesButton.title="Transaction notes";notesButton.setAttribute("aria-label","Show or hide transaction notes");notesButton.style.cssText="height:34px;min-width:34px;font-size:22px;border:1px solid #aab3bf;border-radius:5px;background:transparent;color:inherit;cursor:pointer";firstLine.append(notesButton);const notesWrap=document.createElement("label");notesWrap.textContent="Notes";notesWrap.style.cssText="grid-column:1/-1;display:block";const notesInput=document.createElement("textarea");notesInput.rows=4;notesInput.value=transaction?.notes||transaction?.memo||transaction?.note||"";notesInput.style.cssText="display:block;width:100%;min-height:80px;box-sizing:border-box;resize:vertical;white-space:pre-wrap";notesWrap.append(notesInput);notesWrap.hidden=!notesInput.value.trim();firstLine.after(notesWrap);notesButton.onclick=()=>{notesWrap.hidden=!notesWrap.hidden;notesButton.setAttribute("aria-expanded",String(!notesWrap.hidden));if(!notesWrap.hidden)notesInput.focus();};notesButton.setAttribute("aria-expanded",String(!notesWrap.hidden));
  const payee=field("Payee","text",transaction?.payee||"",false);
  attachAutocomplete(payee,"payee");
