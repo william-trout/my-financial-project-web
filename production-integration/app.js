@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 381";
+document.getElementById("appBuild").textContent="JS 382";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -134,7 +134,7 @@ let budgetDrill=null,budgetBackPending=false;
 let importDuplicateVisit=null,importDuplicateBackPending=false;
 const budgetState=()=>history.state?.screen;
 function budgetBack(){if(budgetBackPending)return;budgetBackPending=true;history.back();}
-window.MFPBeginBudgetActivity=(view)=>{if(budgetState()!=="Budget"||budgetDrill)return false;budgetDrill={...view,token:crypto.randomUUID()};history.pushState({screen:"budget-activity",token:budgetDrill.token,view},"","#Budget");return true;};
+window.MFPBeginBudgetActivity=(view)=>{if(budgetState()!==(view.source||"Budget")||budgetDrill)return false;budgetDrill={...view,token:crypto.randomUUID()};history.pushState({screen:"budget-activity",token:budgetDrill.token,view},"","#"+encodeURIComponent(view.source||"Budget"));return true;};
 window.MFPCloseBudgetActivity=()=>{if(budgetState()==="budget-activity"&&budgetDrill){budgetBack();return true;}return false;};
 window.MFPBudgetHome=()=>{if(budgetState()==="Budget"&&history.state?.fromHome){budgetBack();}else show(null,true),history.replaceState({screen:"home"},"",location.pathname+location.search);};
 function setRegisterBack(account){if(importDuplicateVisit&&String(account.id)===importDuplicateVisit.account){setBackButton("Transaction Import");document.getElementById("back").onclick=returnToImportDuplicate;return;}const fromBudget=budgetRegisterReturnAccount!==null&&String(account.id)===budgetRegisterReturnAccount;const destination=fromBudget?"Budget transactions":"Accounts";setBackButton(destination);document.getElementById("back").onclick=()=>{if(fromBudget&&budgetState()==="budget-register"&&budgetDrill)budgetBack();else show(fromBudget?"Budget":"Accounts");};}
@@ -176,7 +176,7 @@ window.MFPJumpToBudgetTransaction=async function(id,closeDialog,activityView){
  transferHighlight=String(located.id);transferHighlightIndex=located.index;
  transactionViewStates.set(transactionViewKey(account),{month:"all",search:"",sort:"date-asc",category:"all",status:"all",approval:"all",panelOpen:false,selected:[]});
  budgetRegisterReturnAccount=String(account.id);
- if(budgetDrill&&budgetState()==="budget-activity"){budgetDrill={...budgetDrill,...activityView};history.replaceState({screen:"budget-activity",token:budgetDrill.token,view:activityView},"","#Budget");history.pushState({screen:"budget-register",token:budgetDrill.token,account:account.name,id:String(located.id),view:activityView},"","#account="+encodeURIComponent(account.name));showRegister(account,true);}else showRegister(account);
+ if(budgetDrill&&budgetState()==="budget-activity"){budgetDrill={...budgetDrill,...activityView};history.replaceState({screen:"budget-activity",token:budgetDrill.token,view:activityView},"","#"+encodeURIComponent(activityView.source||"Budget"));history.pushState({screen:"budget-register",token:budgetDrill.token,account:account.name,id:String(located.id),view:activityView},"","#account="+encodeURIComponent(account.name));showRegister(account,true);}else showRegister(account);
 };
 window.MFPShowInvalidCategories=function(month="all"){
  if(month!=="all"&&!/^\d{4}-\d{2}$/.test(month))throw Error("Invalid month");
@@ -751,7 +751,7 @@ window.addEventListener("popstate",event=>{const config=document.querySelector("
  if(state.screen==="budget-activity"){
   window.MFPCloseBudgetActivityDialog?.();
   budgetDrill={...state.view,token:state.token};
-  if(!document.querySelector("#accountContent .budget-screen-grid")){window.MFPSetBudgetReturnView?.(state.view?.returnView);show("Budget",true);}
+  if(state.view?.source==="Budget Reconciliation"){if(!document.querySelector("#accountContent .mfp-budget-reconciliation"))show("Budget Reconciliation",true);window.MFPBudgetReconciliationReport.restoreActivity(state.view);return;}if(!document.querySelector("#accountContent .budget-screen-grid")){window.MFPSetBudgetReturnView?.(state.view?.returnView);show("Budget",true);}
   void window.MFPRestoreBudgetActivity?.(state.view);return;
  }
  if(state.screen==="budget-register"){
@@ -760,7 +760,7 @@ window.addEventListener("popstate",event=>{const config=document.querySelector("
   if(account){budgetRegisterReturnAccount=String(account.id);transferHighlight=state.id;transactionViewStates.set(transactionViewKey(account),{month:"all",search:"",sort:"date-asc",category:"all",status:"all",approval:"all",panelOpen:false,selected:[]});showRegister(account,true);}else show("Budget",true);
   return;
  }
- if(budgetDrill){window.MFPCloseBudgetActivityDialog?.();budgetDrill=null;budgetRegisterReturnAccount=null;transferHighlight=null;transferHighlightIndex=null;if(state.screen==="Budget"&&document.querySelector("#accountContent .budget-screen-grid"))return;}
+ if(budgetDrill){window.MFPCloseBudgetActivityDialog?.();budgetDrill=null;budgetRegisterReturnAccount=null;transferHighlight=null;transferHighlightIndex=null;if(state.screen==="Budget"&&document.querySelector("#accountContent .budget-screen-grid"))return;if(state.screen==="Budget Reconciliation"&&document.querySelector("#accountContent .mfp-budget-reconciliation"))return;}
  if(state.screen==="transactions-search"){allFilterOpen=true;const panel=document.querySelector(".register-filter-panel");const button=document.querySelector(".filter-toggle");if(panel){panel.hidden=false;if(button)button.setAttribute("aria-expanded","true");return;}show("Transactions",true);return;}if(state.screen==="register-search"){registerFilterOpen=true;const panel=document.querySelector(".register-filter-panel");const button=document.querySelector(".filter-toggle");if(panel){panel.hidden=false;if(button)button.setAttribute("aria-expanded","true");return;}const account=sampleAccounts.find(a=>a.name===state.account);if(account){show("Accounts",true);showRegister(account,true);registerFilterOpen=true;renderRegister();}return;}if(state.screen==="register"){const account=sampleAccounts.find(a=>a.name===state.account);show("Accounts",true);if(account)showRegister(account,true);}else show(state.screen==="home"?null:state.screen,true);});
 
 if(!history.state)history.replaceState({screen:"home"},"",location.pathname+location.search);if(location.hash==="#Settings"||history.state?.screen==="Settings")show("Settings",true);if(location.hash==="#Import"||history.state?.screen==="Import")show("Import",true);if(location.hash==="#Categories"||history.state?.screen==="Categories"){history.replaceState({screen:"Budget"},"","#Budget");document.addEventListener("DOMContentLoaded",()=>show("Budget",true),{once:true});}

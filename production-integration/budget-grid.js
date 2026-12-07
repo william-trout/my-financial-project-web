@@ -20,6 +20,37 @@ function captureBudgetReturn(grid,api,month,origin){
  return {month,id:origin?.id??data?.id,index,groupId:data?.group?.id,col:origin?.col??focused?.column?.getColId()??"category",top:vertical?.scrollTop??0,left:horizontal?.scrollLeft??0};
 }
 const fmt=c=>new Intl.NumberFormat("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}).format((Number(c)||0)/100);
+async function sharedActivityDialog(month,categoryIds,title,income=false,origin=null,saved=null,source='Budget',reportKind=null,reportId=null,returnState=null){
+  if(activeActivityDialog?.open)return;
+  const returnView=saved?.returnView||returnState;
+  const view={month,categoryIds,title,income,origin,returnView,source,reportKind,reportId,selectedId:saved?.selectedId??null,popupCol:saved?.popupCol??"date",popupTop:saved?.popupTop??0};
+  if(!saved&&!window.MFPBeginBudgetActivity?.(view))return;
+  const dialog=document.createElement("dialog");dialog.style.cssText="width:min(96vw,750px);max-width:750px;max-height:90dvh;box-sizing:border-box;padding:12px;border:1px solid #173852;border-radius:12px;background:white;color:#173852";
+  const heading=document.createElement("h3");heading.textContent=title+" · "+month;heading.style.margin="4px 0 10px";
+  const status=document.createElement("div");status.textContent="Loading transactions…";status.setAttribute("role","status");
+  const list=document.createElement("div");list.className="ag-theme-quartz";list.style.cssText="width:100%;height:min(60dvh,520px);min-height:110px;margin-top:8px";
+  const close=document.createElement("button");close.type="button";close.textContent="Close";close.style.cssText="display:block;margin:12px 0 0 auto;padding:9px 20px;background:#173852;color:white;border:0;border-radius:8px";close.onclick=()=>dialog.close();
+  const prior=document.activeElement;let popupApi=null,opening=false,navigated=false;
+  function closeActivity(){if(!window.MFPCloseBudgetActivity?.())dialog.close();}
+  close.onclick=closeActivity;activeActivityDialog=dialog;
+  dialog.append(heading,status,list,close);dialog.onclose=()=>{popupApi?.destroy();if(activeActivityDialog===dialog)activeActivityDialog=null;dialog.remove();if(!navigated&&prior?.isConnected)prior.focus({preventScroll:true});};document.body.append(dialog);dialog.showModal();
+  dialog.addEventListener("cancel",e=>{e.preventDefault();closeActivity();});
+  dialog.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();closeActivity();}},true);
+  const open=async item=>{if(!item||opening)return;opening=true;const focused=popupApi?.getFocusedCell();view.selectedId=String(item.id);view.popupCol=focused?.column?.getColId()||"date";view.popupTop=list.querySelector(".ag-body-viewport")?.scrollTop||0;try{await window.MFPJumpToBudgetTransaction(item.id,()=>{if(!dialog.open)return false;if(source==='Budget')budgetReturnView=returnView;navigated=true;dialog.close();return true;},view);}catch(e){status.textContent="Could not open transaction: "+e.message;opening=false;}};
+  try{
+   const service=window.MFPInstalledDatabase;const entries=reportKind?(await service.loadBudgetReconciliation(month,{kind:reportKind,id:reportId})).rows:await service.loadBudgetActivityTransactions(month,categoryIds,income);if(!dialog.open)return;
+   const total=entries.reduce((sum,r)=>sum+Number(r.cents||0),0);status.textContent=entries.length+" transaction lines · Total "+fmt(total);
+   if(!entries.length){list.textContent="No matching transactions found.";list.style.height="auto";return;}
+   if(!window.agGrid?.createGrid)throw Error("AG Grid could not load");
+   const storage="mfp-shared-budget-activity-grid-v1";let ready=false;const persist=()=>{if(ready&&popupApi&&!popupApi.isDestroyed?.())try{localStorage.setItem(storage,JSON.stringify(popupApi.getColumnState().map(c=>({colId:c.colId,width:c.width,flex:c.flex??null}))));}catch{}};popupApi=window.MFPGridResize.createGrid(list,{theme:"legacy",rowData:entries,columnDefs:[
+    {headerName:"Date",field:"date",width:96,minWidth:88},
+    {headerName:"Transaction",field:"payee",flex:1,minWidth:120,cellRenderer:p=>{const box=document.createElement("div");box.style.cssText="line-height:16px;padding:4px 0;overflow:hidden";for(const [value,bold] of [[p.data.account,false],[p.data.payee||"(No payee)",true],[p.data.category+(income&&p.data.activity_month!==month+"-01"?" · Previous month income":""),false]]){const line=document.createElement("div");line.textContent=value;line.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:"+(bold?"13":"11")+"px;font-weight:"+(bold?"600":"400");box.append(line);}return box;}},
+    {headerName:"Amount",field:"cents",width:105,minWidth:85,valueFormatter:p=>fmt(p.value),cellStyle:{textAlign:"right",fontVariantNumeric:"tabular-nums"}}
+   ],defaultColDef:{editable:false,sortable:false,resizable:true,suppressMovable:false,suppressKeyboardEvent:p=>{if(p.event.key==="Enter"){p.event.preventDefault();if(!p.event.repeat)open(p.data);return true;}return false;}},rowHeight:57,headerHeight:28,animateRows:false,onColumnMoved:p=>{if(p.finished!==false)persist();},onColumnResized:p=>{if(p.finished)persist();},onRowClicked:p=>open(p.data),onFirstDataRendered:p=>{if(!dialog.open)return;try{const saved=JSON.parse(localStorage.getItem(storage)||'null');if(Array.isArray(saved))p.api.applyColumnState({state:saved.filter(c=>p.api.getColumn(c.colId)),applyOrder:true});}catch{}ready=true;const index=view.selectedId==null?0:Math.max(0,entries.findIndex(r=>String(r.id)===String(view.selectedId)));p.api.ensureIndexVisible(index);p.api.setFocusedCell(index,p.api.getColumn(view.popupCol)?view.popupCol:p.api.getAllDisplayedColumns()[0]);requestAnimationFrame(()=>{if(!dialog.open)return;const viewport=list.querySelector(".ag-body-viewport");if(viewport&&view.popupTop)viewport.scrollTop=view.popupTop;});}});
+  }catch(error){status.textContent="Could not load transactions: "+error.message;}
+ }
+
+window.MFPOpenReportActivity=(view,saved=false)=>sharedActivityDialog(view.month,view.categoryIds,view.title,!!view.income,view.origin,saved?view:null,"Budget Reconciliation",view.reportKind??null,view.reportId??null,view.returnView);
 const shift=(m,n)=>{const [y,mo]=m.split("-").map(Number);return new Date(Date.UTC(y,mo-1+n,1)).toISOString().slice(0,7);};
 // Average net spending over whole months. Months without activity count as zero.
 // Never include the selected budget month or the incomplete current month.
@@ -271,35 +302,7 @@ window.MFPRenderBudget=async function(){
    pendingMonthFocus=saved;pendingHeaderMonth=null;go(plan.first,plan.target);
  };
  const showHeaderMonth=(month,direction)=>navigateMonth(month,direction,true);
- const activityDialog=async(month,categoryIds,title,income=false,origin=null,saved=null)=>{
-  if(activeActivityDialog?.open)return;
-  const returnView=saved?.returnView||captureBudgetReturn(grid,api,currentMonth,origin);
-  const view={month,categoryIds,title,income,origin,returnView,selectedId:saved?.selectedId??null,popupCol:saved?.popupCol??"date",popupTop:saved?.popupTop??0};
-  if(!saved&&!window.MFPBeginBudgetActivity?.(view))return;
-  const dialog=document.createElement("dialog");dialog.style.cssText="width:min(96vw,750px);max-width:750px;max-height:90dvh;box-sizing:border-box;padding:12px;border:1px solid #173852;border-radius:12px;background:white;color:#173852";
-  const heading=document.createElement("h3");heading.textContent=title+" · "+month;heading.style.margin="4px 0 10px";
-  const status=document.createElement("div");status.textContent="Loading transactions…";status.setAttribute("role","status");
-  const list=document.createElement("div");list.className="ag-theme-quartz";list.style.cssText="width:100%;height:min(60dvh,520px);min-height:110px;margin-top:8px";
-  const close=document.createElement("button");close.type="button";close.textContent="Close";close.style.cssText="display:block;margin:12px 0 0 auto;padding:9px 20px;background:#173852;color:white;border:0;border-radius:8px";close.onclick=()=>dialog.close();
-  const prior=document.activeElement;let popupApi=null,opening=false,navigated=false;
-  function closeActivity(){if(!window.MFPCloseBudgetActivity?.())dialog.close();}
-  close.onclick=closeActivity;activeActivityDialog=dialog;
-  dialog.append(heading,status,list,close);dialog.onclose=()=>{popupApi?.destroy();if(activeActivityDialog===dialog)activeActivityDialog=null;dialog.remove();if(!navigated&&prior?.isConnected)prior.focus({preventScroll:true});};document.body.append(dialog);dialog.showModal();
-  dialog.addEventListener("cancel",e=>{e.preventDefault();closeActivity();});
-  dialog.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();closeActivity();}},true);
-  const open=async item=>{if(!item||opening)return;opening=true;const focused=popupApi?.getFocusedCell();view.selectedId=String(item.id);view.popupCol=focused?.column?.getColId()||"date";view.popupTop=list.querySelector(".ag-body-viewport")?.scrollTop||0;try{await window.MFPJumpToBudgetTransaction(item.id,()=>{if(!dialog.open)return false;budgetReturnView=returnView;navigated=true;dialog.close();return true;},view);}catch(e){status.textContent="Could not open transaction: "+e.message;opening=false;}};
-  try{
-   const entries=await db.loadBudgetActivityTransactions(month,categoryIds,income);if(!dialog.open)return;
-   const total=entries.reduce((sum,r)=>sum+Number(r.cents||0),0);status.textContent=entries.length+" transaction lines · Total "+fmt(total);
-   if(!entries.length){list.textContent="No matching transactions found.";list.style.height="auto";return;}
-   if(!window.agGrid?.createGrid)throw Error("AG Grid could not load");
-   popupApi=window.MFPGridResize.createGrid(list,{theme:"legacy",rowData:entries,columnDefs:[
-    {headerName:"Date",field:"date",width:96,minWidth:88},
-    {headerName:"Transaction",field:"payee",flex:1,minWidth:120,cellRenderer:p=>{const box=document.createElement("div");box.style.cssText="line-height:16px;padding:4px 0;overflow:hidden";for(const [value,bold] of [[p.data.account,false],[p.data.payee||"(No payee)",true],[p.data.category+(income&&p.data.activity_month!==month+"-01"?" · Previous month income":""),false]]){const line=document.createElement("div");line.textContent=value;line.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:"+(bold?"13":"11")+"px;font-weight:"+(bold?"600":"400");box.append(line);}return box;}},
-    {headerName:"Amount",field:"cents",width:105,minWidth:85,valueFormatter:p=>fmt(p.value),cellStyle:{textAlign:"right",fontVariantNumeric:"tabular-nums"}}
-   ],defaultColDef:{editable:false,sortable:false,resizable:true,suppressMovable:true,suppressKeyboardEvent:p=>{if(p.event.key==="Enter"){p.event.preventDefault();if(!p.event.repeat)open(p.data);return true;}return false;}},rowHeight:57,headerHeight:28,animateRows:false,onRowClicked:p=>open(p.data),onFirstDataRendered:p=>{if(!dialog.open)return;const index=view.selectedId==null?0:Math.max(0,entries.findIndex(r=>String(r.id)===String(view.selectedId)));p.api.ensureIndexVisible(index);p.api.setFocusedCell(index,view.popupCol);requestAnimationFrame(()=>{if(!dialog.open)return;const viewport=list.querySelector(".ag-body-viewport");if(viewport&&view.popupTop)viewport.scrollTop=view.popupTop;});}});
-  }catch(error){status.textContent="Could not load transactions: "+error.message;}
- };
+ const activityDialog=(month,categoryIds,title,income=false,origin=null,saved=null)=>sharedActivityDialog(month,categoryIds,title,income,origin,saved,"Budget",null,null,saved?.returnView||captureBudgetReturn(grid,api,currentMonth,origin));
  activityRestorer=view=>activityDialog(view.month,view.categoryIds,view.title,view.income,view.origin,view);
 const overspendingDialog=(p,month)=>{
   const row=p.data;if(!row?.item||!(Number(p.value)<0))return;
