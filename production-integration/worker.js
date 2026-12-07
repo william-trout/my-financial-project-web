@@ -1,6 +1,6 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261204-296";
 import {createDispatcher} from "./service-contract.js?v=20261206-366";
-import "./empower-preview-core.js?v=20261206-360";
+import "./empower-preview-core.js?v=20261207-373";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
@@ -1559,6 +1559,10 @@ async function readImportPreviewData(){
  const payees=nr("SELECT name FROM payees WHERE COALESCE(deleted,0)=0 ORDER BY rowid");
  return {...data,tx,payeeHistory,payees};
 }
+function importHistoryLabel(rows,config){
+ const sources=new Set(rows.map(r=>{const type=String(r.sourceType||"");if(!type)return "Empower";if(type.startsWith("ofx:"))return "QFX/OFX";if(type.startsWith("csv:")){const id=type.split(":")[1],format=(config.customFormats||[]).find(f=>String(f.id)===id),name=String(format?.name||"").trim();return name?"CSV ("+name+")":"Custom CSV";}return "Transaction";}));
+ return (sources.size===1?[...sources][0]:"Mixed-source")+" import: "+rows.length+" transaction"+(rows.length===1?"":"s");
+}
 function commitEmpowerImport(raw,selection,baseline,draftId=null){
  if(!native||baseline?.revision!==revision)throw conflict();
  if(draftId!==null&&(typeof draftId!=="string"||!/^[0-9a-f-]{36}$/i.test(draftId)))throw Error("Invalid import draft ID.");
@@ -1610,7 +1614,7 @@ function commitEmpowerImport(raw,selection,baseline,draftId=null){
     if(!a||!b||a.transfer_transaction_id!==b.entity_id||b.transfer_transaction_id!==a.entity_id||a.target_account_id!==b.account_id||b.target_account_id!==a.account_id||Math.round((Number(a.amount_milliunits)+Number(b.amount_milliunits))*100)!==0)throw Error("Imported transfer verification failed.");
    }
    if(draftId)nx("INSERT INTO mfp_s6_settings(key,value) VALUES('empower-last-completed-draft',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[draftId]);
-  },"Empower import: "+selected.length+" transactions",null,null,false,{kind:"transaction",baseline});
+  },importHistoryLabel(selected,data.config),null,null,false,{kind:"transaction",baseline});
   return {...out,imported:selected.length,createdCounterparts:selected.filter(r=>r.createTransferCounterpart).length,linkedExisting:selected.filter(r=>r.existingTransferId).length,pendingTransfers:selected.filter(r=>r.pendingTransferLabel).length,needsTransferCategory:selected.filter(r=>r.transferTargetId&&(r.importReviewNote||r.counterpartReviewNote)).length};
  });
 }
