@@ -602,8 +602,8 @@ function render(host){
    if(!saved||disposed||grid!==api||!gridHost.isConnected)return;
    const first=saved.firstRowId&&api.getRowNode(saved.firstRowId);
    const vertical=gridHost.querySelector(".ag-body-viewport"),horizontal=gridHost.querySelector(".ag-center-cols-viewport");
-   if(first?.rowIndex!=null&&first.rowIndex>=0)api.ensureIndexVisible(first.rowIndex,"top");
-   else if(vertical&&Number.isFinite(saved.vertical))vertical.scrollTop=saved.vertical;
+   if(vertical&&Number.isFinite(saved.vertical))vertical.scrollTop=saved.vertical;
+   else if(first?.rowIndex!=null&&first.rowIndex>=0)api.ensureIndexVisible(first.rowIndex,"top");
    if(horizontal&&Number.isFinite(saved.horizontal))horizontal.scrollLeft=saved.horizontal;
    if(main&&Number.isFinite(saved.main))main.scrollTop=saved.main;
    const index=restoredRowIndex(api,saved);
@@ -614,6 +614,10 @@ function render(host){
    const cell=[...gridHost.querySelectorAll('.ag-row[row-index="'+index+'"] .ag-cell')].find(el=>el.getAttribute("col-id")===id);
    cell?.focus({preventScroll:true});
    if(["transferPreview","mfpPayee","mfpNotes"].includes(id))cell?.querySelector("input,textarea")?.focus({preventScroll:true});
+   // Focusing a cell can scroll the grid; restore the captured pixel offsets last.
+   if(vertical&&Number.isFinite(saved.vertical))vertical.scrollTop=saved.vertical;
+   if(horizontal&&Number.isFinite(saved.horizontal))horizontal.scrollLeft=saved.horizontal;
+   if(main&&Number.isFinite(saved.main))main.scrollTop=saved.main;
   }
   function queuePosition(){if(disposed||restoringGrid||!previewReady)return;capturePosition();clearTimeout(scrollTimer);scrollTimer=setTimeout(saveDraft,150);}
  function flush(){clearTimeout(scrollTimer);if(disposed)return;capturePosition();saveDraft();}
@@ -653,6 +657,28 @@ function render(host){
  function draw(){if(!previewReady)return;activeColumnId=null;restoringGrid=true;if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();const resolveCategories=()=>{applyPayeeNotes(preview,existingPayees,manualPayees,manualNotes,{customFormats:formats});applyCategoryOverrides(preview,manualTargets,manualCategories,categoryMappings);resolveTransferTargets(preview,selected,accounts,manualTargets,matchTransfers);assignOrdinaryCategories(preview,accounts,categories,categoryMappings,manualCategories,payeeHistory);};resolveCategories();const data=preview.filter(x=>view==="Preview"||x.status===view||(view==="Duplicates"&&!!x.fuzzyDuplicate)||(view==="Needs category"&&x.status==="Ready"));
  if(!window.agGrid?.createGrid){restoringGrid=false;gridHost.append(el("p","AG Grid unavailable. Reload before importing."));update();return;}
  const col=(field,headerName,width)=>({field,headerName,width,minWidth:25,filter:true,sortable:true,resizable:true,cellClass:"mfp-preview-text",tooltipValueGetter:p=>p.value==null?"":field==="cents"?(p.value/100).toFixed(2):String(p.value)});
+ async function visitDuplicate(p,match){
+  if(working||disposed||!previewReady)return;
+  const active=document.activeElement;if(gridHost.contains(active)&&active.matches("input,textarea"))active.blur();
+  capturePosition();
+  if(position){position={...position,rowId:p.data.id,rowIndex:p.node.rowIndex,column:"reviewReason"};}
+  selectionSnapshot=[...selected];saveDraft();
+  try{await window.MFPJumpToImportDuplicate(match.id);}
+  catch(error){alert("Could not open existing transaction: "+error.message);}
+ }
+ function chooseDuplicate(p){
+  const matches=p.data.duplicateMatches||[];if(!matches.length||working||disposed)return;
+  if(matches.length===1){void visitDuplicate(p,matches[0]);return;}
+  const d=el("dialog");d.style.cssText="width:min(90vw,420px);max-height:75dvh;overflow:auto;padding:12px;border:1px solid #173852;border-radius:8px;color:#173852;background:white";
+  d.append(el("h3","Choose existing transaction"));
+  for(const match of matches){const b=button(match.date+" · "+(match.payee||"Unknown payee")+" · "+(match.cents/100).toFixed(2),()=>{d.close();void visitDuplicate(p,match);});b.style.cssText="display:block;width:100%;text-align:left;margin:6px 0;padding:8px;white-space:normal";d.append(b);}
+  d.append(button("Cancel",()=>d.close()));d.addEventListener("close",()=>{d.remove();},{once:true});document.body.append(d);d.showModal();
+ }
+ const duplicateReviewCol={...col("reviewReason","Review / reason",220),suppressKeyboardEvent:p=>activatePreviewControl(p,"button"),cellRenderer:p=>{
+  const wrap=el("span");wrap.style.cssText="display:flex;align-items:center;gap:5px;height:100%;overflow:hidden";
+  if(p.data.duplicateMatches?.length){const b=button("↔",()=>chooseDuplicate(p));b.title="View existing transaction";b.setAttribute("aria-label",b.title);b.style.cssText="flex:none;border:0;background:transparent;color:#245d91;font-size:19px;line-height:1;padding:2px 3px";b.addEventListener("click",e=>e.stopPropagation());wrap.append(b);}
+  const label=el("span",p.value||"");label.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap";wrap.append(label);return wrap;
+ }};
  function activatePreviewControl(p,selector){
   const e=p.event;if(e.isComposing||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!["Enter"," ","Spacebar"].includes(e.key))return false;
   const cell=e.target?.closest?.(".ag-cell"),control=cell?.querySelector(selector);
@@ -812,7 +838,7 @@ function render(host){
   if(working||disposed||p.event?.target?.closest?.("input,textarea,button,[role=option],.autocomplete-results"))return;
   const selection=window.getSelection()?.toString();if(selection)return;
   const value=previewCellText(p.data,p.column,null);if(value!==null)copyPreviewText(value);
- },onCellFocused:p=>{if(p.column?.getColDef()?.resizable!==false&&p.column)activeColumnId=p.column.getColId();updateResizeButtons();queuePosition();if(restoringGrid||!["transferPreview","mfpPayee","mfpNotes"].includes(p.column?.getColId())||p.rowIndex==null)return;const active=document.activeElement;if(!active?.matches?.(".ag-cell")||!gridHost.contains(active))return;active.querySelector("input,textarea")?.focus({preventScroll:true});},getRowId:p=>p.data.id,getRowClass:p=>p.data.status==="Excluded"?"mfp-preview-excluded":p.data.status==="Duplicates"||p.data.fuzzyDuplicate==="Duplicate"?"mfp-preview-duplicate":undefined,defaultColDef:{sortable:true,filter:true,resizable:true},columnDefs:[...(raw.some(x=>x.sourceType)?[]:[ruleCol]),{headerName:"✓",colId:"include",width:48,minWidth:48,maxWidth:48,resizable:false,sortable:false,filter:false,suppressKeyboardEvent:p=>activatePreviewControl(p,"input[type=checkbox]"),cellRenderer:p=>{const c=el("input");c.type="checkbox";const ready=p.data.status==="Ready";c.disabled=!ready;c.checked=ready&&selected.has(p.data.id);c.setAttribute("aria-label",ready?"Include transaction":p.data.status==="Excluded"?"Excluded — skipped":"Duplicate — skipped");c.onchange=()=>{if(!ready)return;if(c.checked)selected.add(p.data.id);else selected.delete(p.data.id);selectionSnapshot=[...selected];refreshTransfers();};return c;}},col("date","Date",105),col("target","MFP Account",145),col("description","Description",200),payeeCol,...(raw.some(x=>hasMappedNotes(x,{customFormats:formats}))?[notesCol]:[]),{...col("cents","Amount",100),valueFormatter:p=>(p.value/100).toFixed(2)},col("category","Source Category",150),col("reviewReason","Review / reason",220),transferCol,mappingCol,...(showSourceAccount(raw,formats)?[col("account","Source Account",155)]:[]),...(raw.some(x=>x.sourceType)?[]:[col("tags","Tags",125)])],rowHeight:32,headerHeight:32,onFirstDataRendered:p=>{initialLayout(p.api);const a=p.api,saved=position;if(filterState)a.setFilterModel(filterState);if(sortState?.length)a.applyColumnState({state:sortState,defaultState:{sort:null},applyOrder:false});requestAnimationFrame(()=>requestAnimationFrame(()=>{if(disposed||grid!==a)return;if(restorePosition&&saved)restoreGridFocus(a,saved);restorePosition=false;restoringGrid=false;queuePosition();}));},onBodyScrollEnd:queuePosition,onFilterChanged:queuePosition,onSortChanged:queuePosition,onColumnResized:p=>{if(layoutReady&&p.finished)saveLayout(p.api);updateResizeButtons();},onColumnMoved:p=>{if(layoutReady&&p.finished!==false)saveLayout(p.api);}});update();}
+ },onCellFocused:p=>{if(p.column?.getColDef()?.resizable!==false&&p.column)activeColumnId=p.column.getColId();updateResizeButtons();queuePosition();if(restoringGrid||!["transferPreview","mfpPayee","mfpNotes"].includes(p.column?.getColId())||p.rowIndex==null)return;const active=document.activeElement;if(!active?.matches?.(".ag-cell")||!gridHost.contains(active))return;active.querySelector("input,textarea")?.focus({preventScroll:true});},getRowId:p=>p.data.id,getRowClass:p=>p.data.status==="Excluded"?"mfp-preview-excluded":p.data.status==="Duplicates"||p.data.fuzzyDuplicate==="Duplicate"?"mfp-preview-duplicate":undefined,defaultColDef:{sortable:true,filter:true,resizable:true},columnDefs:[...(raw.some(x=>x.sourceType)?[]:[ruleCol]),{headerName:"✓",colId:"include",width:48,minWidth:48,maxWidth:48,resizable:false,sortable:false,filter:false,suppressKeyboardEvent:p=>activatePreviewControl(p,"input[type=checkbox]"),cellRenderer:p=>{const c=el("input");c.type="checkbox";const ready=p.data.status==="Ready";c.disabled=!ready;c.checked=ready&&selected.has(p.data.id);c.setAttribute("aria-label",ready?"Include transaction":p.data.status==="Excluded"?"Excluded — skipped":"Duplicate — skipped");c.onchange=()=>{if(!ready)return;if(c.checked)selected.add(p.data.id);else selected.delete(p.data.id);selectionSnapshot=[...selected];refreshTransfers();};return c;}},col("date","Date",105),col("target","MFP Account",145),col("description","Description",200),payeeCol,...(raw.some(x=>hasMappedNotes(x,{customFormats:formats}))?[notesCol]:[]),{...col("cents","Amount",100),valueFormatter:p=>(p.value/100).toFixed(2)},col("category","Source Category",150),duplicateReviewCol,transferCol,mappingCol,...(showSourceAccount(raw,formats)?[col("account","Source Account",155)]:[]),...(raw.some(x=>x.sourceType)?[]:[col("tags","Tags",125)])],rowHeight:32,headerHeight:32,onFirstDataRendered:p=>{initialLayout(p.api);const a=p.api,saved=position;if(filterState)a.setFilterModel(filterState);if(sortState?.length)a.applyColumnState({state:sortState,defaultState:{sort:null},applyOrder:false});requestAnimationFrame(()=>requestAnimationFrame(()=>{if(disposed||grid!==a)return;if(restorePosition&&saved)restoreGridFocus(a,saved);restorePosition=false;restoringGrid=false;queuePosition();}));},onBodyScrollEnd:queuePosition,onFilterChanged:queuePosition,onSortChanged:queuePosition,onColumnResized:p=>{if(layoutReady&&p.finished)saveLayout(p.api);updateResizeButtons();},onColumnMoved:p=>{if(layoutReady&&p.finished!==false)saveLayout(p.api);}});update();}
   function transferReviewCount(){const byId=new Map(accounts.map(a=>[String(a.id),a]));return preview.filter(x=>selected.has(x.id)&&isTransfer(x)&&(!x.transferTargetId||!x.transferPairId||!selected.has(x.transferPairId)||Boolean(byId.get(String(x.accountId))?.onBudget??byId.get(String(x.accountId))?.on_budget)!==Boolean(byId.get(String(x.transferTargetId))?.onBudget??byId.get(String(x.transferTargetId))?.on_budget))).length;}
  async function commitSelected(){
   if(working||!previewReady||!selected.size||reviewRules||!previewBaseline)return;

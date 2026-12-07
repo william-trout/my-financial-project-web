@@ -142,6 +142,9 @@ function strongMerchantMatch(a,b){
  if(short.join("").length>=5&&short.every((v,i)=>long[i]===v)&&short.some(v=>v.length>=5&&!generic.has(v)))return true;
  return Math.min(s.length,t.length)>=6&&Math.min(s.length,t.length)/Math.max(s.length,t.length)>=.85&&jaroWinkler(s,t)>=.94;
 }
+function duplicateReferences(matches){
+ return [...new Map(matches.map(t=>[String(t.id),{id:String(t.id),date:t.date,payee:String(t.payee??""),cents:Math.round(Number(t.amount)*100)}])).values()].sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
+}
 function markNearDuplicates(rows,byAmount,claimed,existingPayees){
  const found=new Map(),counts=new Map();
  for(const r of rows){
@@ -156,7 +159,7 @@ function markNearDuplicates(rows,byAmount,claimed,existingPayees){
  for(const r of rows){
   const match=found.get(r.id);if(!match)continue;
   const confirmed=match.candidates.length===1&&match.strong.length===1&&counts.get(match.strong[0].id)===1;
-  r.fuzzyDuplicate=confirmed?"Duplicate":"Potential duplicate";r.reason=r.fuzzyDuplicate;r.reviewReason=r.fuzzyDuplicate;r.selected=false;
+  r.duplicateMatches=duplicateReferences(match.candidates);r.fuzzyDuplicate=confirmed?"Duplicate":"Potential duplicate";r.reason=r.fuzzyDuplicate;r.reviewReason=r.fuzzyDuplicate;r.selected=false;
  }
 }
 function classify(raw,data){const c=data.config,accountMap=new Map(c.accounts.map(x=>[x.source,x])),accounts=new Map(data.accounts.map(x=>[String(x.id),x]));
@@ -170,9 +173,9 @@ function classify(raw,data){const c=data.config,accountMap=new Map(c.accounts.ma
  if(!x.sourceType&&m.mode==="external"&&(/^(investment income|securities trades)$/i.test(x.category)||/\b(purchase into core account|redemption from core account|reinvestment)\b/i.test(x.description)))return done("Excluded","Internal investment activity");
  r.importId=x.externalId&&x.sourceType?"bank:v1:"+JSON.stringify([r.accountId,x.sourceType,x.externalId]):fingerprint(r.accountId,x.date,x.description,x.cents);const k=x.externalId&&x.sourceType?r.importId:key(r.accountId,x.date,x.description,x.cents);
  if(seen.has(k))return done("Duplicates","Duplicate");seen.add(k);
- if(ids.has(r.importId)){claimed.add(ids.get(r.importId).id);return done("Duplicates","Duplicate");}
- const candidates=exact.get(k)||[];if(candidates.length){const t=candidates.find(t=>!t.import_id&&!claimed.has(t.id));if(t){r.linkId=t.id;claimed.add(t.id);}for(const match of candidates)claimed.add(match.id);return done("Duplicates","Duplicate");}
- const same=near.get(shortKey(r.accountId,x.date,x.cents));if(same?.length){for(const t of same)claimed.add(t.id);return done("Duplicates","Duplicate");}
+ if(ids.has(r.importId)){const match=ids.get(r.importId);claimed.add(match.id);r.duplicateMatches=duplicateReferences([match]);return done("Duplicates","Duplicate");}
+ const candidates=exact.get(k)||[];if(candidates.length){const t=candidates.find(t=>!t.import_id&&!claimed.has(t.id));if(t){r.linkId=t.id;claimed.add(t.id);}for(const match of candidates)claimed.add(match.id);r.duplicateMatches=duplicateReferences(candidates);return done("Duplicates","Duplicate");}
+ const same=near.get(shortKey(r.accountId,x.date,x.cents));if(same?.length){for(const t of same)claimed.add(t.id);r.duplicateMatches=duplicateReferences(same);return done("Duplicates","Duplicate");}
  if(!isTransfer(r)&&!r.categoryId&&(a.onBudget??a.on_budget))r.reason+=(r.reason?"; ":"")+"Needs category";
  return r;});markNearDuplicates(mapped,byAmount,claimed,payeeIndex(data.payees||[]));applyPayeeNotes(mapped,payeeIndex(data.payees||[]),new Map(),new Map(),c);const choices=categoryChoices(data);applyCategoryOverrides(mapped,new Map(),new Map(),c.categoryMappings);assignOrdinaryCategories(mapped,data.accounts,choices,c.categoryMappings,new Map(),historicalCategories(data,choices));return mapped;}
 function pairs(selected,enabled,manual=new Map()){const map=new Map();const t=selected.filter(x=>isTransfer(x)&&(enabled||manual.has(x.id)));const wanted=x=>manual.get(x.id)?.targetId;const matches=x=>t.filter(y=>x!==y&&x.accountId!==y.accountId&&x.date===y.date&&x.cents!==0&&x.cents===-y.cents&&(!wanted(x)||wanted(x)===String(y.accountId))&&(!wanted(y)||wanted(y)===String(x.accountId)));
