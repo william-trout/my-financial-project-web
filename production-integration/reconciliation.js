@@ -24,22 +24,22 @@ function readDraft(account){try{const d=JSON.parse(localStorage.getItem(draftKey
 function saveDraft(s=state){if(!s)return;try{localStorage.setItem(draftKey(s.account),JSON.stringify({date:s.date,balance:s.balance}));}catch{/* Storage may be unavailable. */}}
 function clearDraft(account){try{localStorage.removeItem(draftKey(account));}catch{}}
 function leave(){if(busy)return false;saveDraft();destroy();state=null;host=null;options=null;return true;}
-function choose(){destroy();state=null;if(!active())return;host.replaceChildren();const h=el("h3","Choose an account");host.append(h);const accounts=options.accounts||[];for(const a of accounts){const b=button("",()=>open(a));b.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;margin:4px 0;padding:9px;text-align:left";b.append(el("span",a.name),el("strong",money(Math.round(a.balance*100)),"white-space:nowrap"));host.append(b);}if(!accounts.length)host.append(el("p","No open accounts."));host.querySelector("button")?.focus({preventScroll:true});}
-function back(){if(busy)return;if(state){saveDraft();choose();}else options.home();}
+
+function back(){if(busy)return;saveDraft();options.onBack();}
 async function open(account){destroy();const draft=readDraft(account);state={account,date:draft?.date||today(),balance:draft?.balance??"",data:null,selected:new Set(),focus:readFocus(account)};host.replaceChildren(el("p","Loading account…"));await refresh();}
 function focusSnapshot(){if(!grid||!layoutReady)return null;const f=grid.getFocusedCell(),r=f&&grid.getDisplayedRowAtIndex(f.rowIndex),prior=state?.focus;if(!f&&!prior)return null;return {...(f?{id:r?.data?.id,index:f.rowIndex,col:f.column.getColId()}:prior),top:host.querySelector(".ag-body-viewport")?.scrollTop??0,left:host.querySelector(".ag-center-cols-viewport")?.scrollLeft??0};}
 function effective(t){return !!t.cleared;}
 function eligible(t){return !!state.date&&!!t.date&&t.date<=state.date;}
 function amount(){const raw=state.balance.replace(/[$,]/g,"").trim();if(!raw||!/^[-+]?\d+(?:\.\d{0,2})?$/.test(raw))return null;const c=Math.round(Number(raw)*100);return Number.isSafeInteger(c)?c:null;}
 async function refresh({accounts,reset=false}={}){
- if(!active())return;if(accounts)options.accounts=accounts;if(reset){choose();return;}if(!state){choose();return;}
+ if(!active()||!state)return;if(reset){back();return;}if(accounts){const account=accounts.find(a=>String(a.id)===String(state.account.id)&&!a.closed);if(!account){back();return;}state.account=account;}
  const s=state,ticket=++sequence,focus=focusSnapshot()||s.focus;
  try{const result=await db().loadReconciliation(s.account.id);if(!active()||state!==s||ticket!==sequence)return;
- if(s.data&&s.data._occ.checkoutId!==result._occ.checkoutId){choose();return;}
+ if(s.data&&s.data._occ.checkoutId!==result._occ.checkoutId){back();return;}
  const fresh=new Map(result.rows.map(t=>[String(t.id),t]));
  for(const id of s.selected)if(!fresh.has(id))s.selected.delete(id);
  s.data=result;s.focus=focus;draw();
- }catch(e){if(active()&&state===s){host.replaceChildren(el("p",e.message),button("Back to accounts",choose));}}
+ }catch(e){if(active()&&state===s){host.replaceChildren(el("p",e.message),button("Back to accounts",back));}}
 }
 function draw(message=""){
  const s=state,d=s.data;if(!d||!active())return;const visibleRows=()=>d.rows.filter(eligible);for(const id of s.selected)if(!visibleRows().some(t=>String(t.id)===id))s.selected.delete(id);if(grid){saveLayout();saveFocus(s);layoutReady=false;grid.destroy();}grid=null;host.replaceChildren();
@@ -136,6 +136,6 @@ function draw(message=""){
  layoutReady=true;
  update();
 }
-function render(container,settings){destroy();host=container;options=settings;state=null;busy=false;choose();}
-window.MFPReconciliation=Object.freeze({render,refresh,back,leave,isActive:active});
+function render(container,settings){destroy();host=container;options=settings;state=null;busy=false;return open(settings.account);}
+window.MFPReconciliation=Object.freeze({render,refresh,back,leave,isActive:active,accountId:()=>state?.account.id??null});
 })();

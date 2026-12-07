@@ -502,6 +502,7 @@ const noteColumn=["note","notes","memo"].find(n=>rows("PRAGMA table_info(account
 const accounts=rows("SELECT entity_id AS id,name,account_type AS type,on_budget AS onBudget,hidden AS legacyHidden,"+(noteColumn?noteColumn:"NULL")+" AS note FROM accounts WHERE COALESCE(deleted,0)=0");
 const accountOrder=new Map(rows("SELECT account_id,position FROM mfp_s6_account_order").map(r=>[String(r.account_id),Number(r.position)]));const accountOriginal=new Map(accounts.map((a,i)=>[String(a.id),i]));accounts.sort((a,b)=>(accountOrder.get(String(a.id))??accountOriginal.get(String(a.id)))-(accountOrder.get(String(b.id))??accountOriginal.get(String(b.id))));
 const closedIds=new Set(rows("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_closed_accounts'").length?rows("SELECT account_id FROM mfp_closed_accounts").map(r=>r.account_id):[]);
+const lastReconciled=new Map(rows("SELECT account_id,statement_date FROM mfp_s6_reconciliation_statement").map(r=>[String(r.account_id),r.statement_date]));
 const balances=rows("SELECT account_id,balance FROM mfp_s6_account_balance");
 const byBalance=new Map(balances.map(r=>[r.account_id,r.balance]));
 const byAccount=new Map(accounts.map(r=>[r.id,r.name]));
@@ -539,7 +540,7 @@ if(options.metadataOnly){
  return {payeeNames:[...new Set(payees.values())].filter(Boolean),
  categoryNames:[...new Set(categories.values())],
  visibleCategoryNames:[...categoryVisible],
- accounts:accounts.map(a=>({_occ:occToken(saved),id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:accountBalanceCents(Number(byBalance.get(a.id))||0)/100,rawBalance:Number(byBalance.get(a.id))||0})),
+ accounts:accounts.map(a=>({_occ:occToken(saved),id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:accountBalanceCents(Number(byBalance.get(a.id))||0)/100,rawBalance:Number(byBalance.get(a.id))||0,lastReconciled:lastReconciled.get(String(a.id))??null})),
  transactions:[]};
 }
 
@@ -548,7 +549,7 @@ const splitTransferRows=rows("SELECT name FROM sqlite_master WHERE type='table' 
 for(const r of rows("SELECT entity_id,parent_transaction_id,category_id,amount_milliunits FROM transaction_splits")){if(!splits.has(r.parent_transaction_id))splits.set(r.parent_transaction_id,[]);splits.get(r.parent_transaction_id).push({category:categories.get(r.category_id)||"",amount:r.amount_milliunits,...(splitTransferMap.has(r.entity_id)?{type:"transfer",transferTo:byAccount.get(splitTransferMap.get(r.entity_id).target_account_id),counterpartId:splitTransferMap.get(r.entity_id).counterpart_id}:{})});}
 const invalidCategories=new Map(rows("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_invalid_categories'").length?rows("SELECT transaction_id,label FROM mfp_invalid_categories").map(r=>[r.transaction_id,r.label]):[]);
 const transactions=rows("SELECT entity_id AS id,account_id,category_id,payee_id,amount_milliunits,txn_date,cleared,accepted,target_account_id,transfer_transaction_id FROM transactions WHERE COALESCE(deleted,0)=0").filter(r=>byAccount.has(r.account_id)).map(r=>({splitCounterpart:splitCounterparts.has(r.id),splitParentId:splitCounterpartParents.get(r.id)||null,id:r.id,account:byAccount.get(r.account_id),date:r.txn_date,payee:payees.get(r.payee_id)||"",category:window.TransactionLookups.incomeCategory(invalidCategories.get(r.id)||categories.get(r.category_id)||r.category_id)||invalidCategories.get(r.id)||categories.get(r.category_id)||"",amount:r.amount_milliunits,approved:r.accepted===1,cleared:/^(cleared|reconciled)$/i.test(r.cleared||""),reconciled:/reconciled/i.test(r.cleared||""),transferId:r.transfer_transaction_id,transferTo:byAccount.get(r.target_account_id)||null,type:r.target_account_id?"transfer":undefined,splits:splits.get(r.id)||undefined}));
-return {payeeNames:[...new Set(payees.values())].filter(Boolean),categoryNames:[...new Set(categories.values())],visibleCategoryNames:[...categoryVisible],accounts:accounts.map(a=>({id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:accountBalanceCents(Number(byBalance.get(a.id))||0)/100,rawBalance:Number(byBalance.get(a.id))||0})),transactions};
+return {payeeNames:[...new Set(payees.values())].filter(Boolean),categoryNames:[...new Set(categories.values())],visibleCategoryNames:[...categoryVisible],accounts:accounts.map(a=>({id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:accountBalanceCents(Number(byBalance.get(a.id))||0)/100,rawBalance:Number(byBalance.get(a.id))||0,lastReconciled:lastReconciled.get(String(a.id))??null})),transactions};
 }finally{db.close();}}
 async function queryTransactionBlock(options={}){
  const started=performance.now(),db=await getBlockReader();if(!db)return {rows:[],total:0};
