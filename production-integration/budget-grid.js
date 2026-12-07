@@ -35,6 +35,8 @@ function averageSpending(monthMaps,categoryId,count){
 }
 // Plain Left at the earliest loaded month pages back, retaining the selected field.
 function previousMonthEdge(months,col){return ["budgeted","activity","ending"].some(field=>col===months[0]+":"+field);}
+// Ending balance is the rightmost field within each month. Advance to the same field.
+function budgetMonthArrow(months,col,key){if(key==="ArrowLeft"&&previousMonthEdge(months,col))return {month:months[0],direction:-1};if(key==="ArrowRight"){const month=months.find(m=>col===m+":ending");if(month)return {month,direction:1};}return null;}
 function planMonthNavigation(months,month,direction){if(!months.includes(month))return null;const target=shift(month,direction);return {target,first:months.includes(target)?months[0]:shift(months[0],direction),reload:!months.includes(target)};}
 const btn=(label,title,action)=>{const b=document.createElement("button");b.type="button";b.style.cssText="border:0;background:transparent;box-shadow:none;padding:0 3px;color:inherit";b.tabIndex=-1;b.textContent=label;b.title=title;b.setAttribute("aria-label",title);b.onclick=e=>{e.stopPropagation();action();};return b;};
 const budgetFields=["beginning","budgeted","activity","ending"];
@@ -343,16 +345,16 @@ const overspendingDialog=(p,month)=>{
  if(!window.agGrid?.createGrid){clearTimeout(loadingTimer);summary.hidden=false;summary.textContent="AG Grid could not load";return;}
  clearTimeout(loadingTimer);summary.hidden=true;
  grid._budgetKeyDown=e=>{
-  if(e.key==="ArrowLeft"&&!e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.isComposing){
-   const cell=e.target?.closest?.(".ag-cell[col-id]"),col=cell?.getAttribute("col-id");
-   if(previousMonthEdge(months,col)){
+  if(["ArrowLeft","ArrowRight"].includes(e.key)&&!e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.isComposing){
+   const cell=e.target?.closest?.(".ag-cell[col-id]"),col=cell?.getAttribute("col-id"),move=budgetMonthArrow(months,col,e.key);
+   if(move){
     const rowAttr=cell.closest(".ag-row")?.getAttribute("row-index"),rowIndex=rowAttr==null?api?.getFocusedCell()?.rowIndex:Number(rowAttr);
     if(Number.isInteger(rowIndex)){
      e.preventDefault();e.stopImmediatePropagation();
      if(run!==serial||monthNavigationBusy)return;
      // Flush an edited amount through its existing blur-save handler before reading the new month.
      if(e.target?.matches?.("input"))e.target.blur();
-     navigateMonth(months[0],-1,false,{rowIndex,col});return;
+     navigateMonth(move.month,move.direction,false,{rowIndex,col});return;
     }
    }
   }
