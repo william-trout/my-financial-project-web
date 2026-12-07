@@ -15,12 +15,10 @@ function render(host){
  const active=()=>root.isConnected;
  const status=el("p","Calculating reconciliation…","margin:4px 0;font-size:13px");status.setAttribute("role","status");
  const controls=el("div",null,"display:flex;gap:6px;align-items:end;flex-wrap:wrap;margin:4px 0");
- const start=el("input"),end=el("input");start.type=end.type="month";
- function label(text,input){const l=el("label",text,"display:grid;gap:2px;font-size:12px");l.append(input);return l;}
- const only=el("input");only.type="checkbox";only.checked=!!view.only;
- const onlyLabel=el("label",null,"display:flex;align-items:center;gap:4px;font-size:12px");onlyLabel.append(only,document.createTextNode("Differences only"));
- const all=button("All history",()=>{start.value=history[0]?.month||currentMonth();end.value=currentMonth();filter();});
- const reload=button("Refresh",load);controls.append(label("From month",start),label("Through month",end),onlyLabel,all,reload);
+ const only=el("select");only.setAttribute("aria-label","History filter");
+ for(const [value,label] of [["all","All history"],["differences","Differences only"]]){const option=el("option",label);option.value=value;only.append(option);}
+ only.value=view.only?"differences":"all";
+ const reload=button("Refresh",load);reload.title="Recalculate the entire report using the current working database";controls.append(only,reload);
  const overview=el("div"),summary=el("div"),detail=el("div"),hist=el("div");root.append(controls,status,overview,summary,detail,hist);
  const num=n=>money(n);
  function dataGrid(parent,kind,columns,rows,action){
@@ -37,25 +35,27 @@ function render(host){
   const observer=new MutationObserver(()=>{if(!gridHost.isConnected){observer.disconnect();api.destroy();}});observer.observe(document.body,{childList:true,subtree:true});
  }
  const flagged=r=>r.difference!==0||r.cacheMismatch||!r.complete;
- function filter(){if(!history.length)return;view.start=start.value;view.end=end.value;view.only=only.checked;save();drawHistory();}
- start.onchange=end.onchange=only.onchange=filter;
+ function filter(){view.only=only.value==="differences";save();if(history.length){selected=null;drawHistory();}}
+ only.onchange=filter;
+ const visibleHistory=()=>only.value==="differences"?history.filter(flagged):history;
  function drawHistory(){
-  hist.replaceChildren();if(!start.value||!end.value||start.value>end.value){hist.append(el("p","Choose a valid month range."));return;}
-  const ranged=history.filter(r=>r.month>=start.value&&r.month<=end.value),bad=ranged.filter(flagged),rows=only.checked?bad:ranged;
+  hist.replaceChildren();
+  const bad=history.filter(flagged),rows=visibleHistory();
   overview.replaceChildren();
-  const first=history.find(r=>r.month<=currentMonth()&&flagged(r));
-  overview.append(el("p",ranged.length+" months in range · "+bad.length+" with a difference or cache warning.","margin:4px 0;font-size:13px"));
-  if(first)overview.append(button("First discrepancy: "+first.month,()=>{start.value=first.month;end.value=currentMonth();only.checked=false;filter();selectMonth(first);}));
+  const first=bad[0];
+  overview.append(el("p",history[0].month+" through "+history.at(-1).month+" · "+history.length+" months checked · "+bad.length+" with a difference or cache warning.","margin:4px 0;font-size:13px"));
+  if(first)overview.append(button("First discrepancy: "+first.month,()=>selectMonth(first)));
   else overview.append(el("p","No unexplained differences or cache warnings through the current month.","color:#16703c;margin:4px 0;font-weight:600"));
-  hist.append(el("h3","Monthly history"),el("p","Select a month to investigate. Change is measured against the preceding month, even outside the selected range.","font-size:12px;margin:3px 0"));
+  hist.append(el("h3","Monthly history"),el("p","Select a month to investigate. Change is measured against the preceding calendar month.","font-size:12px;margin:3px 0"));
+  if(!rows.length){selected=null;detailData=null;detailSerial++;drillSerial++;summary.replaceChildren();detail.replaceChildren();hist.append(el("p","No differences to display.","color:#16703c"));return;}
   dataGrid(hist,"history",[["month","Month",100],["account","Accounts",125,true],["bucket","Categories",125,true],["available","Available",115,true],["deferred","Next month",110,true],["difference","Difference",115,true],["change","Change",105,true],["check","Check",125]],rows.map(r=>({...r,check:!r.complete?"Missing totals":r.cacheMismatch?"Cache mismatch":r.difference?"Difference":"Balanced"})),selectMonth);
-  if(rows.length&&!rows.some(r=>r.month===selected?.month))void selectMonth(rows.at(-1));
+  if(!rows.some(r=>r.month===selected?.month))void selectMonth(rows.find(r=>r.month===view.month)||rows.at(-1));
  }
  function summaryLine(parent,label,value,action){const row=el("div",null,"display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0;border-bottom:1px solid #e4ebf0;font-size:13px");row.append(el("span",label));const n=action?button(num(value),action):el("strong",num(value));n.style.fontVariantNumeric="tabular-nums";if(action)n.style.cssText="border:0;background:transparent;color:#245d91;font-weight:600;text-decoration:underline;padding:3px";row.append(n);parent.append(row);return n;}
  let detailData=null;
  async function selectMonth(r){
   selected=r;view.month=r.month;save();const ticket=++detailSerial;detailData=null;summary.replaceChildren();detail.replaceChildren(el("p","Loading month detail…"));
-  const nav=el("div",null,"display:flex;align-items:center;justify-content:space-between;gap:6px");const idx=history.findIndex(x=>x.month===r.month),prev=button("‹",()=>selectMonth(history[idx-1])),next=button("›",()=>selectMonth(history[idx+1]));prev.disabled=idx<=0;next.disabled=idx>=history.length-1;nav.append(prev,el("strong",r.month),next);summary.append(nav);
+  const nav=el("div",null,"display:flex;align-items:center;justify-content:space-between;gap:6px");const rows=visibleHistory(),idx=rows.findIndex(x=>x.month===r.month),prev=button("‹",()=>selectMonth(rows[idx-1])),next=button("›",()=>selectMonth(rows[idx+1]));prev.disabled=idx<=0;next.disabled=idx>=rows.length-1;nav.append(prev,el("strong",r.month),next);summary.append(nav);
   if(!r.complete)summary.append(el("p","Missing calculation data. The difference cannot be verified.","color:#a02828"));
   summaryLine(summary,"Net on-budget account balances",r.account,()=>showDetail("accounts"));
   summaryLine(summary,"Category ending balances",r.bucket,()=>showDetail("categories"));
@@ -94,9 +94,9 @@ function render(host){
  }
  async function load(){
   const ticket=++loadSerial;detailSerial++;drillSerial++;reload.disabled=true;status.textContent="Calculating reconciliation…";
-  try{const d=await db().loadBudgetReconciliation();if(!active()||ticket!==loadSerial)return;history=d.history;revision=d.revision;if(!history.length){status.textContent="No budget history available.";return;}const now=currentMonth(),first=history[0].month,last=history.at(-1).month;start.min=end.min=first;start.max=end.max=last;start.value=view.start&&view.start>=first&&view.start<=last?view.start:String(Math.max(0,Number(now.slice(0,4))-1)).padStart(4,"0")+now.slice(4);if(!start.value||start.value<first)start.value=first;end.value=view.end&&view.end>=first&&view.end<=last?view.end:(now<last?now:last);if(start.value>end.value)start.value=first;
+  try{const d=await db().loadBudgetReconciliation();if(!active()||ticket!==loadSerial)return;history=d.history.filter(r=>r.month<=currentMonth());revision=d.revision;if(!history.length){status.textContent="No budget history available through the current month.";overview.replaceChildren();summary.replaceChildren();detail.replaceChildren();hist.replaceChildren();return;}delete view.start;delete view.end;save();
   status.textContent="Month-end ledger balances · all on-budget accounts and all categories · all transaction statuses"+(d.undated?" · Undated ledger activity: "+money(d.undated):"")+". Historical balances use current on-budget account classification.";
-  const remembered=view.month;selected=null;drawHistory();const target=history.find(r=>r.month===remembered&&r.month>=start.value&&r.month<=end.value);if(target&&target.month!==selected?.month)void selectMonth(target);
+  selected=null;drawHistory();
   }catch(e){if(active()&&ticket===loadSerial)status.textContent="Could not calculate report: "+e.message;}finally{if(active()&&ticket===loadSerial)reload.disabled=false;}
  }
  void load();
