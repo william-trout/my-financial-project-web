@@ -1,5 +1,5 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261204-296";
-import {createDispatcher} from "./service-contract.js?v=20261206-366";
+import {createDispatcher} from "./service-contract.js?v=20261207-379";
 import "./empower-preview-core.js?v=20261207-374";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
@@ -1050,6 +1050,51 @@ async function loadCategoryCatalog(){
   return {groups,categories,_occ:occToken(bytes)};
  }finally{db.close();}
 }
+function buildReconciliationHistory(summaries,ledger,categoryTotals,fresh,lines,invalid){
+ const maps=arr=>new Map(arr.map(r=>[r.month,r]));
+ const L=maps(ledger),C=maps(categoryTotals),F=maps(fresh),B=maps(lines),I=maps(invalid);
+ const months=[...new Set([...summaries,...ledger,...fresh,...categoryTotals].map(r=>r.month).filter(Boolean))].sort(),S=maps(summaries);
+ let account=0,priorDifference=0,priorAccounted=0,priorKnown=true;
+ return months.map(month=>{
+  const s=S.get(month),f=F.get(month),c=C.get(month),activity=Number(L.get(month)?.cents||0);account+=activity;
+  const bucket=Number(c?.cents||0),available=Number(s?.available||0),deferred=Number(s?.deferred_received||0),accounted=bucket+available+deferred;
+  const complete=!!s&&!!f&&!!c,difference=complete?account-accounted:null,change=complete&&priorKnown?difference-priorDifference:null;
+  const lineActivity=Number(B.get(month)?.cents||0),ledgerVsLines=activity-lineActivity,budgetVsLines=complete&&priorKnown?lineActivity-(accounted-priorAccounted):null;
+  const cacheMismatch=!complete||["immediate","deferred_received","deferred_released","budgeted","bucket_total","previous_overspending","available","carryover"].some(k=>Number(s?.[k]||0)!==Number(f?.[k]||0))||bucket!==Number(s?.bucket_total||0);
+  const result={month:month.slice(0,7),account,bucket,available,deferred,accounted,difference,change,cacheMismatch,complete,activity,lineActivity,ledgerVsLines,budgetVsLines,invalidCents:Number(I.get(month)?.cents||0),invalidCount:Number(I.get(month)?.count||0),freshAccounted:f?Number(f.bucket_total)+Number(f.available)+Number(f.deferred_received):null};
+  priorKnown=complete;priorDifference=difference;priorAccounted=accounted;return result;
+ });
+}
+async function loadBudgetReconciliation(month=null,detail=null){
+ if(month!==null&&(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||!realDate(month+"-01")))throw Error("Choose a valid month.");
+ const db=await getBlockReader();if(!db)throw Error("Open a budget first.");
+ const query=(sql,args=[])=>{const st=db.prepare(sql),out=[];try{if(args.length)st.bind(args);while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
+ const ledgerWhere="a.on_budget=1 AND COALESCE(a.deleted,0)=0 AND COALESCE(t.deleted,0)=0";
+ const txnSelect="SELECT t.entity_id AS id,t.txn_date AS date,a.name AS account,COALESCE(p.name,'') AS payee,COALESCE(c.name,t.category_id,'Unassigned') AS category,CAST(ROUND(t.amount_milliunits*100) AS INTEGER) cents";
+ const txnFrom=" FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=t.category_id";
+ try{
+  if(month===null){
+   const summaries=query("SELECT * FROM mfp_monthly_summary ORDER BY month"),ledger=query("SELECT date(t.txn_date,'start of month') month,SUM(CAST(ROUND(t.amount_milliunits*100) AS INTEGER)) cents FROM transactions t JOIN accounts a ON a.entity_id=t.account_id WHERE "+ledgerWhere+" GROUP BY 1 ORDER BY 1"),categories=query("SELECT month,SUM(ending) cents FROM mfp_monthly_balances GROUP BY month"),fresh=query("SELECT * FROM mfp_budget_summary ORDER BY month"),lines=query("SELECT month,SUM(cents) cents FROM mfp_budget_lines GROUP BY month"),invalid=query("SELECT l.month,SUM(l.cents) cents,COUNT(DISTINCT l.transaction_id) count FROM mfp_budget_lines l WHERE "+invalidBudgetLineCondition()+" GROUP BY l.month");
+   return {history:buildReconciliationHistory(summaries,ledger,categories,fresh,lines,invalid),undated:ledger.filter(x=>!x.month).reduce((n,x)=>n+Number(x.cents||0),0),revision};
+  }
+  const m=month+"-01";
+  if(detail?.kind==="account")return {rows:query(txnSelect+txnFrom+" WHERE "+ledgerWhere+" AND t.account_id=? AND date(t.txn_date)<date(?,'+1 month') ORDER BY t.txn_date DESC,t.entity_id",[String(detail.id),m]),revision};
+  if(detail?.kind==="category"||detail?.kind==="deferred"||detail?.kind==="income"||detail?.kind==="invalid"){
+   let where="l.month=?",args=[m];
+   if(detail.kind==="category"){where+=" AND l.category_id=?";args.push(String(detail.id));}
+   if(detail.kind==="deferred")where+=" AND l.category_id='Category/__DeferredIncome__'";
+   if(detail.kind==="income"){where="((l.month=? AND l.category_id='Category/__ImmediateIncome__') OR (l.month=date(?,'-1 month') AND l.category_id='Category/__DeferredIncome__'))";args=[m,m];}
+   if(detail.kind==="invalid")where+=" AND "+invalidBudgetLineCondition();
+   return {rows:query("SELECT l.transaction_id id,t.txn_date date,a.name account,COALESCE(p.name,'') payee,COALESCE(c.name,l.category_id,'Unassigned') category,l.cents cents FROM mfp_budget_lines l JOIN transactions t ON t.entity_id=l.transaction_id JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=l.category_id WHERE "+where+" ORDER BY t.txn_date,t.entity_id",args),revision};
+  }
+  const accounts=query("SELECT a.entity_id id,a.name name,COALESCE(SUM(CAST(ROUND(t.amount_milliunits*100) AS INTEGER)),0) cents FROM accounts a LEFT JOIN transactions t ON t.account_id=a.entity_id AND COALESCE(t.deleted,0)=0 AND date(t.txn_date)<date(?,'+1 month') WHERE a.on_budget=1 AND COALESCE(a.deleted,0)=0 GROUP BY a.entity_id,a.name ORDER BY a.name COLLATE NOCASE",[m]);
+  const categories=query("SELECT b.category_id id,COALESCE(g.name||' → ','')||COALESCE(c.name,b.category_id) name,b.beginning,b.budgeted,b.activity,b.ending cents,b.handling,COALESCE(c.hidden,0) hidden,COALESCE(c.deleted,0) deleted FROM mfp_monthly_balances b LEFT JOIN categories c ON c.entity_id=b.category_id LEFT JOIN category_groups g ON g.entity_id=b.group_id WHERE b.month=? ORDER BY g.name,c.name",[m]);
+  const invalid=query("SELECT l.transaction_id id,t.txn_date date,a.name account,COALESCE(p.name,'') payee,COALESCE(c.name,l.category_id,'Unassigned') category,l.cents cents FROM mfp_budget_lines l JOIN transactions t ON t.entity_id=l.transaction_id JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=l.category_id WHERE l.month=? AND "+invalidBudgetLineCondition()+" ORDER BY t.txn_date,t.entity_id",[m]);
+  const candidates=query(txnSelect+txnFrom+" WHERE "+ledgerWhere+" AND date(t.txn_date,'start of month')=? AND (COALESCE(t.target_account_id,'')<>'' OR EXISTS(SELECT 1 FROM transaction_splits sp WHERE sp.parent_transaction_id=t.entity_id)) ORDER BY t.txn_date,t.entity_id",[m]);
+  const summary=query("SELECT * FROM mfp_monthly_summary WHERE month=?",[m])[0]||null;
+  return {accounts,categories,invalid,candidates,summary,revision};
+ }finally{db.close();}
+}
 async function loadBudgetWindow(months){
  const bytes=revision;if(!bytes)return {monthMaps:months.map(()=>new Map()),summaries:new Map()};
  const db=await getBlockReader();
@@ -1661,7 +1706,7 @@ async function prepareBudgetFile(bytes){
   try{candidate?.close();}finally{({native,adapter,revision,auditTables,invalidActivityCache}=saved);for(const path of [check,stage])if(pool.getFileNames().includes(path))pool.unlink(path);}
  }
 }
-const operations={loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+const operations={loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);
