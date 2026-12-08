@@ -54,7 +54,7 @@ function render(host){
   else overview.append(el("p","No unexplained differences or cache warnings through the current month.","color:#16703c;margin:4px 0;font-weight:600"));
   hist.append(el("h3","Monthly history"),el("p","Change in difference = this month’s difference minus the previous calendar month’s difference.","font-size:12px;margin:3px 0"),controls);
   if(!rows.length){hist.append(el("p","No differences to display.","color:#16703c"));return;}
-  dataGrid(hist,"history",[["month","Month",100],["account","Accounts",125,true],["bucket","Categories",125,true],["available","Available",115,true],["deferred","Next month",110,true],["difference","Difference",115,true],["change","Change in difference",155,true]],rows,selectMonth);
+  dataGrid(hist,"history",[["month","Month",100],["account","Accounts",125,true],["bucket","Categories",125,true],["available","Available",115,true],["deferred","Next month",110,true],["difference","Difference",115,true],["change","Change in difference",155,true]],rows,r=>void selectMonth(r));
   
  }
  function summaryLine(parent,label,value,action){const row=el("div",null,"display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0;border-bottom:1px solid #e4ebf0;font-size:13px");row.append(el("span",label));const n=action?button(num(value),action):el("strong",num(value));n.style.fontVariantNumeric="tabular-nums";if(action)n.style.cssText="border:0;background:transparent;color:#245d91;font-weight:600;text-decoration:underline;padding:3px";row.append(n);parent.append(row);return n;}
