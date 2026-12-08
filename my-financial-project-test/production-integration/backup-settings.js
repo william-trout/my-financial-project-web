@@ -134,16 +134,52 @@ export function backupSettings({status,snapshot,prepare,restoreCurrent,processin
    $("mfp-upgrade-legacy").onclick=()=>{if(!busy)void runUpgrade(legacyBudget);};
   async function restoreCloud(){const file=await window.MFPOneDrive.selectCloud({extension:/\.mfpbackup$/i,title:"Choose encrypted OneDrive backup",purpose:"backup-restore"});return restore(async()=>{const data=await window.MFPOneDrive.readDatabase(file);return new Blob([data.bytes]);});}
   function restoreLocal(){picker.value="";return new Promise(resolve=>{picker.onchange=()=>resolve(picker.files[0]||null);picker.oncancel=()=>resolve(null);picker.click();}).then(file=>file?restore(file):undefined);}
-  async function listBrowser(){
-   const st=status(),list=await store(null,true,slotFor(st))||[];
-   return new Promise((resolve,reject)=>{const dialog=document.createElement("dialog");dialog.style.cssText="width:min(94vw,600px);max-height:80dvh;overflow:auto;border:1px solid #173852;border-radius:10px;padding:16px";const title=document.createElement("h3");title.textContent="Automatic Backup Files";dialog.append(title);let selected=false;
-    const note=document.createElement("p");note.textContent=list.length?"Encrypted copies in browser storage for "+st.name+".":"No automatic backups in browser storage for "+(st.name||"the current budget")+".";dialog.append(note);
-    for(const entry of list){const row=document.createElement("div"),label=document.createElement("p"),restoreButton=document.createElement("button"),saveButton=document.createElement("button");label.textContent=entry.day+" · "+(entry.blob.size/1048576).toFixed(1)+" MB";restoreButton.className=saveButton.className="mfp-settings-action";restoreButton.textContent="Restore";saveButton.textContent="Download encrypted copy";restoreButton.onclick=()=>{selected=true;dialog.close();resolve(restore(entry.blob));};saveButton.onclick=()=>download(entry.blob,entry.name);row.append(label,restoreButton,saveButton);dialog.append(row);}
-    const close=document.createElement("button");close.textContent="Close";close.onclick=()=>dialog.close();dialog.append(close);dialog.onclose=()=>{dialog.remove();if(!selected)resolve();};document.body.append(dialog);dialog.showModal();
+  function listBrowser(){return listBackups(true);}
+  function listBackups(browserOnly=false){
+   const st=status(),automaticName=name=>/-auto-.*\.mfpbackup$/i.test(name);
+   return new Promise((resolve,reject)=>{
+    const dialog=document.createElement("dialog"),title=document.createElement("h3"),note=document.createElement("p"),body=document.createElement("div"),close=document.createElement("button");
+    dialog.style.cssText="width:min(94vw,640px);max-height:80dvh;overflow:auto;border:1px solid #173852;border-radius:10px;padding:16px";
+    title.textContent="Automatic Backup Files";note.textContent="Loading backup file list…";note.setAttribute("role","status");close.textContent="Close";close.className="mfp-settings-action";close.onclick=()=>dialog.close();let selected=false;
+    function finish(fn){if(selected||!dialog.open)return;selected=true;dialog.close();resolve(Promise.resolve().then(fn));}
+    function button(label,fn){const b=document.createElement("button");b.type="button";b.className="mfp-settings-action";b.textContent=label;b.onclick=fn;return b;}
+    function showFiles(files){
+     if(!dialog.open)return;body.replaceChildren();if(!files.length){const p=document.createElement("p");p.textContent="No automatic backup files found.";body.append(p);return;}
+     for(const entry of files){const row=document.createElement("div"),label=document.createElement("p");row.style.cssText="border-top:1px solid #cbd5df;padding:8px 0";label.style.overflowWrap="anywhere";label.textContent=entry.name+(entry.size!=null?" · "+(entry.size/1048576).toFixed(1)+" MB":"")+(entry.date?" · "+entry.date:"");
+      row.append(label,button("Restore",()=>finish(()=>restore(entry.read))),button("Download encrypted copy",()=>finish(()=>processing("Reading encrypted backup…",async()=>download(await entry.read(),entry.name)))));body.append(row);}
+    }
+    async function load(authorized=false){
+     if(!dialog.open)return;body.replaceChildren();note.textContent="Loading backup file list…";
+     try{
+      const c=browserOnly?{destination:"browser"}:await config();if(!dialog.open)return;
+      if(c.destination==="browser"){
+       note.textContent="Browser storage — "+(st.name||"current budget");
+       const entries=await store(null,true,slotFor(st))||[];showFiles(entries.map(e=>({name:e.name||("Backup "+e.day),date:e.day,size:e.blob.size,read:async()=>e.blob})));return;
+      }
+      if(!c.folder)throw Error("Choose and save an automatic backup folder first.");
+      if(c.destination==="onedrive"){
+       note.textContent=(c.folder.path||c.folder.name)+" — loading OneDrive files…";
+       if(!await window.MFPOneDrive.writable()){
+        if(!dialog.open)return;note.textContent="Sign in to OneDrive to view automatic backups.";body.append(button("Sign in to OneDrive",()=>finish(async()=>{if(await window.MFPOneDrive.connectDatabase("auto-list"))return listBackups();})));return;
+       }
+       const folder=await window.MFPOneDrive.folderInfo(c.folder),items=await window.MFPOneDrive.folderItems(folder);if(!dialog.open)return;note.textContent=folder.path+" — automatic backup files";
+       showFiles(items.filter(i=>i.file&&automaticName(i.name)).sort((a,b)=>String(b.lastModifiedDateTime||"").localeCompare(String(a.lastModifiedDateTime||""))||b.name.localeCompare(a.name)).map(i=>({name:i.name,size:i.size,date:i.lastModifiedDateTime?new Date(i.lastModifiedDateTime).toLocaleString():null,read:async()=>new Blob([(await window.MFPOneDrive.readDatabase({mode:"onedrive",driveId:folder.driveId,id:i.id,name:i.name})).bytes])})));return;
+      }
+      note.textContent="Local folder: "+c.folder.name+" — loading files…";
+      if(await c.folder.queryPermission({mode:"read"})!=="granted"){
+       if(!dialog.open)return;note.textContent="Grant read access to the saved local backup folder.";
+       body.append(button("Authorize folder",async()=>{try{const granted=await c.folder.requestPermission({mode:"read"});if(granted!=="granted")throw Error("Folder permission not granted.");await load(true);}catch(e){note.textContent=e.message||String(e);}}));return;
+      }
+      const files=[];for await(const [name,handle] of c.folder.entries()){if(!dialog.open)return;if(handle.kind==="file"&&automaticName(name)){const file=await handle.getFile();files.push({name,size:file.size,date:new Date(file.lastModified).toLocaleString(),sort:file.lastModified,read:()=>handle.getFile()});}}
+      note.textContent="Local folder: "+c.folder.name+" — automatic backup files";showFiles(files.sort((a,b)=>b.sort-a.sort||b.name.localeCompare(a.name)));
+     }catch(e){if(dialog.open){note.textContent="Could not list backups: "+(e.message||String(e));body.replaceChildren(button("Retry",()=>load()));}}
+    }
+    dialog.append(title,note,body,close);dialog.onclose=()=>{dialog.remove();if(!selected)resolve();};document.body.append(dialog);dialog.showModal();void load();
    });
   }
   $("mfp-backup-restore").onclick=()=>run(()=>window.MFPOneDrive.chooseLocation("Load Encrypted Backup",restoreLocal,restoreCloud,listBrowser));
-  $("mfp-backup-daily").onclick=()=>run(listBrowser);
+  $("mfp-backup-daily").onclick=()=>run(()=>listBackups());
+
   const settings=document.createElement("details");settings.innerHTML='<summary>Automatic Daily Backup Settings</summary><label><input type="checkbox" id="auto-enabled"> Enable automatic backups</label><label>Destination <select id="auto-destination"><option value="browser">Browser storage</option><option value="local">Local folder</option><option value="onedrive">OneDrive folder</option></select></label><label>Copies to retain <input type="number" min="1" max="365" id="auto-retain"></label><p id="auto-folder"></p><button type="button" id="auto-choose">Choose / authorize folder</button><button type="button" id="auto-save">Save backup settings</button><button type="button" id="auto-retry">Back Up Now / Retry</button>';panel.append(settings);
   let cfg=defaults;const q=id=>settings.querySelector("#"+id);const show=()=>{q("auto-enabled").checked=cfg.enabled;q("auto-destination").value=cfg.destination;q("auto-retain").value=cfg.retain;q("auto-folder").textContent=cfg.folder?.path||cfg.folder?.name||"No external folder selected";if(cfg.destination==="onedrive"&&cfg.folder&&window.MFPOneDrive.connected()){const saved=cfg.folder;window.MFPOneDrive.folderInfo(saved).then(info=>{if(cfg.folder!==saved)return;cfg={...cfg,folder:info};q("auto-folder").textContent=info.path;}).catch(()=>{});}};config().then(c=>{cfg=c;show();});
   async function chooseFolder(destination,resuming=false){
@@ -155,7 +191,7 @@ export function backupSettings({status,snapshot,prepare,restoreCurrent,processin
   q("auto-choose").onclick=()=>run(()=>chooseFolder(q("auto-destination").value));
   async function retry(){const c=await config();if(c.destination!==q("auto-destination").value||c.scope!==cfg.scope)throw Error("Save the automatic backup settings before retrying.");if(c.destination==="onedrive"&&!await window.MFPOneDrive.connectDatabase("auto-retry"))return;if(c.destination==="local"&&c.folder&&await c.folder.requestPermission({mode:"readwrite"})!=="granted")throw Error("Local backup folder permission not granted.");if(running)await dailyQueue;await daily();}
   q("auto-retry").onclick=()=>run(retry);
-  panel._resumeOneDrive=async purpose=>{if(purpose==="backup-create")return run(saveCloud);if(purpose==="backup-restore")return run(restoreCloud);if(purpose==="auto-retry"){settings.open=true;return run(retry);}if(purpose==="auto-folder"){settings.open=true;cfg=await config();show();let draft;try{draft=JSON.parse(sessionStorage.getItem(draftKey)||"null");}catch{}if(draft){q("auto-enabled").checked=!!draft.enabled;q("auto-retain").value=draft.retain;q("auto-destination").value="onedrive";}return run(()=>chooseFolder("onedrive",true));}};
+  panel._resumeOneDrive=async purpose=>{if(purpose==="auto-list")return run(()=>listBackups());if(purpose==="backup-create")return run(saveCloud);if(purpose==="backup-restore")return run(restoreCloud);if(purpose==="auto-retry"){settings.open=true;return run(retry);}if(purpose==="auto-folder"){settings.open=true;cfg=await config();show();let draft;try{draft=JSON.parse(sessionStorage.getItem(draftKey)||"null");}catch{}if(draft){q("auto-enabled").checked=!!draft.enabled;q("auto-retain").value=draft.retain;q("auto-destination").value="onedrive";}return run(()=>chooseFolder("onedrive",true));}};
   if(dailyStatus)announce(dailyStatus,dailyLink);
   q("auto-save").onclick=()=>run(async()=>{const destination=q("auto-destination").value,retain=Number(q("auto-retain").value);if(!Number.isInteger(retain)||retain<1||retain>365)throw Error("Enter 1–365 copies.");if(destination!=="browser"&&(cfg.destination!==destination||!cfg.folder))throw Error("Choose a folder first.");cfg={...cfg,enabled:q("auto-enabled").checked,destination,retain};await store(cfg,false,"daily-backup-config");q("auto-folder").textContent=cfg.folder?.path||cfg.folder?.name||"No external folder selected";message.textContent="Automatic backup settings saved.";if(running)await dailyQueue;await daily();if(cfg.enabled&&cfg.destination==="onedrive"&&!await window.MFPOneDrive.writable())announce("OneDrive backup pending — use Back Up Now / Retry to sign in.");});
   savedKey().then(k=>{if(panel.isConnected&&!busy&&!message.textContent)message.textContent=k?"Backup password configured.":"Set a backup password to enable daily backups.";}).catch(e=>message.textContent=e.message);
