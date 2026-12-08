@@ -2,7 +2,7 @@ import {DatabaseClient} from "./client.js?v=20261207-391";
 import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261207-393";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261205-329";
-import {backupSettings} from "./backup-settings.js?v=20261207-393";
+import {backupSettings} from "./backup-settings.js?v=20261207-394";
 
 const $=id=>document.getElementById(id);
 const client=new DatabaseClient(new URL("./worker.js?v=20261207-391&slot=checkout",import.meta.url).href);

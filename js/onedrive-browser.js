@@ -30,7 +30,7 @@ async function finishSignIn(){
  if(!pending)return;
  sessionStorage.removeItem(PENDING);
  // Remove the code before loading other app components or external requests.
- history.replaceState({screen:"Settings"},"",redirect+"?v=20261207-393#Settings");
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261207-394#Settings");
  returned=true;returnPurpose=pending.purpose||"import";
  try{
   if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
@@ -433,9 +433,15 @@ async function selectCloud({folder=false,extension=/\.(sqlite3?|db)$/i,title="Ch
  const drive=await graph("/me/drive?$select=id"),root=await graph("/me/drive/root?$select=id,name");if(!drive.id||!root.id)throw Error("Drive identity unavailable.");
  return new Promise((resolve,reject)=>{const d=node("dialog"),status=node("p","Loading…"),body=node("div"),stack=[{id:root.id,name:"OneDrive"}];let chosen=false,serial=0;
  d.style.cssText="width:min(94vw,640px);max-height:85dvh;overflow:auto;border:1px solid #173852;border-radius:10px;padding:12px";d.append(node("h3",title),status,body,btn("Cancel",()=>d.close()));d.onclose=()=>{d.remove();if(!chosen)reject(abortError());};document.body.append(d);d.showModal();
- function pick(item){chosen=true;resolve({mode:"onedrive",driveId:drive.id,id:item.id,name:item.name});d.close();}
+ function pick(item){chosen=true;const parts=stack.map(x=>x.name);if(item.id!==stack.at(-1).id)parts.push(item.name);resolve({mode:"onedrive",driveId:drive.id,id:item.id,name:item.name,path:parts.join("/")});d.close();}
  async function list(){const ticket=++serial,f=stack.at(-1);body.replaceChildren();status.textContent="Reading "+f.name+"…";try{const items=await children(f.id,true);if(!d.open||ticket!==serial)return;status.textContent=stack.map(x=>x.name).join(" / ");if(stack.length>1)body.append(btn("↑ Parent folder",()=>{stack.pop();void list();}));if(folder)body.append(btn("Use this folder",()=>pick(f)));for(const item of items.filter(x=>!x.remoteItem&&(x.folder||!folder&&x.file&&extension.test(x.name))).sort((a,b)=>Number(!!b.folder)-Number(!!a.folder)||a.name.localeCompare(b.name))){const b=btn((item.folder?"📁 ":"")+item.name,()=>{if(item.folder){stack.push(item);void list();}else pick(item);});b.style.cssText+=";display:block;width:100%;text-align:left";body.append(b);}}catch(e){if(d.open)status.textContent=e.message;}}
  void list();});
+}
+async function folderInfo(folder){
+ await requireDatabaseToken();const own=await graph("/me/drive?$select=id"),m=await graph(databasePath(folder)+"?$select=id,name,folder,parentReference,webUrl");if(own.id!==folder.driveId)throw Error("The saved backup folder belongs to a different OneDrive account. Sign in to that account or choose the folder again.");if(m.id!==folder.id||!m.folder)throw Error("Saved OneDrive folder is not available.");
+ const raw=m.parentReference?.path||"",marker=raw.indexOf("root:"),parent=marker>=0?raw.slice(marker+5):"",decode=x=>{try{return decodeURIComponent(x);}catch{return x;}};
+ const path=marker>=0?["OneDrive",...parent.split("/").filter(Boolean).map(decode),m.name].join("/"):folder.path||("OneDrive/"+m.name);
+ return {...folder,name:m.name,path,webUrl:m.webUrl||null};
 }
 async function folderItems(folder){await requireDatabaseToken();let next=databasePath(folder)+"/children?$top=200",all=[],seen=new Set();while(next){if(seen.has(next))throw Error("Repeated OneDrive listing.");seen.add(next);const page=await graph(next);all.push(...page.value);next=page["@odata.nextLink"]||"";}return all;}
 async function createFile(folder,name,data){
@@ -444,7 +450,7 @@ async function createFile(folder,name,data){
  if(!bytes.length)throw Error("Refusing to create empty file.");
  const path=databasePath(folder)+":/"+encodeURIComponent(name)+":/createUploadSession";
  const r=await fetch(GRAPH+path,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({item:{"@microsoft.graph.conflictBehavior":"fail"}}),credentials:"omit",cache:"no-store"});
- if(!r.ok)throw Error("Cannot create new OneDrive file ("+r.status+"). Existing files are not replaced.");
+ if(!r.ok){const detail=await r.json().catch(()=>({}));throw Object.assign(Error("Cannot create "+name+" in "+(folder.path||folder.name)+" (HTTP "+r.status+(detail.error?.code?", "+detail.error.code:"")+"). Existing files are not replaced."),{status:r.status,graphCode:detail.error?.code});}
  const session=await r.json(),url=new URL(session.uploadUrl);if(url.protocol!=="https:"||url.username||url.password)throw Error("Invalid upload URL.");
  let item;transfer("Uploading "+name,0,bytes.length);try{const chunk=320*1024*16;for(let start=0;start<bytes.length;start+=chunk){const end=Math.min(start+chunk,bytes.length),part=await fetch(url.href,{method:"PUT",headers:{"Content-Range":"bytes "+start+"-"+(end-1)+"/"+bytes.length,"Content-Type":"application/octet-stream"},body:bytes.slice(start,end),credentials:"omit",referrerPolicy:"no-referrer"});if(end===bytes.length){if(![200,201].includes(part.status))throw Error("OneDrive file creation failed ("+part.status+").");item=await part.json();}else if(part.status!==202)throw Error("OneDrive upload failed ("+part.status+").");transfer("Uploading "+name,end,bytes.length);}}catch(e){try{await fetch(url.href,{method:"DELETE",credentials:"omit"});}catch{}throw e;}
  if(!item?.id||item.name!==name)throw Error("OneDrive returned unexpected file identity.");
@@ -454,6 +460,6 @@ async function createFile(folder,name,data){
 }
 async function deleteFile(file,etag){await requireDatabaseToken();if(!etag)throw Error("Missing version for backup retention.");const r=await fetch(GRAPH+databasePath(file),{method:"DELETE",headers:{Authorization:"Bearer "+token,"If-Match":etag},credentials:"omit"});if(!r.ok&&r.status!==404)throw Error("Backup retention delete failed ("+r.status+").");}
 
-window.MFPOneDrive={browse,connected,browseLocal,clearCheckpoint,connectDatabase,chooseDatabase,readDatabase,writeDatabase,renameDatabase,chooseLocation,selectCloud,writable,createFile,folderItems,deleteFile,takeResume};
+window.MFPOneDrive={browse,connected,browseLocal,clearCheckpoint,connectDatabase,chooseDatabase,readDatabase,writeDatabase,renameDatabase,chooseLocation,selectCloud,writable,createFile,folderItems,folderInfo,deleteFile,takeResume};
 if(returned&&returnPurpose==="import")document.addEventListener("DOMContentLoaded",()=>{ready.then(()=>{const b=document.getElementById("ynab4-browse-onedrive");if(b){const details=b.closest("details.mfp-settings-accordion");if(details)details.open=true;b.click();}});},{once:true});
 })();
