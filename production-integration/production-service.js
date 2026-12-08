@@ -1,8 +1,8 @@
 import {DatabaseClient} from "./client.js?v=20261207-379";
-import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261207-389";
+import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261207-390";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261205-329";
-import {backupSettings} from "./backup-settings.js?v=20261207-389";
+import {backupSettings} from "./backup-settings.js?v=20261207-390";
 
 const $=id=>document.getElementById(id);
 const client=new DatabaseClient(new URL("./worker.js?v=20261207-385&slot=checkout",import.meta.url).href);
@@ -31,7 +31,7 @@ async function storageTask(fn){
  storageBusy=true;render();
  try{return await fn();}finally{storageBusy=false;render();sync.wake();}
 }
-const sync=new AutoSync({provider,revision:()=>client.revision,canRun:()=>active&&!storageBusy&&!guards&&!permissionBusy,execute:fn=>storageTask(async()=>{log("Automatic check-in started (background worker)");try{await fn();}catch(e){log("ERROR "+e.message);throw e;}})});
+const sync=new AutoSync({provider,revision:()=>client.revision,canRun:()=>active&&!storageBusy&&!guards&&!permissionBusy,execute:fn=>storageTask(async()=>{log("External check-in started");try{await fn();}catch(e){log("ERROR "+e.message);throw e;}})});
 client.addEventListener("progress",e=>{progress=e.detail.stage;log(progress);paintGuard();});
 client.addEventListener("log",e=>log(e.detail.message));
 client.addEventListener("revision",()=>sync.revisionChanged());
@@ -44,6 +44,7 @@ window.addEventListener("pageshow",e=>{if(e.persisted){refreshPermission();sync.
 async function refreshPermission(){try{filePermission=await provider.permissionState();}catch(e){filePermission="unknown";log("File permission query: "+e.message);}render();return filePermission;}
 async function checkInNow(){
  if(permissionBusy||storageBusy||sync.running)return;
+ if(isCloud(provider.record?.handle)&&!confirm("OneDrive storage is experimental. Use only a disposable test budget. This check-in replaces the selected OneDrive file after version checks. Continue?"))return;
  permissionBusy=true;error="";render();
  try{
   // Invoke in the trusted click/keydown, before awaiting unrelated work.
@@ -101,7 +102,7 @@ async function switchTo(handle){
   const candidate=await snapshot(handle);await rpc("validateCheckoutFile",candidate.bytes);
   if(active){
    step("Check in current budget: "+oldName);
-   await provider.checkIn();
+   if(isCloud(provider.record?.handle)){if(!provider.status(client.revision).clean)throw Error("Use Check In Now explicitly before switching away from a OneDrive budget.");await provider.reconcile();}else await provider.checkIn();
    step("Verify and release current budget: "+oldName);
    await provider.release();released=true;active=false;window.MFPRealData=false;sync.setEnabled(false);sync.contextChanged();
   }
@@ -129,7 +130,7 @@ function choose(recovery=false){return ()=>{
   try{[handle]=await selected;}catch(e){if(e.name==="AbortError"){loadStage("File selection cancelled; current budget unchanged.");return;}throw e;}
   if(!handle){loadStage("No file selected; current budget unchanged.");return;}
   await exclusive(async()=>{
-   if(recovery){if(await provider.attachRecovery(handle)){await refreshPermission();sync.manualSuccess();sync.setEnabled(true);loadStage("Connected "+handle.name+".");}}
+   if(recovery){if(await provider.attachRecovery(handle)){await refreshPermission();sync.manualSuccess();sync.setEnabled(!isCloud(provider.record?.handle));loadStage("Connected "+handle.name+".");}}
    else await switchTo(handle);
   },{guard:true});
  }).catch(e=>{report(e);alert((recovery?"Recovery failed: ":"Could not switch budgets: ")+e.message);}).finally(()=>{window.MFPBudgetPickerActive=false;render();});

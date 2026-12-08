@@ -26,7 +26,7 @@ async function finishSignIn(){
  if(!pending)return;
  sessionStorage.removeItem(PENDING);
  // Remove the code before loading other app components or external requests.
- history.replaceState({screen:"Settings"},"",redirect+"?v=20261207-389#Settings");
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261207-390#Settings");
  returned=true;returnPurpose=pending.purpose||"import";
  try{
   if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
@@ -355,7 +355,7 @@ async function connectDatabase(purpose="storage"){
  await signIn(id,purpose);return false;
 }
 function databasePath(c){if(!c.driveId||!c.id)throw Error("Missing OneDrive file identity.");return "/drives/"+encodeURIComponent(c.driveId)+"/items/"+encodeURIComponent(c.id);}
-async function requireDatabaseToken(){await ready;if(!connected()||!writeAuthorized)throw Error("OneDrive write sign-in required. Use Settings → Database Storage → Reconnect.");}
+async function requireDatabaseToken(){await ready;if(!connected()||!writeAuthorized)throw Object.assign(Error("OneDrive sign-in required. Use Check In Now or select OneDrive again."),{code:"MFP_EXTERNAL_PERMISSION"});}
 async function readDatabase(c){
  await requireDatabaseToken();
  const path=databasePath(c),meta=await graph(path),url=secureDownloadUrl(meta);
