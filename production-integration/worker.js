@@ -1,10 +1,10 @@
-import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261204-296";
-import {createDispatcher} from "./service-contract.js?v=20261208-398";
+import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261208-402";
+import {createDispatcher} from "./service-contract.js?v=20261208-402";
 import "./empower-preview-core.js?v=20261207-374";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
-const PATH=SLOT==="onedrive"?"/onedrive-checkout-budget.sqlite":CHECKOUT_MODE?"/integration-budget.sqlite":"/migration-budget.sqlite",SCHEMA=6,LOCK="mfp-opfs-production-integration-v1";
+const PATH=SLOT==="onedrive"?"/onedrive-checkout-budget.sqlite":CHECKOUT_MODE?"/integration-budget.sqlite":"/migration-budget.sqlite",SCHEMA=7,LOCK="mfp-opfs-production-integration-v1";
 let sqlite,pool,native,adapter,revision=null,lockRelease;
 const readerImages=new WeakMap();
 const context=()=>null;
@@ -40,7 +40,7 @@ async function init(){
  progress("Initialize private OPFS pool");pool=await sqlite.installOpfsSAHPoolVfs({name:"mfp-opfs-production-integration-v1",directory:".mfp-opfs-production-integration-v1",initialCapacity:6,clearOnInit:false,preserveOnInitFailure:true});
 }
 
-const TRACKED=["transactions","transaction_splits","mfp_split_transfers","payees","mfp_transaction_notes","mfp_invalid_categories","monthly_budgets","monthly_allocations","categories","category_groups","mfp_category_order","accounts","mfp_closed_accounts","mfp_s6_account_order","mfp_import_configuration","mfp_s6_reconciliation_statement"];
+const TRACKED=["transactions","transaction_splits","mfp_split_transfers","payees","mfp_transaction_notes","mfp_invalid_categories","monthly_budgets","monthly_allocations","categories","category_groups","mfp_category_order","accounts","mfp_closed_accounts","mfp_s6_account_order","mfp_import_configuration","mfp_s6_reconciliation_statement","mfp_payee_groups","mfp_payee_group_members"];
 const qi=n=>'"'+String(n).replaceAll('"','""')+'"';
 const qs=n=>"'"+String(n).replaceAll("'","''")+"'";
 function nx(sql,bind=[]){return native.exec(execOptions(sql,bind));}
@@ -53,7 +53,7 @@ function markLink(expr){return "INSERT OR IGNORE INTO mfp_s6_dirty_month SELECT 
 function balanceDelta(side,sign){return "UPDATE mfp_s6_account_balance SET balance=balance"+sign+"CASE WHEN COALESCE("+side+".deleted,0)=0 THEN COALESCE("+side+".amount_milliunits,0) ELSE 0 END WHERE account_id="+side+".account_id;";}
 function installSchema6(){
  const version=no("PRAGMA user_version").user_version;
- if(version===6){for(const t of ["mfp_s6_dirty_month","mfp_s6_account_balance","mfp_s6_history","mfp_s6_settings"])if(!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Incomplete schema 6: "+t);return;}
+ if(version===6||version===7){for(const t of ["mfp_s6_dirty_month","mfp_s6_account_balance","mfp_s6_history","mfp_s6_settings"])if(!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Incomplete schema 6: "+t);return;}
  if(version!==5)throw Error("Only schema 5 can be upgraded to schema 6.");
  progress("Upgrade isolated budget copy to schema 6");
  tx(()=>{
@@ -77,6 +77,31 @@ function installSchema6(){
  }
  nx("PRAGMA user_version=6");
  });
+}
+function installSchema7(){
+ const version=no("PRAGMA user_version").user_version;
+ if(version===7){for(const table of ["mfp_payee_groups","mfp_payee_group_members"])if(!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[table]))throw Error("Incomplete schema 7: "+table);return;}
+ if(version!==6)throw Error("Schema 6 required for payee upgrade.");
+ progress("Upgrade budget to schema 7 — payee grouping tables only");
+ tx(()=>{
+  nx("CREATE TABLE mfp_payee_groups (id TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL CHECK(length(trim(name))>0),parent_id TEXT REFERENCES mfp_payee_groups(id)); CREATE UNIQUE INDEX mfp_payee_group_name ON mfp_payee_groups(COALESCE(parent_id,''),lower(trim(name))); CREATE TABLE mfp_payee_group_members (payee_id TEXT PRIMARY KEY NOT NULL,group_id TEXT NOT NULL REFERENCES mfp_payee_groups(id)); CREATE INDEX mfp_payee_group_members_group ON mfp_payee_group_members(group_id);");
+  nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[crypto.randomUUID()]);
+  nx("PRAGMA user_version=7");
+ });
+}
+function loadPayeeCatalog(){
+ if(!native)throw Error("Open a budget first.");
+ return {revision,groups:nr("SELECT id,name,parent_id AS parentId FROM mfp_payee_groups ORDER BY name COLLATE NOCASE"),payees:nr("SELECT CAST(p.entity_id AS TEXT) AS id,p.name,m.group_id AS groupId,COUNT(t.entity_id) AS count,MIN(t.txn_date) AS firstDate,MAX(t.txn_date) AS lastDate FROM payees p LEFT JOIN transactions t ON t.payee_id=p.entity_id AND COALESCE(t.deleted,0)=0 LEFT JOIN mfp_payee_group_members m ON m.payee_id=CAST(p.entity_id AS TEXT) WHERE trim(COALESCE(p.name,''))<>'' GROUP BY p.entity_id,p.name,m.group_id ORDER BY p.name COLLATE NOCASE")};
+}
+function assignPayeeGroup(input,baseline){
+ const ids=[...new Set((Array.isArray(input?.payeeIds)?input.payeeIds:[]).map(String))];
+ if(!ids.length||ids.length>20000)throw Error("Select at least one payee.");
+ const groupId=input.groupId?String(input.groupId):crypto.randomUUID(),name=String(input.name??"").trim(),parentId=input.parentId?String(input.parentId):null;
+ return commitWorkingCopy(()=>{
+  if(input.groupId){if(!no("SELECT id FROM mfp_payee_groups WHERE id=?",[groupId]))throw Error("Group no longer exists.");}
+  else{if(!name||name.length>200)throw Error("Enter a group name (1–200 characters).");if(parentId&&!no("SELECT id FROM mfp_payee_groups WHERE id=?",[parentId]))throw Error("Parent group no longer exists.");nx("INSERT INTO mfp_payee_groups(id,name,parent_id) VALUES(?,?,?)",[groupId,name,parentId]);}
+  for(const id of ids){if(!no("SELECT entity_id FROM payees WHERE CAST(entity_id AS TEXT)=?",[id]))throw Error("Payee no longer exists.");nx("INSERT INTO mfp_payee_group_members(payee_id,group_id) VALUES(?,?) ON CONFLICT(payee_id) DO UPDATE SET group_id=excluded.group_id",[id,groupId]);}
+ },"Assign "+ids.length+" payee(s) to group",null,false,true,{kind:"catalog",baseline});
 }
 let auditTables=new Map();
 function encoded(side,col){
@@ -348,7 +373,7 @@ function openDb(full=false){
  // Maintain original schema-5 foreign key enforcement behavior; domain routines
  // already check foreign_key_check. Schema 6 will explicitly review constraints.
  const counts=verify(native,full||one(native,"PRAGMA user_version").user_version===5);native.exec("CREATE TABLE IF NOT EXISTS mfp_opfs_stage1_meta(id INTEGER PRIMARY KEY CHECK(id=1), revision TEXT NOT NULL); INSERT OR IGNORE INTO mfp_opfs_stage1_meta VALUES(1,lower(hex(randomblob(16))));");
- installSchema6();revision=one(native,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1").revision;adapter=compat(native);installAudit();if(no("SELECT COUNT(*) AS n FROM mfp_s6_dirty_month").n)tx(refreshDirtyMonths);installPerformanceIndexes();invalidActivityCache=null;return counts;
+ installSchema6();installSchema7();revision=one(native,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1").revision;adapter=compat(native);installAudit();if(no("SELECT COUNT(*) AS n FROM mfp_s6_dirty_month").n)tx(refreshDirtyMonths);installPerformanceIndexes();invalidActivityCache=null;return counts;
 }
 async function initializeStorage(){await init();if(!native&&CHECKOUT_MODE&&pool.getFileNames().includes(RESTORE_ROLLBACK))await recoverRestore();if(native)return {connected:true,revision};if(!pool.getFileNames().includes(PATH))return {connected:false};progress("Open existing budget copy (structural validation)");try{return {connected:true,counts:openDb(),revision,schema:SCHEMA};}catch(e){closeDb();throw e;}}
 async function importCopy(bytes,checkoutTest=false){await init();if(native||pool.getFileNames().includes(PATH))throw Error("An OPFS budget copy already exists. Export it first; this stage refuses overwrites.");
@@ -360,7 +385,7 @@ async function importCopy(bytes,checkoutTest=false){await init();if(native||pool
  catch(e){closeDb();if(pool.getFileNames().includes(PATH))pool.unlink(PATH);throw e;}
  finally{candidate?.close();if(pool.getFileNames().includes(stage))pool.unlink(stage);}
 }
-async function exportCopy(){if(!native)throw Error("No open database");progress("Export explicit SQLite copy");return new Uint8Array(verifiedSchema6Bytes(sqlite.capi.sqlite3_js_db_export(native.pointer)));}
+async function exportCopy(){if(!native)throw Error("No open database");progress("Export explicit SQLite copy");return new Uint8Array(verifiedSchema7Bytes(sqlite.capi.sqlite3_js_db_export(native.pointer)));}
 async function discardCopy(){await init();closeDb();if(pool.getFileNames().includes(PATH))pool.unlink(PATH);return {connected:false};}
 function commitWorkingCopy(mutator,description,afterContext,budgetEdit,skipBudgetRefresh,scope){
  if(!native)throw Error("No open database");
@@ -1484,7 +1509,7 @@ function refreshCopyAllocations(month,ids){
 function checkoutOnly(){if(!CHECKOUT_MODE)throw Error("Checkout operations require the separate local-file workspace.");}
 function requireCheckoutTest(db){
  const schema=one(db,"PRAGMA user_version").user_version;
- if(schema!==6||!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_opfs_stage1_meta'")||!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_s6_settings'"))throw Error("Select a verified schema-6 budget. Use Upgrade Schema 5 in Backup & Recovery for older files.");
+ if(![6,7].includes(schema)||!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_opfs_stage1_meta'")||!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_s6_settings'"))throw Error("Select a verified schema-6 or schema-7 budget. Use Upgrade Schema 5 in Backup & Recovery for older files.");
  const marker=one(db,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1");
  if(typeof marker?.revision!=="string"||!marker.revision)throw Error("The schema-6 database marker is missing.");
  return verify(db);
@@ -1684,10 +1709,10 @@ function commitEmpowerImport(raw,selection,baseline,draftId=null){
  });
 }
 function saveImportConfiguration(config,baseline){if(!config||!Array.isArray(config.accounts)||!Array.isArray(config.rules)||(config.categoryMappings!==undefined&&(!Array.isArray(config.categoryMappings)||config.categoryMappings.some(m=>!m||typeof (m.category??m.source)!=="string"||typeof m.target!=="string"||(m.account!==undefined&&typeof m.account!=="string")||(m.description!==undefined&&typeof m.description!=="string")||(m.payee!==undefined&&typeof m.payee!=="string"))))||typeof config.matchTransfers!=="boolean")throw Error("Invalid Empower configuration.");const core=globalThis.MFPEmpowerPreviewCore,mappings=(config.categoryMappings||[]).map(core.categoryMapping).filter(m=>m.target),keys=new Set();for(const m of mappings){const key=core.categoryMappingKey(m);if(keys.has(key))throw Error("Duplicate category mapping conditions.");keys.add(key);}const json=JSON.stringify({...config,categoryMappings:mappings});return commitWorkingCopy(()=>nx("INSERT INTO mfp_import_configuration(source,config_json) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET config_json=excluded.config_json WHERE config_json<>excluded.config_json",["Empower",json]),"Save Empower import configuration",null,null,true,{kind:"catalog",baseline});}
-function verifiedSchema6Bytes(value){
+function verifiedSchema7Bytes(value){
  if(!(value instanceof Uint8Array)&&!(value instanceof ArrayBuffer))throw Error("Migration did not return a SQLite database.");
  const bytes=value instanceof Uint8Array?value:new Uint8Array(value);
- if(bytes.byteLength<100||String.fromCharCode(...bytes.subarray(0,16))!=="SQLite format 3\u0000"||new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(60)!==6)throw Error("Migration did not produce a valid, nonempty schema-6 database. No destination file was written.");
+ if(bytes.byteLength<100||String.fromCharCode(...bytes.subarray(0,16))!=="SQLite format 3\u0000"||new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(60)!==7)throw Error("Migration did not produce a valid, nonempty schema-7 database. No destination file was written.");
  return bytes;
 }
 async function prepareBudgetFile(bytes){
@@ -1696,10 +1721,10 @@ async function prepareBudgetFile(bytes){
  try{
   await pool.importDb(stage,new Uint8Array(bytes));candidate=new pool.OpfsSAHPoolDb(stage,"w");
   const before=verify(candidate),version=one(candidate,"PRAGMA user_version").user_version;
-  if(version===6)requireCheckoutTest(candidate);
+  if(version===6||version===7)requireCheckoutTest(candidate);
   native=candidate;adapter=compat(native);
   native.exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY; CREATE TABLE IF NOT EXISTS mfp_opfs_stage1_meta(id INTEGER PRIMARY KEY CHECK(id=1),revision TEXT NOT NULL); INSERT OR IGNORE INTO mfp_opfs_stage1_meta VALUES(1,lower(hex(randomblob(16))));");
-  installSchema6();revision=one(native,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1").revision;
+  installSchema6();installSchema7();revision=one(native,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1").revision;
   installAudit();installPerformanceIndexes();
   if(version===5&&!no("SELECT COUNT(*) n FROM mfp_s6_account_order").n&&nr("PRAGMA table_info(accounts)").some(x=>x.name==="sortable_index")){
    tx(()=>nr("SELECT entity_id FROM accounts ORDER BY sortable_index IS NULL,sortable_index,rowid").forEach((a,i)=>nx("INSERT INTO mfp_s6_account_order(account_id,position) VALUES(?,?)",[a.entity_id,i])));
@@ -1710,8 +1735,8 @@ async function prepareBudgetFile(bytes){
   if(Object.keys(before).some(k=>before[k]!==result.counts[k])||[...Object.values(result.checks),...Object.values(links)].some(n=>n!==0))throw Error("Prepared budget failed integrity verification; no existing budget was modified.");
   // Serialize the verified open database, rather than relying on a staged
   // OPFS file after closing it. Own the bytes before closing or unlinking.
-  progress("Export converted schema-6 database");
-  const output=new Uint8Array(verifiedSchema6Bytes(sqlite.capi.sqlite3_js_db_export(candidate.pointer)));
+  progress("Export converted schema-7 database");
+  const output=new Uint8Array(verifiedSchema7Bytes(sqlite.capi.sqlite3_js_db_export(candidate.pointer)));
   candidate.close();candidate=null;
   // Reopen the exact exported image before reporting success.
   progress("Reopen and verify converted database");
@@ -1719,18 +1744,18 @@ async function prepareBudgetFile(bytes){
   const counts=requireCheckoutTest(candidate);
   if(Object.keys(before).some(k=>before[k]!==counts[k]))throw Error("Exported database row counts differ from source.");
   candidate.close();candidate=null;
-  progress("Verified schema-6 export: "+output.byteLength+" bytes");
+  progress("Verified schema-7 export: "+output.byteLength+" bytes");
   return output;
  }finally{
   try{candidate?.close();}finally{({native,adapter,revision,auditTables,invalidActivityCache}=saved);for(const path of [check,stage])if(pool.getFileNames().includes(path))pool.unlink(path);}
  }
 }
-const operations={restoreCheckout,loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+const operations={loadPayeeCatalog,assignPayeeGroup,restoreCheckout,loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);
  if(e.data?.method==="prepareBudgetFile"&&reply.ok){
-   try{const owned=verifiedSchema6Bytes(reply.value);reply.value=owned;postMessage(reply,[owned.buffer]);}
+   try{const owned=verifiedSchema7Bytes(reply.value);reply.value=owned;postMessage(reply,[owned.buffer]);}
    catch(e){const {value,...rest}=reply;postMessage({...rest,ok:false,error:e.message});}
   }else if(e.data?.method==="checkoutSnapshot"&&reply.ok){
   const bytes=reply.value.bytes;
