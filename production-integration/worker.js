@@ -1,5 +1,5 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261204-296";
-import {createDispatcher} from "./service-contract.js?v=20261207-379";
+import {createDispatcher} from "./service-contract.js?v=20261208-398";
 import "./empower-preview-core.js?v=20261207-374";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
@@ -37,7 +37,7 @@ async function init(){
  progress("Acquire exclusive migration database lock");
  await new Promise((resolve,reject)=>navigator.locks.request(LOCK,{ifAvailable:true},async lock=>{if(!lock){reject(Error("Migration database is open in another tab."));return;}await new Promise(r=>{lockRelease=r;resolve();});}).catch(reject));
  progress("Load official SQLite WASM");const mod=await import(CDN+"index.mjs");sqlite=await mod.default({locateFile:f=>CDN+f,print:()=>{},printErr:m=>postMessage({type:"log",message:String(m)})});
- progress("Initialize private migration OPFS pool");pool=await sqlite.installOpfsSAHPoolVfs({name:"mfp-opfs-production-integration-v1",directory:".mfp-opfs-production-integration-v1",initialCapacity:6,clearOnInit:false,preserveOnInitFailure:true});
+ progress("Initialize private OPFS pool");pool=await sqlite.installOpfsSAHPoolVfs({name:"mfp-opfs-production-integration-v1",directory:".mfp-opfs-production-integration-v1",initialCapacity:6,clearOnInit:false,preserveOnInitFailure:true});
 }
 
 const TRACKED=["transactions","transaction_splits","mfp_split_transfers","payees","mfp_transaction_notes","mfp_invalid_categories","monthly_budgets","monthly_allocations","categories","category_groups","mfp_category_order","accounts","mfp_closed_accounts","mfp_s6_account_order","mfp_import_configuration","mfp_s6_reconciliation_statement"];
@@ -70,7 +70,7 @@ function installSchema6(){
   nx("CREATE TRIGGER mfp_s6_"+table+"_d BEFORE DELETE ON "+table+" BEGIN "+marker("OLD."+field)+" END;");
   nx("CREATE TRIGGER mfp_s6_"+table+"_u AFTER UPDATE ON "+table+" BEGIN "+marker("OLD."+field)+marker("NEW."+field)+" END;");
  }
- // Only the isolated test schema is changed. Existing financial rows are preserved.
+ // Only the database schema is changed. Existing financial rows are preserved.
  if(no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='schema_upgrade_history'")){
   const old=no("SELECT database_id FROM schema_upgrade_history WHERE schema_version=5");
   if(old)nx("INSERT INTO schema_upgrade_history VALUES (6,5,326,326,?,?,?,?,?)",[new Date().toISOString(),crypto.randomUUID(),old.database_id,"OPFS incremental budget maintenance and transaction row history","Atomic migration; independent budget verification available"]);
@@ -131,9 +131,9 @@ function saveHistory(description,changes,scope="transaction"){
  nx("INSERT INTO mfp_s6_history(description,created,scope,changes_json,applied) VALUES(?,?,?,?,1)",[description||"Edit transaction",new Date().toISOString(),scope,JSON.stringify(changes)]);
  nx("DELETE FROM mfp_s6_history WHERE id NOT IN (SELECT id FROM mfp_s6_history ORDER BY id DESC LIMIT 50)");
 }
-function historyInfo(){if(!native)throw Error("No test database");return {undo:no("SELECT COUNT(*) AS n FROM mfp_s6_history WHERE applied=1").n,redo:no("SELECT COUNT(*) AS n FROM mfp_s6_history WHERE applied=0").n,revision};}
+function historyInfo(){if(!native)throw Error("No open database");return {undo:no("SELECT COUNT(*) AS n FROM mfp_s6_history WHERE applied=1").n,redo:no("SELECT COUNT(*) AS n FROM mfp_s6_history WHERE applied=0").n,revision};}
 function moveHistory(forward,atomic=false){
- if(!native)throw Error("No test database");const start=performance.now();
+ if(!native)throw Error("No open database");const start=performance.now();
  const entry=no("SELECT * FROM mfp_s6_history WHERE applied=? ORDER BY id "+(forward?"ASC":"DESC")+" LIMIT 1",[forward?0:1]);
  if(!entry)return {changed:false,...historyInfo()};
  const next=crypto.randomUUID(),scope=historyTestScope(entry.scope),old=scope?testEditorRow(scope.id):null;let calculation,calcMs=0;
@@ -313,11 +313,11 @@ function eligibleTestRow(r){return !!r&&!Number(r.account_deleted)&&!Number(r.ac
 function accountPatch(id){const r=no("SELECT account_id,balance FROM mfp_s6_account_balance WHERE account_id=?",[id]);return r?{id:r.account_id,balance:r.balance}:null;}
 function editPatch(id){const r=testEditorRow(id);if(!r)return null;return {id:r.id,amount:Number(r.amount),notes:r.notes,account:accountPatch(r.account_id)};}
 function editTestTransaction(id,amount,notes,baseline){
- if(!native)throw Error("No open test database");
+ if(!native)throw Error("No open database");
  if(!baseline||baseline.revision!==revision)throw conflict();
  if(typeof amount!=="number"||!Number.isFinite(amount)||!Number.isSafeInteger(Math.round(amount*100)))throw Error("Invalid amount");
  amount=Math.round(amount*100)/100;notes=String(notes??"");
- const start=performance.now(),old=testEditorRow(id);if(!eligibleTestRow(old))throw Error("This test editor only changes ordinary unreconciled transactions.");
+ const start=performance.now(),old=testEditorRow(id);if(!eligibleTestRow(old))throw Error("This editor only changes ordinary unreconciled transactions.");
  if(no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_closed_accounts'")&&no("SELECT 1 AS ok FROM mfp_closed_accounts WHERE account_id=?",[old.account_id]))throw Error("Reopen this account before editing transactions.");
  if(Number(old.amount)===amount&&old.notes===notes)return {revision,commitMs:0,calcMs:0,changeCount:0,unchanged:true,patch:editPatch(id),history:historyInfo()};
  const next=crypto.randomUUID();let calcMs=0,changeCount=0,mutationMs=0,historyMs=0,flushMs=0,calculation=calcReport("note-only");
@@ -350,20 +350,20 @@ function openDb(full=false){
  const counts=verify(native,full||one(native,"PRAGMA user_version").user_version===5);native.exec("CREATE TABLE IF NOT EXISTS mfp_opfs_stage1_meta(id INTEGER PRIMARY KEY CHECK(id=1), revision TEXT NOT NULL); INSERT OR IGNORE INTO mfp_opfs_stage1_meta VALUES(1,lower(hex(randomblob(16))));");
  installSchema6();revision=one(native,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1").revision;adapter=compat(native);installAudit();if(no("SELECT COUNT(*) AS n FROM mfp_s6_dirty_month").n)tx(refreshDirtyMonths);installPerformanceIndexes();invalidActivityCache=null;return counts;
 }
-async function initializeStorage(){await init();if(native)return {connected:true,revision};if(!pool.getFileNames().includes(PATH))return {connected:false};progress("Open existing test copy (structural validation)");try{return {connected:true,counts:openDb(),revision,schema:SCHEMA};}catch(e){closeDb();throw e;}}
-async function importCopy(bytes,checkoutTest=false){await init();if(native||pool.getFileNames().includes(PATH))throw Error("An OPFS test copy already exists. Export it first; this stage refuses overwrites.");
+async function initializeStorage(){await init();if(!native&&CHECKOUT_MODE&&pool.getFileNames().includes(RESTORE_ROLLBACK))await recoverRestore();if(native)return {connected:true,revision};if(!pool.getFileNames().includes(PATH))return {connected:false};progress("Open existing budget copy (structural validation)");try{return {connected:true,counts:openDb(),revision,schema:SCHEMA};}catch(e){closeDb();throw e;}}
+async function importCopy(bytes,checkoutTest=false){await init();if(native||pool.getFileNames().includes(PATH))throw Error("An OPFS budget copy already exists. Export it first; this stage refuses overwrites.");
  // Stage under a unique name and validate before installing. The input file is
  // only read by the UI, never given a writable handle.
  const stage="/candidate-"+crypto.randomUUID()+".sqlite";let candidate;
- try{progress("Import test copy into isolated OPFS");await pool.importDb(stage,new Uint8Array(bytes));candidate=new pool.OpfsSAHPoolDb(stage,"r");const counts=checkoutTest?requireCheckoutTest(candidate):verify(candidate);candidate.close();candidate=null;
- progress("Install validated test copy");await pool.importDb(PATH,new Uint8Array(bytes));openDb();return {connected:true,counts,revision,schema:SCHEMA};}
+ try{progress("Import budget copy into isolated OPFS");await pool.importDb(stage,new Uint8Array(bytes));candidate=new pool.OpfsSAHPoolDb(stage,"r");const counts=checkoutTest?requireCheckoutTest(candidate):verify(candidate);candidate.close();candidate=null;
+ progress("Install validated budget copy");await pool.importDb(PATH,new Uint8Array(bytes));openDb();return {connected:true,counts,revision,schema:SCHEMA};}
  catch(e){closeDb();if(pool.getFileNames().includes(PATH))pool.unlink(PATH);throw e;}
  finally{candidate?.close();if(pool.getFileNames().includes(stage))pool.unlink(stage);}
 }
 async function exportCopy(){if(!native)throw Error("No open database");progress("Export explicit SQLite copy");return new Uint8Array(verifiedSchema6Bytes(sqlite.capi.sqlite3_js_db_export(native.pointer)));}
 async function discardCopy(){await init();closeDb();if(pool.getFileNames().includes(PATH))pool.unlink(PATH);return {connected:false};}
 function commitWorkingCopy(mutator,description,afterContext,budgetEdit,skipBudgetRefresh,scope){
- if(!native)throw Error("No open test database");
+ if(!native)throw Error("No open database");
  if(!["transaction","budget","category","catalog","account","copy"].includes(scope?.kind))throw Error("Unsupported maintenance scope.");
  if(!scope.baseline||scope.baseline.revision!==revision)throw conflict();
  const start=performance.now(),next=crypto.randomUUID();let changeCount=0,calcMs=0,calculation;
@@ -707,7 +707,7 @@ function saveFullTransaction(values,id,baseline){
  if(!realDate(values.date))throw Error("Enter a valid transaction date.");
  const next={account:a.name,date:values.date,payee:String(values.payee||"").trim(),amount,notes:String(values.notes??""),cleared:!!values.cleared,approved:!!values.approved,category:"",splits:[]};
  const graph=id==null?null:checkedGraph(id);
- if(graph&&graph.kind!==values.kind)throw Error("Changing an existing transaction's type is not enabled in this test.");
+ if(graph&&graph.kind!==values.kind)throw Error("Changing an existing transaction's type is not supported.");
  if(graph?.kind==="split"&&graph.related.slice(1).some(t=>/^cleared$/i.test(String(t.cleared||""))))throw Error("Unclear the receiving split transfer before editing this split; the existing writer replaces receiving rows.");
  if(graph&&graph.kind!=="ordinary"&&graph.row.account_id!==a.entity_id)throw Error("Changing the source of a split or transfer is not enabled.");
  if(values.kind==="ordinary"){
@@ -1525,16 +1525,35 @@ async function checkoutExport(id,expectedRevision){
  const rev=revision,bytes=await exportCopy();assertCheckout(id,rev);
  return {bytes,revision:rev};
 }
+const RESTORE_ROLLBACK="/restore-rollback.sqlite",RESTORE_STAGE="/restore-rollback-staging.sqlite";
+async function recoverRestore(){
+ progress("Recover previous working database after interrupted restore");
+ closeDb();let old,verifyOld;try{verifyOld=new pool.OpfsSAHPoolDb(RESTORE_ROLLBACK,"r");requireCheckoutTest(verifyOld);verifyOld.close();verifyOld=null;old=pool.exportFile(RESTORE_ROLLBACK);}catch(e){verifyOld?.close();if(!pool.getFileNames().includes(PATH))throw e;openDb();requireCheckoutTest(native);pool.unlink(RESTORE_ROLLBACK);return;}
+ if(pool.getFileNames().includes(PATH))pool.unlink(PATH);
+ await pool.importDb(PATH,old);openDb();requireCheckoutTest(native);
+ pool.unlink(RESTORE_ROLLBACK);
+}
+async function restoreCheckout(bytes,id,expectedRevision,newId=id){
+ assertCheckout(id,expectedRevision);if(typeof newId!=="string"||!/^[0-9a-f-]{36}$/i.test(newId))throw Error("Invalid new checkout identity.");await validateCheckoutFile(bytes);
+ if(pool.getFileNames().includes(RESTORE_ROLLBACK))throw Error("Previous restore recovery is pending; reopen the application.");
+ if(pool.getFileNames().includes(RESTORE_STAGE))pool.unlink(RESTORE_STAGE);
+ // The original remains open until a complete, validated rollback image exists.
+ progress("Protect current working database");
+ const previous=await exportCopy();let stage;
+ try{await pool.importDb(RESTORE_STAGE,previous);stage=new pool.OpfsSAHPoolDb(RESTORE_STAGE,"r");requireCheckoutTest(stage);stage.close();stage=null;await pool.importDb(RESTORE_ROLLBACK,previous);let copy;try{copy=new pool.OpfsSAHPoolDb(RESTORE_ROLLBACK,"r");requireCheckoutTest(copy);}finally{copy?.close();}}
+ catch(e){if(pool.getFileNames().includes(RESTORE_ROLLBACK))pool.unlink(RESTORE_ROLLBACK);throw e;}
+ finally{stage?.close();if(pool.getFileNames().includes(RESTORE_STAGE))pool.unlink(RESTORE_STAGE);}
+ try{
+  progress("Replace local working database");closeDb();pool.unlink(PATH);
+  await pool.importDb(PATH,new Uint8Array(bytes));openDb();
+  const fresh=crypto.randomUUID();tx(()=>{nx("INSERT INTO mfp_s6_settings(key,value) VALUES('local-checkout-session',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[newId]);nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[fresh]);});revision=fresh;readerImages.set(adapter,occToken(revision));
+  progress("Verify restored working database");const v=verifyBudget(),links=verifyTransactionLinks();if([...Object.values(v.checks),...Object.values(links)].some(n=>n!==0))throw Error("Restored budget failed integrity checks.");
+  assertCheckout(newId,fresh);pool.unlink(RESTORE_ROLLBACK);return {revision:fresh,id:newId};
+ }catch(e){try{await recoverRestore();}catch(r){closeDb();throw Error("Restore failed; rollback copy retained in OPFS. Reopen to recover: "+r.message);}throw Error("Restore failed; previous working database recovered: "+e.message);}
+}
 async function checkoutRelease(id,expectedRevision){
  assertCheckout(id,expectedRevision);
  return discardCopy();
-}
-
-async function simulatedExternalBytes(bytes){
- checkoutOnly();if(SLOT!=="checkout")throw Error("Local conflict test only.");
- const stage="/conflict-test-"+crypto.randomUUID()+".sqlite";let candidate;
- try{await pool.importDb(stage,new Uint8Array(bytes));candidate=new pool.OpfsSAHPoolDb(stage,"w");requireCheckoutTest(candidate);candidate.exec(execOptions("INSERT INTO mfp_s6_settings(key,value) VALUES('external-conflict-test',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[crypto.randomUUID()]));candidate.close();candidate=null;return pool.exportFile(stage);}
- finally{candidate?.close();if(pool.getFileNames().includes(stage))pool.unlink(stage);}
 }
 
 function historyList(){
@@ -1706,7 +1725,7 @@ async function prepareBudgetFile(bytes){
   try{candidate?.close();}finally{({native,adapter,revision,auditTables,invalidActivityCache}=saved);for(const path of [check,stage])if(pool.getFileNames().includes(path))pool.unlink(path);}
  }
 }
-const operations={loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+const operations={restoreCheckout,loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);
