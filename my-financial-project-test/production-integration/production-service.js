@@ -1,11 +1,11 @@
-import {DatabaseClient} from "./client.js?v=20261207-379";
-import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261207-390-test";
+import {DatabaseClient} from "./client.js?v=20261207-391";
+import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261207-391-test";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261205-329";
-import {backupSettings} from "./backup-settings.js?v=20261207-390-test";
+import {backupSettings} from "./backup-settings.js?v=20261207-391-test";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261207-390-test&slot=checkout",import.meta.url).href);
+const client=new DatabaseClient(new URL("./worker.js?v=20261207-391-test&slot=checkout",import.meta.url).href);
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,visibleGuards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionBusy=false,loadMessage="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
@@ -13,13 +13,17 @@ async function rpc(method,...args){const {value,ms}=await client.request(method,
 const background=new SnapshotSyncClient(log),provider=new LocalCheckout(rpc,log,background);
 // Safety and presentation are independent: quiet startup retains its input
 // guard but does not display the modal overlay.
+let transferProgress=null;
 function paintGuard(){
- const e=$("mfp-storage-guard");if(e){e.hidden=!visibleGuards;e.style.display=visibleGuards?"flex":"none";e.querySelector("strong").textContent=progress||"Checking database…";}
+ const e=$("mfp-storage-guard");if(e){e.hidden=!visibleGuards;e.style.display=visibleGuards?"flex":"none";e.querySelector("strong").textContent=progress||"Checking database…";let bar=e.querySelector("progress");if(!bar){bar=document.createElement("progress");bar.style.cssText="display:block;width:100%;margin-top:12px";e.querySelector("strong").after(bar);}bar.hidden=!transferProgress;if(transferProgress){bar.max=transferProgress.total||1;if(transferProgress.total)bar.value=transferProgress.loaded;else bar.removeAttribute("value");}}
  paintDatabaseStatus();
 }
 function paintDatabaseStatus(){const e=$("dbBuild");if(e)e.textContent=guards>visibleGuards?"DB opening…":active?"DB 6 · OPFS":"DB —";}
 export function holdStorageGuard({quiet=false}={}){guards++;if(!quiet)visibleGuards++;paintGuard();let done=false;return ()=>{if(!done){done=true;guards--;if(!quiet)visibleGuards--;paintGuard();}};}
 for(const type of ["pointerdown","click","keydown","beforeinput","submit"])window.addEventListener(type,e=>{if(guards&&!(type==="click"&&!e.isTrusted&&e.target instanceof HTMLAnchorElement&&e.target.dataset.mfpVerifiedDownload==="true"&&e.target.href.startsWith("blob:")&&e.target.download)){e.preventDefault();e.stopImmediatePropagation();}},true);
+function stage(message){transferProgress=null;progress=message;paintGuard();}
+window.addEventListener("mfp-storage-progress",e=>{const d=e.detail;transferProgress=d.total?d:null;progress=d.message+(d.total?" — "+(d.loaded/1048576).toFixed(1)+" / "+(d.total/1048576).toFixed(1)+" MB ("+Math.round(d.loaded/d.total*100)+"%)":"");paintGuard();});
+async function processing(message,fn){stage(message);const release=holdStorageGuard();try{return await fn();}finally{transferProgress=null;release();}}
 function exclusive(fn,{guard=false,quiet=false}={}){
  busy++;const release=guard?holdStorageGuard({quiet}):()=>{};const work=queue.then(fn);
  queue=work.catch(()=>{});return work.finally(()=>{busy--;release();render();sync.wake();});
@@ -31,16 +35,29 @@ async function storageTask(fn){
  storageBusy=true;render();
  try{return await fn();}finally{storageBusy=false;render();sync.wake();}
 }
+const autoAllowed=()=>!isCloud(provider.record?.handle)&&!provider.record?.restoreHold;
 const sync=new AutoSync({provider,revision:()=>client.revision,canRun:()=>active&&!storageBusy&&!guards&&!permissionBusy,execute:fn=>storageTask(async()=>{log("External check-in started");try{await fn();}catch(e){log("ERROR "+e.message);throw e;}})});
-client.addEventListener("progress",e=>{progress=e.detail.stage;log(progress);paintGuard();});
+client.addEventListener("progress",e=>{stage(e.detail.stage);log(progress);});
 client.addEventListener("log",e=>log(e.detail.message));
 client.addEventListener("revision",()=>sync.revisionChanged());
 client.addEventListener("closed",e=>{active=false;window.MFPRealData=false;error=e.detail;sync.close();background.close(e.detail);render();});
 sync.addEventListener("state",render);
-const backups=backupSettings({status:()=>({...provider.status(client.revision),id:provider.record?.id,sourceKey:isCloud(provider.record?.handle)?provider.record.handle.driveId+"/"+provider.record.handle.id:null}),snapshot:async()=>{await initializeStorage();return exclusive(async()=>{const r=provider.record;if(!active||!r||!provider.status(client.revision).bound)throw Error("Load a budget first.");const data=await rpc("checkoutExport",r.id,client.revision);return {...data,filename:r.name,id:r.id};});},prepare:async bytes=>{await initializeStorage();progress="Converting and verifying database…";return exclusive(()=>rpc("prepareBudgetFile",bytes),{guard:true});},activate:handle=>storageTask(()=>exclusive(()=>switchTo(handle),{guard:true})),pick:()=>provider.pick(),log,onError:report});
+const backups=backupSettings({status:()=>({...provider.status(client.revision),id:provider.record?.id,revision:client.revision,sourceKey:isCloud(provider.record?.handle)?provider.record.handle.driveId+"/"+provider.record.handle.id:null}),snapshot:async()=>{await initializeStorage();return exclusive(async()=>{const r=provider.record;if(!active||!r||!provider.status(client.revision).bound)throw Error("Load a budget first.");const data=await rpc("checkoutExport",r.id,client.revision);return {...data,filename:r.name,id:r.id};});},prepare:async bytes=>{await initializeStorage();progress="Converting and verifying database…";return exclusive(()=>rpc("prepareBudgetFile",bytes),{guard:true});},restoreCurrent:restoreCurrent,processing,stage,pick:()=>provider.pick(),log,onError:report});
 window.addEventListener("online",()=>{sync.wake({verify:true,retry:true});void backups.daily();});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){refreshPermission();sync.wake({verify:true,retry:true});void backups.daily();}});
 window.addEventListener("pageshow",e=>{if(e.persisted){refreshPermission();sync.wake({verify:true,retry:true});}});
+async function restoreCurrent(bytes,expected){
+ await initializeStorage();
+ return storageTask(()=>exclusive(async()=>{
+  const r=provider.record;if(!active||!r||!provider.status(client.revision).bound||r.recovery||r.simulation)throw Error("Load a connected budget before restoring.");
+  if(r.id!==expected.id||client.revision!==expected.revision)throw Error("Working budget changed during restore preparation. Retry.");
+  sync.setEnabled(false);
+  // Persist the manual check-in hold before any worker mutation. Baseline, ETag and external identity stay unchanged.
+  await provider.save({...r,restoreHold:true});
+  try{const out=await rpc("restoreCheckout",bytes,r.id,expected.revision);provider.identity=await rpc("checkoutIdentity");if(out.id!==r.id||provider.identity.id!==r.id)throw Error("Restore identity verification failed.");sync.contextChanged();changed();loadStage("Restored "+r.name+" — review and Check In Now.");return r.name;}
+  catch(e){provider.identity=await rpc("checkoutIdentity").catch(()=>({connected:false}));if(!provider.identity.connected){active=false;window.MFPRealData=false;}throw e;}
+ },{guard:true}));
+}
 async function refreshPermission(){try{filePermission=await provider.permissionState();}catch(e){filePermission="unknown";log("File permission query: "+e.message);}render();return filePermission;}
 async function checkInNow(){
  if(permissionBusy||storageBusy||sync.running)return;
@@ -48,7 +65,7 @@ async function checkInNow(){
  permissionBusy=true;error="";render();
  try{
   // Invoke in the trusted click/keydown, before awaiting unrelated work.
-  await provider.authorize();filePermission="granted";log("External write permission granted for explicit check-in.");permissionBusy=false;await sync.runNow();
+  await provider.authorize();filePermission="granted";log("External write permission granted for explicit check-in.");permissionBusy=false;const pending=sync.runNow();await processing("Checking in database…",()=>pending);if(provider.record?.restoreHold){await provider.save({...provider.record,restoreHold:false});sync.setEnabled(autoAllowed());sync.manualSuccess();}
  }catch(e){if(e.code==="MFP_EXTERNAL_PERMISSION"||e.name==="SecurityError"||e.name==="NotAllowedError"){filePermission="unknown";sync.manualFailure(Object.assign(Error("External file access required."),{code:"MFP_EXTERNAL_PERMISSION"}));await refreshPermission();}else report(e);}
  finally{permissionBusy=false;render();}
 }
@@ -63,7 +80,7 @@ function render(){
   if($(id))$(id).disabled=!!disabled||storageBusy||sync.running||permissionBusy;
  }
  if($("integration-attach"))$("integration-attach").hidden=!st.recovery;
- if($("integration-load-status"))$("integration-load-status").textContent=(active?(st.name||"Working budget")+" — "+(st.clean?"Checked in":"Working copy open"):"No budget open.")+(loadMessage?" · "+loadMessage:"");
+ if($("integration-load-status"))$("integration-load-status").textContent=(active?(st.name||"Working budget")+" — "+(st.restoreHold?"Restored — manual check-in required":st.clean?"Checked in":"Working copy open"):"No budget open.")+(loadMessage?" · "+loadMessage:"");
  if($("integration-open"))$("integration-open").textContent=active?"Load a different budget":"Load Budget";
  if($("integration-recovery-name"))$("integration-recovery-name").textContent=st.recovery?"Select "+st.recoveryName+" from Downloads before editing further.":"";
 }
@@ -72,7 +89,7 @@ function changed(){window.dispatchEvent(new Event("mfp-undo-changed"));window.di
 function notifyHistory(){window.dispatchEvent(new Event("mfp-undo-changed"));}
 async function initializeStorage(){
  if(ready)return ready;
- ready=exclusive(async()=>{const r=await rpc("initializeStorage");await provider.load();active=!!r.connected;error="";await refreshPermission();sync.setEnabled(!isCloud(provider.record?.handle));sync.contextChanged();return r;},{guard:true,quiet:true}).catch(e=>{report(e);throw e;});ready.then(()=>backups.daily()).catch(()=>{});return ready;
+ ready=exclusive(async()=>{const r=await rpc("initializeStorage");await provider.load();active=!!r.connected;error="";await refreshPermission();sync.setEnabled(autoAllowed());sync.contextChanged();return r;},{guard:true,quiet:true}).catch(e=>{report(e);throw e;});ready.then(()=>backups.daily()).catch(()=>{});return ready;
 }
 async function read(method,...args){await initializeStorage();return exclusive(()=>rpc(method,...args));}
 async function write(method,args,{refresh=true,onCommitted=null}={}){
@@ -85,7 +102,7 @@ function download(bytes,name){
  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.dataset.mfpVerifiedDownload="true";a.style.display="none";document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},300000);
 }
 function action(fn){return ()=>{error="";Promise.resolve().then(fn).catch(report).finally(render);};}
-function loadStage(message){loadMessage=message;progress=message;log(message);paintGuard();render();}
+function loadStage(message){loadMessage=message;stage(message);log(message);render();}
 async function switchTo(handle){
  if(!/test/i.test(handle.name))throw Error("For this isolated test site, select a disposable budget with TEST in its filename. Production files are not allowed.");
  let released=false,stage="Select budget";
@@ -102,6 +119,7 @@ async function switchTo(handle){
   step("Verify selected database: "+handle.name);
   const candidate=await snapshot(handle);await rpc("validateCheckoutFile",candidate.bytes);
   if(active){
+   if(provider.record?.restoreHold)throw Error("Review the restored budget and use Check In Now before switching budgets.");
    step("Check in current budget: "+oldName);
    if(isCloud(provider.record?.handle)){if(!provider.status(client.revision).clean)throw Error("Use Check In Now explicitly before switching away from a OneDrive budget.");await provider.reconcile();}else await provider.checkIn();
    step("Verify and release current budget: "+oldName);
@@ -112,7 +130,7 @@ async function switchTo(handle){
   const result=await provider.begin(handle,{confirmed:true});if(!result)throw Error("The selected database was not installed.");
   const identity=await rpc("checkoutIdentity");
   if(!identity.connected||identity.id!==provider.record?.id||!provider.status(client.revision).bound||!await sameSource(provider.record.handle,handle))throw Error("The selected file did not become the active budget.");
-  active=true;await refreshPermission();sync.contextChanged();sync.setEnabled(!isCloud(provider.record?.handle));changed();
+  active=true;await refreshPermission();sync.contextChanged();sync.setEnabled(autoAllowed());changed();
   loadStage("Loaded "+handle.name+".");void backups.daily();return true;
  }catch(e){
   // AbortError here is a failed storage operation, not a cancelled file picker.
@@ -131,7 +149,7 @@ function choose(recovery=false){return ()=>{
   try{[handle]=await selected;}catch(e){if(e.name==="AbortError"){loadStage("File selection cancelled; current budget unchanged.");return;}throw e;}
   if(!handle){loadStage("No file selected; current budget unchanged.");return;}
   await exclusive(async()=>{
-   if(recovery){if(!/test/i.test(handle.name))throw Error("Choose a recovery file with TEST in its filename.");if(await provider.attachRecovery(handle)){await refreshPermission();sync.manualSuccess();sync.setEnabled(!isCloud(provider.record?.handle));loadStage("Connected "+handle.name+".");}}
+   if(recovery){if(!/test/i.test(handle.name))throw Error("Choose a recovery file with TEST in its filename.");if(await provider.attachRecovery(handle)){await refreshPermission();sync.manualSuccess();sync.setEnabled(autoAllowed());loadStage("Connected "+handle.name+".");}}
    else await switchTo(handle);
   },{guard:true});
  }).catch(e=>{report(e);alert((recovery?"Recovery failed: ":"Could not switch budgets: ")+e.message);}).finally(()=>{window.MFPBudgetPickerActive=false;render();});
@@ -145,7 +163,7 @@ export function installPanel(){
  $("integration-open").onclick=choose();
  $("integration-attach").onclick=choose(true);
  $("integration-checkin").onclick=()=>checkInNow();
- $("integration-export").onclick=action(()=>window.MFPOneDrive.chooseLocation("Export Budget (Unencrypted)",()=>exclusive(async()=>download(await rpc("exportCopy"),"MFP-integration-working-"+crypto.randomUUID().slice(0,8)+".sqlite"),{guard:true}),async()=>{const folder=await window.MFPOneDrive.selectCloud({folder:true,title:"Export to OneDrive folder"});const bytes=await exclusive(()=>rpc("exportCopy"));const name=(provider.record?.name||"Budget.sqlite").replace(/\.(sqlite3?|db)$/i,"")+"-export-"+crypto.randomUUID().slice(0,8)+".sqlite";await window.MFPOneDrive.createFile(folder,name,bytes);alert("Verified export created: "+name); }));
+ $("integration-export").onclick=action(()=>window.MFPOneDrive.chooseLocation("Export Budget (Unencrypted)",()=>processing("Exporting local database…",()=>exclusive(async()=>download(await rpc("exportCopy"),"MFP-integration-working-"+crypto.randomUUID().slice(0,8)+".sqlite"))),async()=>{const folder=await window.MFPOneDrive.selectCloud({folder:true,title:"Export to OneDrive folder"});return processing("Exporting database to OneDrive…",async()=>{const bytes=await exclusive(()=>rpc("exportCopy"));const name=(provider.record?.name||"Budget.sqlite").replace(/\.(sqlite3?|db)$/i,"")+"-export-"+crypto.randomUUID().slice(0,8)+".sqlite";await window.MFPOneDrive.createFile(folder,name,bytes);alert("Verified export created: "+name);});}));
  $("integration-recover").onclick=action(()=>storageTask(()=>exclusive(async()=>{const out=await provider.prepareRecovery();sync.setEnabled(false);download(out.bytes,out.name);},{guard:true})));
  $("integration-clear").onclick=action(()=>storageTask(()=>exclusive(()=>provider.clearFailedJournal(),{guard:true})));
  $("integration-verify").onclick=action(()=>exclusive(async()=>{const v=await rpc("verifyBudget"),links=await rpc("verifyTransactionLinks");log("Verification "+JSON.stringify({checks:v.checks,links}));alert(Object.values(v.checks).concat(Object.values(links)).every(x=>x===0)?"Database verification passed.":"Database verification failed. See diagnostics.");},{guard:true}));

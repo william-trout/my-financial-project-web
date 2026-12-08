@@ -1,4 +1,4 @@
-import {store,fingerprint,matches} from "./checkout.js?v=20261207-390-test";
+import {store,fingerprint,matches} from "./checkout.js?v=20261207-391-test";
 const MAGIC="MFPBACKUP1",enc=new TextEncoder(),dec=new TextDecoder();
 async function keyFor(password,salt){const material=typeof password==="string"?await crypto.subtle.importKey("raw",enc.encode(password),"PBKDF2",false,["deriveKey"]):password;return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:600000,hash:"SHA-256"},material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);}
 export async function encryptBackup(password,{bytes,filename}){const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),key=await keyFor(password,salt),name=enc.encode(filename||"Budget.sqlite"),header=new Uint8Array(4);new DataView(header.buffer).setUint32(0,name.length);const payload=await new Blob([header,name,bytes]).arrayBuffer();return new Blob([MAGIC,salt,iv,await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:enc.encode(MAGIC)},key,payload)],{type:"application/octet-stream"});}
@@ -46,7 +46,7 @@ async function saveUpgradedBudget(value,filename){
  return {name:filename,size:download(blob,filename),saved:false};
 }
 function day(){const d=new Date();return [d.getFullYear(),d.getMonth()+1,d.getDate()].join("-");}
-export function backupSettings({status,snapshot,prepare,activate,pick,log,onError}){
+export function backupSettings({status,snapshot,prepare,restoreCurrent,processing,stage,pick,log,onError}){
  let dailyQueue=Promise.resolve(),running=false;
  const defaults={enabled:true,destination:"browser",retain:7,folder:null,scope:null};
  const config=async()=>({...defaults,...await store(null,true,"daily-backup-config")});
@@ -71,37 +71,19 @@ export function backupSettings({status,snapshot,prepare,activate,pick,log,onErro
   async function key(){const k=pw.value||await savedKey();if(!k)throw Error("Enter or configure a backup password first.");return k;}
   const eye=$("mfp-backup-show");function updateEye(){const visible=pw.type==="text",label=visible?"Hide backup password":"Show backup password";eye.setAttribute("aria-label",label);eye.title=label;eye.setAttribute("aria-pressed",String(visible));eye.innerHTML='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'+(visible?'<path d="M3 3l18 18"/>':'')+'</svg>';}eye.onclick=()=>{pw.type=pw.type==="password"?"text":"password";updateEye();};updateEye();
   $("mfp-backup-config").onclick=()=>run(async()=>{if(!pw.value)throw Error("Enter a backup password.");if(!confirm("Save this backup password on this device? Older backups retain their original password."))return;await store(await crypto.subtle.importKey("raw",enc.encode(pw.value),"PBKDF2",false,["deriveKey"]),false,"backup-key");pw.value="";await daily();message.textContent="Backup password configured.";});
-  $("mfp-backup-save").onclick=()=>run(()=>window.MFPOneDrive.chooseLocation("Create Encrypted Backup",async()=>{const k=await key(),data=await snapshot(),blob=await encryptBackup(k,data);await decryptBackup(blob,k);download(blob,nameFor(data.filename,"backup",".mfpbackup"));message.textContent="Encrypted backup verified; download requested.";},async()=>{const folder=await window.MFPOneDrive.selectCloud({folder:true,title:"Choose backup folder"}),k=await key(),data=await snapshot(),blob=await encryptBackup(k,data);await decryptBackup(blob,k);await window.MFPOneDrive.createFile(folder,nameFor(data.filename,"backup",".mfpbackup"),blob);message.textContent="Verified encrypted OneDrive backup created."; }));
-  let prepared=null;
+  $("mfp-backup-save").onclick=()=>run(()=>window.MFPOneDrive.chooseLocation("Create Encrypted Backup",()=>processing("Creating encrypted local backup…",async()=>{const k=await key(),data=await snapshot();stage("Encrypting and verifying backup…");const blob=await encryptBackup(k,data);await decryptBackup(blob,k);download(blob,nameFor(data.filename,"backup",".mfpbackup"));message.textContent="Encrypted backup verified; download requested.";alert(message.textContent);}),async()=>{const folder=await window.MFPOneDrive.selectCloud({folder:true,title:"Choose backup folder"});return processing("Creating encrypted OneDrive backup…",async()=>{const k=await key(),data=await snapshot();stage("Encrypting and verifying backup…");const blob=await encryptBackup(k,data);await decryptBackup(blob,k);await window.MFPOneDrive.createFile(folder,nameFor(data.filename,"backup",".mfpbackup"),blob);message.textContent="Verified encrypted OneDrive backup created.";alert(message.textContent);});}));
   function filenameForRestore(data){const name=String(data.filename||"Budget.sqlite").split(/[\\/]/).pop().replace(/[\\/:*?"<>|]/g,"_");return /\.(sqlite3?|db)$/i.test(name)?name:(name||"Budget")+".sqlite";}
-  function clearDestination(){prepared=null;const box=$("mfp-backup-target");box.hidden=true;box.replaceChildren();}
-  function showDestination(data){
-   const bytes=verifiedSchema6Bytes(data.bytes);
-   prepared={...data,bytes};const box=$("mfp-backup-target");box.hidden=false;box.replaceChildren();const hint=document.createElement("p");hint.textContent="Verified schema-6 database: "+data.filename+" ("+bytes.byteLength.toLocaleString()+" bytes). Save to a new file and load it. Source unchanged; existing files will not be overwritten.";box.append(hint);
-   const save=document.createElement("button");save.type="button";save.className="mfp-settings-action";save.textContent=typeof window.showSaveFilePicker==="function"?"Save and Load Budget":"Download database";box.append(save);const cloud=document.createElement("button");cloud.type="button";cloud.className="mfp-settings-action";cloud.textContent="Save and Load from OneDrive";cloud.onclick=()=>run(async()=>{if(!prepared)return;const folder=await window.MFPOneDrive.selectCloud({folder:true,title:"Restore database to OneDrive"});const file=await window.MFPOneDrive.createFile(folder,prepared.filename.replace(/\.(sqlite3?|db)$/i,"")+"-restored-"+crypto.randomUUID().slice(0,8)+".sqlite",prepared.bytes);await finish(file);});box.append(cloud);
-   const select=document.createElement("button");select.type="button";select.className="mfp-settings-action";select.textContent="Select saved database and load";select.hidden=true;box.append(select);
-   const cancel=document.createElement("button");cancel.type="button";cancel.className="editor-secondary";cancel.style.marginTop="8px";cancel.textContent="Cancel";cancel.onclick=()=>{if(busy)return;clearDestination();message.textContent="Operation cancelled.";};box.append(cancel);
-   async function finish(handle){
-    if(!prepared)throw Error("Prepare the backup again.");
-    verifiedSchema6Bytes(prepared.bytes);
-    const bytes=verifiedSchema6Bytes(handle.mode==="onedrive"?(await window.MFPOneDrive.readDatabase(handle)).bytes:new Uint8Array(await (await handle.getFile()).arrayBuffer()));
-    const hash=async a=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",a))).join(",");
-    if(bytes.length!==prepared.bytes.length||await hash(bytes)!==await hash(prepared.bytes))throw Error("Selected file is not the verified restored database.");
-    if(await activate(handle)){prepared=null;box.hidden=true;box.replaceChildren();message.textContent="Verified schema-6 budget loaded. Source unchanged.";}
-    else message.textContent="Budget switch cancelled; current budget unchanged.";
-   }
-   select.onclick=()=>{if(busy)return;let selected;try{selected=pick();}catch(e){message.textContent=e.message;return;}run(async()=>{const [handle]=await selected;if(!handle)return;await finish(handle);});};
-   save.onclick=()=>{if(busy||!prepared)return;
-    try{verifiedSchema6Bytes(prepared.bytes);}catch(e){clearDestination();message.textContent=e.message;return;}
-    if(typeof window.showSaveFilePicker!=="function"){download(prepared.bytes,prepared.filename);select.hidden=false;message.textContent="Select the downloaded SQLite file using the button below to complete loading.";return;}
-    let selected;try{selected=window.showSaveFilePicker({suggestedName:prepared.filename,types:[{description:"SQLite budget",accept:{"application/vnd.sqlite3":[".sqlite",".db",".sqlite3"]}}]});}catch(e){message.textContent=e.message;return;}
-    run(async()=>{const handle=await selected;if((await handle.getFile()).size!==0)throw Error("That file already contains data. Choose a new name or location; no file was overwritten.");let writer=await handle.createWritable({keepExistingData:false,mode:"exclusive"});try{await writer.write(prepared.bytes);await writer.close();writer=null;}finally{if(writer)await writer.abort().catch(()=>{});}select.hidden=false;await finish(handle);});
-   };
-  }
-  async function restore(file){
-   clearDestination();
-   let data;try{data=await decryptBackup(file,await key());}catch(e){if(e.message!=="Incorrect password or damaged backup."&&e.message!=="Enter or configure a backup password first.")throw e;const original=prompt("Enter the original backup password.");if(original===null)return;data=await decryptBackup(file,original);}
-   message.textContent="Verifying and preparing the restored budget…";const bytes=await prepare(data.bytes);showDestination({filename:filenameForRestore(data),bytes});message.textContent="Backup decrypted and verified. Choose where to save and load the primary database.";
+  function clearDestination(){const box=$("mfp-backup-target");box.hidden=true;box.replaceChildren();}
+  async function restore(fileOrLoader){
+   clearDestination();const expected=status();if(!expected.bound||!expected.connected)throw Error("Load the budget you want to restore first.");
+   const bytes=await processing("Reading encrypted backup…",async()=>{
+    const file=typeof fileOrLoader==="function"?await fileOrLoader():fileOrLoader;
+    stage("Decrypting encrypted backup…");let data;try{data=await decryptBackup(file,await key());}catch(e){if(e.message!=="Incorrect password or damaged backup."&&e.message!=="Enter or configure a backup password first.")throw e;const original=prompt("Enter the original backup password.");if(original===null)throw new DOMException("Cancelled","AbortError");data=await decryptBackup(file,original);}
+    stage("Validating restored database…");return verifiedSchema6Bytes(await prepare(data.bytes));
+   });
+   if(!confirm("Restore backup into "+expected.name+" ("+expected.source+")?\n\nThis replaces all data in the current working budget. Its filename and storage location remain unchanged. The external file is not overwritten until you use Check In Now. Cancel if you want to make a backup of the current data first.")){message.textContent="Restore cancelled; current budget unchanged.";return;}
+   const name=await processing("Restoring current budget…",()=>restoreCurrent(bytes,expected));
+   message.textContent="Restored "+name+". Review the data and use Check In Now.";alert(message.textContent);
   }
   const upgradePicker=document.createElement("input");upgradePicker.type="file";upgradePicker.accept=".sqlite,.sqlite3,.db,application/vnd.sqlite3";upgradePicker.hidden=true;panel.append(upgradePicker);
    async function upgrade(data){
@@ -126,7 +108,7 @@ export function backupSettings({status,snapshot,prepare,activate,pick,log,onErro
    upgradePicker.addEventListener("cancel",()=>{window.MFPBudgetPickerActive=false;});
    upgradePicker.onchange=()=>{const file=upgradePicker.files?.[0];if(file)void runUpgrade(async()=>({filename:file.name,bytes:new Uint8Array(await file.arrayBuffer())}));else window.MFPBudgetPickerActive=false;};
    $("mfp-upgrade-legacy").onclick=()=>{if(!busy)void runUpgrade(legacyBudget);};
-   $("mfp-backup-restore").onclick=()=>{if(busy)return;void run(()=>window.MFPOneDrive.chooseLocation("Load Encrypted Backup",()=>{picker.value="";return new Promise((resolve,reject)=>{picker.onchange=()=>resolve(picker.files[0]||null);picker.oncancel=()=>resolve(null);picker.click();}).then(file=>file?restore(file):undefined);},async()=>{const file=await window.MFPOneDrive.selectCloud({extension:/\.mfpbackup$/i,title:"Choose encrypted OneDrive backup"});const data=await window.MFPOneDrive.readDatabase(file);await restore(new Blob([data.bytes]));}));};
+   $("mfp-backup-restore").onclick=()=>{if(busy)return;void run(()=>window.MFPOneDrive.chooseLocation("Load Encrypted Backup",()=>{picker.value="";return new Promise((resolve,reject)=>{picker.onchange=()=>resolve(picker.files[0]||null);picker.oncancel=()=>resolve(null);picker.click();}).then(file=>file?restore(file):undefined);},async()=>{const file=await window.MFPOneDrive.selectCloud({extension:/\.mfpbackup$/i,title:"Choose encrypted OneDrive backup"});await restore(async()=>{const data=await window.MFPOneDrive.readDatabase(file);return new Blob([data.bytes]);});}));};
   $("mfp-backup-daily").onclick=()=>run(async()=>{const st=status(),list=await store(null,true,slotFor(st))||[],box=$("mfp-backup-list");box.replaceChildren();if(!list.length){box.textContent="No daily backups for this budget yet.";return;}for(const entry of list){const row=document.createElement("div"),restoreButton=document.createElement("button"),saveButton=document.createElement("button");restoreButton.className=saveButton.className="mfp-settings-action";restoreButton.textContent="Restore "+entry.day;saveButton.textContent="Download encrypted copy";restoreButton.onclick=()=>run(()=>restore(entry.blob));saveButton.onclick=()=>download(entry.blob,entry.name);row.append(restoreButton,saveButton);box.append(row);}});
   const settings=document.createElement("details");settings.innerHTML='<summary>Automatic Daily Backup Settings</summary><label><input type="checkbox" id="auto-enabled"> Enable automatic backups</label><label>Destination <select id="auto-destination"><option value="browser">Browser storage</option><option value="local">Local folder</option><option value="onedrive">OneDrive folder</option></select></label><label>Copies to retain <input type="number" min="1" max="365" id="auto-retain"></label><p id="auto-folder"></p><button type="button" id="auto-choose">Choose / authorize folder</button><button type="button" id="auto-save">Save backup settings</button>';panel.append(settings);
   let cfg=defaults;const q=id=>settings.querySelector("#"+id);const show=()=>{q("auto-enabled").checked=cfg.enabled;q("auto-destination").value=cfg.destination;q("auto-retain").value=cfg.retain;q("auto-folder").textContent=cfg.folder?.name||"No external folder selected";};config().then(c=>{cfg=c;show();});

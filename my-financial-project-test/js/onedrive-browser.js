@@ -26,7 +26,7 @@ async function finishSignIn(){
  if(!pending)return;
  sessionStorage.removeItem(PENDING);
  // Remove the code before loading other app components or external requests.
- history.replaceState({screen:"Settings"},"",redirect+"?v=20261207-390-test#Settings");
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261207-391-test#Settings");
  returned=true;returnPurpose=pending.purpose||"import";
  try{
   if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
@@ -356,6 +356,7 @@ async function connectDatabase(purpose="storage"){
 }
 function databasePath(c){if(!c.driveId||!c.id)throw Error("Missing OneDrive file identity.");return "/drives/"+encodeURIComponent(c.driveId)+"/items/"+encodeURIComponent(c.id);}
 async function requireDatabaseToken(){await ready;if(!connected()||!writeAuthorized)throw Object.assign(Error("OneDrive sign-in required. Use Check In Now or select OneDrive again."),{code:"MFP_EXTERNAL_PERMISSION"});}
+function transfer(message,loaded=0,total=0){window.dispatchEvent(new CustomEvent("mfp-storage-progress",{detail:{message,loaded,total}}));}
 async function readDatabase(c){
  await requireDatabaseToken();
  const path=databasePath(c),meta=await graph(path),url=secureDownloadUrl(meta);
@@ -363,7 +364,7 @@ async function readDatabase(c){
  if(!url)throw Error("OneDrive did not provide a secure file download URL.");
  const r=await fetch(url,{credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer"});
  if(!r.ok)throw Error("OneDrive download failed ("+r.status+").");
- const bytes=new Uint8Array(await r.arrayBuffer()),again=await graph(path);
+ const total=Number(meta.size)||0;transfer("Downloading "+meta.name,0,total);let bytes;if(r.body?.getReader){const reader=r.body.getReader(),parts=[];let n=0;for(;;){const {done,value}=await reader.read();if(done)break;parts.push(value);n+=value.length;transfer("Downloading "+meta.name,n,total);}bytes=new Uint8Array(n);let offset=0;for(const part of parts){bytes.set(part,offset);offset+=part.length;}}else{bytes=new Uint8Array(await r.arrayBuffer());transfer("Downloading "+meta.name,bytes.length,total);}transfer("Verifying OneDrive file version");const again=await graph(path);
  if(meta.eTag!==again.eTag||bytes.byteLength!==meta.size)throw Error("OneDrive file changed while reading. Retry.");
  return {bytes,name:meta.name,etag:meta.eTag};
 }
@@ -386,13 +387,13 @@ async function writeDatabase(c,bytes,etag){
  if(response.status===412||response.status===409)throw cloudConflict();if(!response.ok)throw Error("OneDrive could not start conditional upload ("+response.status+").");
  const session=await response.json(),u=new URL(session.uploadUrl);
  if(u.protocol!=="https:"||u.username||u.password)throw Error("Invalid OneDrive upload URL.");
- const chunk=320*1024*16;
+ const chunk=320*1024*16;transfer("Uploading database",0,bytes.length);
  try{
   for(let start=0;start<bytes.length;start+=chunk){
    const end=Math.min(bytes.length,start+chunk);
    if(end===bytes.length&&(await graph(path)).eTag!==etag)throw cloudConflict();
    const r=await fetch(u.href,{method:"PUT",headers:{"Content-Range":"bytes "+start+"-"+(end-1)+"/"+bytes.length,"Content-Type":"application/octet-stream"},body:bytes.slice(start,end),credentials:"omit",referrerPolicy:"no-referrer"});
-   if(r.status===412||r.status===409)throw cloudConflict();if(end<bytes.length?r.status!==202:![200,201].includes(r.status))throw Error("OneDrive upload failed ("+r.status+").");
+   if(r.status===412||r.status===409)throw cloudConflict();if(end<bytes.length?r.status!==202:![200,201].includes(r.status))throw Error("OneDrive upload failed ("+r.status+").");transfer("Uploading database",end,bytes.length);
   }
  }catch(e){try{await fetch(u.href,{method:"DELETE",credentials:"omit"});}catch{}throw e;}
 }
@@ -440,7 +441,7 @@ async function createFile(folder,name,data){
  const r=await fetch(GRAPH+path,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({item:{"@microsoft.graph.conflictBehavior":"fail"}}),credentials:"omit",cache:"no-store"});
  if(!r.ok)throw Error("Cannot create new OneDrive file ("+r.status+"). Existing files are not replaced.");
  const session=await r.json(),url=new URL(session.uploadUrl);if(url.protocol!=="https:"||url.username||url.password)throw Error("Invalid upload URL.");
- let item;try{const chunk=320*1024*16;for(let start=0;start<bytes.length;start+=chunk){const end=Math.min(start+chunk,bytes.length),part=await fetch(url.href,{method:"PUT",headers:{"Content-Range":"bytes "+start+"-"+(end-1)+"/"+bytes.length,"Content-Type":"application/octet-stream"},body:bytes.slice(start,end),credentials:"omit",referrerPolicy:"no-referrer"});if(end===bytes.length){if(![200,201].includes(part.status))throw Error("OneDrive file creation failed ("+part.status+").");item=await part.json();}else if(part.status!==202)throw Error("OneDrive upload failed ("+part.status+").");}}catch(e){try{await fetch(url.href,{method:"DELETE",credentials:"omit"});}catch{}throw e;}
+ let item;transfer("Uploading "+name,0,bytes.length);try{const chunk=320*1024*16;for(let start=0;start<bytes.length;start+=chunk){const end=Math.min(start+chunk,bytes.length),part=await fetch(url.href,{method:"PUT",headers:{"Content-Range":"bytes "+start+"-"+(end-1)+"/"+bytes.length,"Content-Type":"application/octet-stream"},body:bytes.slice(start,end),credentials:"omit",referrerPolicy:"no-referrer"});if(end===bytes.length){if(![200,201].includes(part.status))throw Error("OneDrive file creation failed ("+part.status+").");item=await part.json();}else if(part.status!==202)throw Error("OneDrive upload failed ("+part.status+").");transfer("Uploading "+name,end,bytes.length);}}catch(e){try{await fetch(url.href,{method:"DELETE",credentials:"omit"});}catch{}throw e;}
  if(!item?.id||item.name!==name)throw Error("OneDrive returned unexpected file identity.");
  const descriptor={mode:"onedrive",driveId:folder.driveId,id:item.id,name:item.name};const read=await readDatabase(descriptor),hash=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b))).join(",");
  if(read.bytes.length!==bytes.length||await hash(read.bytes)!==await hash(bytes))throw Error("New OneDrive file failed read-back verification.");
