@@ -20,6 +20,37 @@ function captureBudgetReturn(grid,api,month,origin){
  return {month,id:origin?.id??data?.id,index,groupId:data?.group?.id,col:origin?.col??focused?.column?.getColId()??"category",top:vertical?.scrollTop??0,left:horizontal?.scrollLeft??0};
 }
 const fmt=c=>new Intl.NumberFormat("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}).format((Number(c)||0)/100);
+async function sharedActivityDialog(month,categoryIds,title,income=false,origin=null,saved=null,source='Budget',reportKind=null,reportId=null,returnState=null){
+  if(activeActivityDialog?.open)return;
+  const returnView=saved?.returnView||returnState;
+  const view={month,categoryIds,title,income,origin,returnView,source,reportKind,reportId,selectedId:saved?.selectedId??null,popupCol:saved?.popupCol??"date",popupTop:saved?.popupTop??0};
+  if(!saved&&!window.MFPBeginBudgetActivity?.(view))return;
+  const dialog=document.createElement("dialog");dialog.style.cssText="width:min(96vw,750px);max-width:750px;max-height:90dvh;box-sizing:border-box;padding:12px;border:1px solid #173852;border-radius:12px;background:white;color:#173852";
+  const heading=document.createElement("h3");heading.textContent=title+" · "+month;heading.style.margin="4px 0 10px";
+  const status=document.createElement("div");status.textContent="Loading transactions…";status.setAttribute("role","status");
+  const list=document.createElement("div");list.className="ag-theme-quartz";list.style.cssText="width:100%;height:min(60dvh,520px);min-height:110px;margin-top:8px";
+  const close=document.createElement("button");close.type="button";close.textContent="Close";close.style.cssText="display:block;margin:12px 0 0 auto;padding:9px 20px;background:#173852;color:white;border:0;border-radius:8px";close.onclick=()=>dialog.close();
+  const prior=document.activeElement;let popupApi=null,opening=false,navigated=false;
+  function closeActivity(){if(!window.MFPCloseBudgetActivity?.())dialog.close();}
+  close.onclick=closeActivity;activeActivityDialog=dialog;
+  dialog.append(heading,status,list,close);dialog.onclose=()=>{popupApi?.destroy();if(activeActivityDialog===dialog)activeActivityDialog=null;dialog.remove();if(!navigated&&prior?.isConnected)prior.focus({preventScroll:true});};document.body.append(dialog);dialog.showModal();
+  dialog.addEventListener("cancel",e=>{e.preventDefault();closeActivity();});
+  dialog.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();closeActivity();}},true);
+  const open=async item=>{if(!item||opening)return;opening=true;const focused=popupApi?.getFocusedCell();view.selectedId=String(item.id);view.popupCol=focused?.column?.getColId()||"date";view.popupTop=list.querySelector(".ag-body-viewport")?.scrollTop||0;try{await window.MFPJumpToBudgetTransaction(item.id,()=>{if(!dialog.open)return false;if(source==='Budget')budgetReturnView=returnView;navigated=true;dialog.close();return true;},view);}catch(e){status.textContent="Could not open transaction: "+e.message;opening=false;}};
+  try{
+   const service=window.MFPInstalledDatabase;const entries=reportKind?(await service.loadBudgetReconciliation(month,{kind:reportKind,id:reportId})).rows:await service.loadBudgetActivityTransactions(month,categoryIds,income);if(!dialog.open)return;
+   const total=entries.reduce((sum,r)=>sum+Number(r.cents||0),0);status.textContent=entries.length+" transaction lines · Total "+fmt(total);
+   if(!entries.length){list.textContent="No matching transactions found.";list.style.height="auto";return;}
+   if(!window.agGrid?.createGrid)throw Error("AG Grid could not load");
+   const storage="mfp-shared-budget-activity-grid-v1";let ready=false;const persist=()=>{if(ready&&popupApi&&!popupApi.isDestroyed?.())try{localStorage.setItem(storage,JSON.stringify(popupApi.getColumnState().map(c=>({colId:c.colId,width:c.width,flex:c.flex??null}))));}catch{}};popupApi=window.MFPGridResize.createGrid(list,{theme:"legacy",rowData:entries,columnDefs:[
+    {headerName:"Date",field:"date",width:96,minWidth:88},
+    {headerName:"Transaction",field:"payee",flex:1,minWidth:120,cellRenderer:p=>{const box=document.createElement("div");box.style.cssText="line-height:16px;padding:4px 0;overflow:hidden";for(const [value,bold] of [[p.data.account,false],[p.data.payee||"(No payee)",true],[(source==="Budget Reconciliation"&&window.MFPReportCategoryLabel?window.MFPReportCategoryLabel(p.data.category):p.data.category==="Category/__ImmediateIncome__"?"Income this month":p.data.category==="Category/__DeferredIncome__"?"Income next month":p.data.category)+(income&&p.data.activity_month!==month+"-01"?" · Previous month income":""),false]]){const line=document.createElement("div");line.textContent=value;line.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:"+(bold?"13":"11")+"px;font-weight:"+(bold?"600":"400");box.append(line);}return box;}},
+    {headerName:"Amount",field:"cents",width:105,minWidth:85,valueFormatter:p=>fmt(p.value),cellStyle:{textAlign:"right",fontVariantNumeric:"tabular-nums"}}
+   ],defaultColDef:{editable:false,sortable:false,resizable:true,suppressMovable:false,suppressKeyboardEvent:p=>{if(p.event.key==="Enter"){p.event.preventDefault();if(!p.event.repeat)open(p.data);return true;}return false;}},rowHeight:57,headerHeight:28,animateRows:false,onColumnMoved:p=>{if(p.finished!==false)persist();},onColumnResized:p=>{if(p.finished)persist();},onRowClicked:p=>open(p.data),onFirstDataRendered:p=>{if(!dialog.open)return;try{const saved=JSON.parse(localStorage.getItem(storage)||'null');if(Array.isArray(saved))p.api.applyColumnState({state:saved.filter(c=>p.api.getColumn(c.colId)),applyOrder:true});}catch{}ready=true;const index=view.selectedId==null?0:Math.max(0,entries.findIndex(r=>String(r.id)===String(view.selectedId)));p.api.ensureIndexVisible(index);p.api.setFocusedCell(index,p.api.getColumn(view.popupCol)?view.popupCol:p.api.getAllDisplayedColumns()[0]);requestAnimationFrame(()=>{if(!dialog.open)return;const viewport=list.querySelector(".ag-body-viewport");if(viewport&&view.popupTop)viewport.scrollTop=view.popupTop;});}});
+  }catch(error){status.textContent="Could not load transactions: "+error.message;}
+ }
+
+window.MFPOpenReportActivity=(view,saved=false)=>sharedActivityDialog(view.month,view.categoryIds,view.title,!!view.income,view.origin,saved?view:null,"Budget Reconciliation",view.reportKind??null,view.reportId??null,view.returnView);
 const shift=(m,n)=>{const [y,mo]=m.split("-").map(Number);return new Date(Date.UTC(y,mo-1+n,1)).toISOString().slice(0,7);};
 // Average net spending over whole months. Months without activity count as zero.
 // Never include the selected budget month or the incomplete current month.
@@ -33,6 +64,10 @@ function averageSpending(monthMaps,categoryId,count){
  const total=-monthMaps.reduce((sum,map)=>sum+Number(map.get(String(categoryId))?.activity||0),0);
  return {totalCents:total,averageCents:Math.sign(total)*Math.round(Math.abs(total)/count)};
 }
+// Plain Left at the earliest loaded month pages back, retaining the selected field.
+function previousMonthEdge(months,col){return ["budgeted","activity","ending"].some(field=>col===months[0]+":"+field);}
+// Ending balance is the rightmost field within each month. Advance to the same field.
+function budgetMonthArrow(months,col,key){if(key==="ArrowLeft"&&previousMonthEdge(months,col))return {month:months[0],direction:-1};if(key==="ArrowRight"){const month=months.find(m=>col===m+":ending");if(month)return {month,direction:1};}return null;}
 function planMonthNavigation(months,month,direction){if(!months.includes(month))return null;const target=shift(month,direction);return {target,first:months.includes(target)?months[0]:shift(months[0],direction),reload:!months.includes(target)};}
 const btn=(label,title,action)=>{const b=document.createElement("button");b.type="button";b.style.cssText="border:0;background:transparent;box-shadow:none;padding:0 3px;color:inherit";b.tabIndex=-1;b.textContent=label;b.title=title;b.setAttribute("aria-label",title);b.onclick=e=>{e.stopPropagation();action();};return b;};
 const budgetFields=["beginning","budgeted","activity","ending"];
@@ -90,12 +125,12 @@ function budgetHierarchy(groups,categories,collapsed){
  return rows;
 }
 
-window.MFPEditBudgetCategory=function(action,item={},groups=[],refresh=()=>{},baseline=null){
+window.MFPEditBudgetCategory=function(action,item={},groups=[],refresh=()=>{},baseline=null,options=null){
  item=item||{};const creating=action.startsWith("add"),isGroup=action.endsWith("Group"),prior=document.activeElement;
  const dialog=document.createElement("dialog");dialog.style.cssText="width:min(92vw,460px);box-sizing:border-box;border:1px solid #173852;border-radius:12px;padding:16px";
  const title=document.createElement("h3");title.textContent=(creating?"Add ":"Edit ")+(isGroup?"category group":"subcategory");
  const form=document.createElement("form");form.style.cssText="display:grid;gap:12px";
- const label=document.createElement("label");label.textContent="Name";const name=document.createElement("input");name.required=true;name.value=item.name||"";name.style.cssText="display:block;width:100%;box-sizing:border-box";label.append(name);form.append(label);
+ const label=document.createElement("label");label.textContent="Name";const name=document.createElement("input");name.required=true;name.value=options?.displayName??item.name??"";name.style.cssText="display:block;width:100%;box-sizing:border-box";label.append(name);form.append(label);
  const hidden=document.createElement("input");hidden.type="checkbox";hidden.checked=!!(isGroup?item.hidden:(item.ownHidden??item.hidden));
  const hideLabel=document.createElement("label");hideLabel.append(hidden,document.createTextNode(" Hidden"));
  let destination=null;
@@ -117,9 +152,9 @@ window.MFPEditBudgetCategory=function(action,item={},groups=[],refresh=()=>{},ba
  const button=(text,type="button")=>{const b=document.createElement("button");b.type=type;b.textContent=text;buttons.append(b);return b;};
  const remove=!creating?button("Delete"):null,cancel=button("Cancel"),save=button("Save","submit");save.className="editor-primary";cancel.className="editor-secondary";if(remove)remove.className="editor-secondary";
  cancel.onclick=()=>dialog.close();let busy=false;
- const commit=async(kind,values)=>{if(busy)return;busy=true;for(const b of buttons.children)b.disabled=true;try{await window.MFPInstalledDatabase.saveBudgetCategory(kind,values,baseline);dialog.close();await refresh(kind==="editCategory"?values:null);}catch(e){if(e.code==="MFP_OCC"){alert(e.message);dialog.close();await refresh();const latest=await window.MFPInstalledDatabase.loadCategoryCatalog();const current=creating?item:(isGroup?latest.groups:latest.categories).find(x=>String(x.id)===String(item.id));if(current)window.MFPEditBudgetCategory(action,current,latest.groups,refresh,latest._occ);else alert("This category no longer exists.");return;}status.textContent=e.message;busy=false;for(const b of buttons.children)b.disabled=false;}};
- if(remove)remove.onclick=()=>{if(confirm("Delete "+item.name+"? Only unused categories can be deleted."))commit(isGroup?"deleteGroup":"deleteCategory",{id:item.id,name:item.name});};
- form.onsubmit=e=>{e.preventDefault();if(!name.value.trim()){status.textContent="Name is required";return;}if(!isGroup&&isHiddenRoot(groups.find(g=>g.id===destination.value))&&!hidden.checked){status.textContent="Choose the group to restore this subcategory to.";return;}commit(creating?action:isGroup?"editGroup":"editCategory",{id:item.id,name:name.value.trim(),groupId:destination?.value,hidden:hidden.checked});};
+ const commit=async(kind,values)=>{if(busy)return;busy=true;for(const b of buttons.children)b.disabled=true;try{await window.MFPInstalledDatabase.saveBudgetCategory(kind,values,baseline);dialog.close();await refresh(kind==="editCategory"?values:null);}catch(e){if(e.code==="MFP_OCC"){alert(e.message);dialog.close();await refresh();const latest=await window.MFPInstalledDatabase.loadCategoryCatalog();const current=creating?item:(isGroup?latest.groups:latest.categories).find(x=>String(x.id)===String(item.id));if(current)window.MFPEditBudgetCategory(action,current,latest.groups,refresh,latest._occ,options);else alert("This category no longer exists.");return;}status.textContent=e.message;busy=false;for(const b of buttons.children)b.disabled=false;}};
+ if(remove)remove.onclick=()=>{if(confirm("Delete "+(options?.displayName??item.name)+"? Only unused categories can be deleted."))commit(isGroup?"deleteGroup":"deleteCategory",{id:item.id,name:item.name});};
+ form.onsubmit=e=>{e.preventDefault();if(!name.value.trim()){status.textContent="Name is required";return;}if(!isGroup&&isHiddenRoot(groups.find(g=>g.id===destination.value))&&!hidden.checked){status.textContent="Choose the group to restore this subcategory to.";return;}commit(creating?action:isGroup?"editGroup":"editCategory",{id:item.id,name:options?.encodeName?options.encodeName(name.value.trim(),destination?.value):name.value.trim(),groupId:destination?.value,hidden:hidden.checked});};
  form.append(buttons);dialog.append(title,form);dialog.onclose=()=>{dialog.remove();if(prior?.isConnected)prior.focus({preventScroll:true});};dialog.addEventListener("cancel",e=>{if(busy)e.preventDefault();});document.body.append(dialog);dialog.showModal();name.focus();name.select();
 };
 function makeHeader(parent){
@@ -240,10 +275,10 @@ window.MFPRenderBudget=async function(){
   };
   requestAnimationFrame(()=>place());
  };
- const monthTarget=(targetMonth,header=false)=>{
-  const f=api?.getFocusedCell(),row=f&&api.getDisplayedRowAtIndex(f.rowIndex)?.data;
-  const old=f?.column.getColId()||"category",match=/^\d{4}-\d{2}:(.*)$/.exec(old);
-  return {id:row?.id,index:f?.rowIndex??0,groupId:row?.group?.id,col:match?targetMonth+":"+match[1]:"category",viewMonth:targetMonth,restoreDOMFocus:true};
+ const monthTarget=(targetMonth,origin=null)=>{
+  const f=api?.getFocusedCell(),index=origin?.rowIndex??f?.rowIndex??0,row=api?.getDisplayedRowAtIndex(index)?.data;
+  const old=origin?.col??f?.column.getColId()??"category",match=/^\d{4}-\d{2}:(.*)$/.exec(old);
+  return {id:row?.id,index,groupId:row?.group?.id,col:match?targetMonth+":"+match[1]:"category",viewMonth:targetMonth,restoreDOMFocus:true};
  };
  const copyNextMonth=async(month,button)=>{
   if(copyBudgetBusy)return;
@@ -259,43 +294,15 @@ window.MFPRenderBudget=async function(){
   }catch(e){if(grid.isConnected){summary.hidden=false;summary.textContent="Could not copy budget: "+e.message;if(e.code==="MFP_OCC"){alert(e.message);await window.MFPRenderBudget();}}}
   finally{copyBudgetBusy=false;button.disabled=false;}
  };
- const navigateMonth=(month,direction,scrollOnly=false)=>{
+ const navigateMonth=(month,direction,scrollOnly=false,origin=null)=>{
    if(run!==serial||monthNavigationBusy)return;
    const plan=planMonthNavigation(months,month,direction);if(!plan)return;
-   const saved=monthTarget(plan.target);saved.scrollOnly=scrollOnly;
+   const saved=monthTarget(plan.target,origin);saved.scrollOnly=scrollOnly;
    if(!plan.reload){if(scrollOnly){api.clearFocusedCell?.();scrollMonth(plan.target);}else if(saved.col==="category"){scrollMonth(plan.target);}else focusTarget(saved,plan.target);return;}
    pendingMonthFocus=saved;pendingHeaderMonth=null;go(plan.first,plan.target);
  };
  const showHeaderMonth=(month,direction)=>navigateMonth(month,direction,true);
- const activityDialog=async(month,categoryIds,title,income=false,origin=null,saved=null)=>{
-  if(activeActivityDialog?.open)return;
-  const returnView=saved?.returnView||captureBudgetReturn(grid,api,currentMonth,origin);
-  const view={month,categoryIds,title,income,origin,returnView,selectedId:saved?.selectedId??null,popupCol:saved?.popupCol??"date",popupTop:saved?.popupTop??0};
-  if(!saved&&!window.MFPBeginBudgetActivity?.(view))return;
-  const dialog=document.createElement("dialog");dialog.style.cssText="width:min(96vw,750px);max-width:750px;max-height:90dvh;box-sizing:border-box;padding:12px;border:1px solid #173852;border-radius:12px;background:white;color:#173852";
-  const heading=document.createElement("h3");heading.textContent=title+" · "+month;heading.style.margin="4px 0 10px";
-  const status=document.createElement("div");status.textContent="Loading transactions…";status.setAttribute("role","status");
-  const list=document.createElement("div");list.className="ag-theme-quartz";list.style.cssText="width:100%;height:min(60dvh,520px);min-height:110px;margin-top:8px";
-  const close=document.createElement("button");close.type="button";close.textContent="Close";close.style.cssText="display:block;margin:12px 0 0 auto;padding:9px 20px;background:#173852;color:white;border:0;border-radius:8px";close.onclick=()=>dialog.close();
-  const prior=document.activeElement;let popupApi=null,opening=false,navigated=false;
-  function closeActivity(){if(!window.MFPCloseBudgetActivity?.())dialog.close();}
-  close.onclick=closeActivity;activeActivityDialog=dialog;
-  dialog.append(heading,status,list,close);dialog.onclose=()=>{popupApi?.destroy();if(activeActivityDialog===dialog)activeActivityDialog=null;dialog.remove();if(!navigated&&prior?.isConnected)prior.focus({preventScroll:true});};document.body.append(dialog);dialog.showModal();
-  dialog.addEventListener("cancel",e=>{e.preventDefault();closeActivity();});
-  dialog.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();closeActivity();}},true);
-  const open=async item=>{if(!item||opening)return;opening=true;const focused=popupApi?.getFocusedCell();view.selectedId=String(item.id);view.popupCol=focused?.column?.getColId()||"date";view.popupTop=list.querySelector(".ag-body-viewport")?.scrollTop||0;try{await window.MFPJumpToBudgetTransaction(item.id,()=>{if(!dialog.open)return false;budgetReturnView=returnView;navigated=true;dialog.close();return true;},view);}catch(e){status.textContent="Could not open transaction: "+e.message;opening=false;}};
-  try{
-   const entries=await db.loadBudgetActivityTransactions(month,categoryIds,income);if(!dialog.open)return;
-   const total=entries.reduce((sum,r)=>sum+Number(r.cents||0),0);status.textContent=entries.length+" transaction lines · Total "+fmt(total);
-   if(!entries.length){list.textContent="No matching transactions found.";list.style.height="auto";return;}
-   if(!window.agGrid?.createGrid)throw Error("AG Grid could not load");
-   popupApi=window.MFPGridResize.createGrid(list,{theme:"legacy",rowData:entries,columnDefs:[
-    {headerName:"Date",field:"date",width:96,minWidth:88},
-    {headerName:"Transaction",field:"payee",flex:1,minWidth:120,cellRenderer:p=>{const box=document.createElement("div");box.style.cssText="line-height:16px;padding:4px 0;overflow:hidden";for(const [value,bold] of [[p.data.account,false],[p.data.payee||"(No payee)",true],[p.data.category+(income&&p.data.activity_month!==month+"-01"?" · Previous month income":""),false]]){const line=document.createElement("div");line.textContent=value;line.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:"+(bold?"13":"11")+"px;font-weight:"+(bold?"600":"400");box.append(line);}return box;}},
-    {headerName:"Amount",field:"cents",width:105,minWidth:85,valueFormatter:p=>fmt(p.value),cellStyle:{textAlign:"right",fontVariantNumeric:"tabular-nums"}}
-   ],defaultColDef:{editable:false,sortable:false,resizable:true,suppressMovable:true,suppressKeyboardEvent:p=>{if(p.event.key==="Enter"){p.event.preventDefault();if(!p.event.repeat)open(p.data);return true;}return false;}},rowHeight:57,headerHeight:28,animateRows:false,onRowClicked:p=>open(p.data),onFirstDataRendered:p=>{if(!dialog.open)return;const index=view.selectedId==null?0:Math.max(0,entries.findIndex(r=>String(r.id)===String(view.selectedId)));p.api.ensureIndexVisible(index);p.api.setFocusedCell(index,view.popupCol);requestAnimationFrame(()=>{if(!dialog.open)return;const viewport=list.querySelector(".ag-body-viewport");if(viewport&&view.popupTop)viewport.scrollTop=view.popupTop;});}});
-  }catch(error){status.textContent="Could not load transactions: "+error.message;}
- };
+ const activityDialog=(month,categoryIds,title,income=false,origin=null,saved=null)=>sharedActivityDialog(month,categoryIds,title,income,origin,saved,"Budget",null,null,saved?.returnView||captureBudgetReturn(grid,api,currentMonth,origin));
  activityRestorer=view=>activityDialog(view.month,view.categoryIds,view.title,view.income,view.origin,view);
 const overspendingDialog=(p,month)=>{
   const row=p.data;if(!row?.item||!(Number(p.value)<0))return;
@@ -341,6 +348,19 @@ const overspendingDialog=(p,month)=>{
  if(!window.agGrid?.createGrid){clearTimeout(loadingTimer);summary.hidden=false;summary.textContent="AG Grid could not load";return;}
  clearTimeout(loadingTimer);summary.hidden=true;
  grid._budgetKeyDown=e=>{
+  if(["ArrowLeft","ArrowRight"].includes(e.key)&&!e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.isComposing){
+   const cell=e.target?.closest?.(".ag-cell[col-id]"),col=cell?.getAttribute("col-id"),move=budgetMonthArrow(months,col,e.key);
+   if(move){
+    const rowAttr=cell.closest(".ag-row")?.getAttribute("row-index"),rowIndex=rowAttr==null?api?.getFocusedCell()?.rowIndex:Number(rowAttr);
+    if(Number.isInteger(rowIndex)){
+     e.preventDefault();e.stopImmediatePropagation();
+     if(run!==serial||monthNavigationBusy)return;
+     // Flush an edited amount through its existing blur-save handler before reading the new month.
+     if(e.target?.matches?.("input"))e.target.blur();
+     navigateMonth(move.month,move.direction,false,{rowIndex,col});return;
+    }
+   }
+  }
   if(e.key==="Enter"&&!e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.isComposing){const f=api?.getFocusedCell(),cell=e.target?.closest?.(".ag-cell");if(cell?.getAttribute("col-id")==="category"&&f?.column.getColId()==="category"){const d=api.getDisplayedRowAtIndex(f.rowIndex)?.data;e.preventDefault();e.stopImmediatePropagation();if(!e.repeat&&d){if(d.isInvalid)window.MFPShowInvalidCategories();else if(d.isAddRow)action("addGroup",{});else if(!d.isHiddenRoot)action(d.isGroup?"editGroup":"editCategory",d.isGroup?d.group:d.item);}return;}}
   const operator=window.TransactionEditor.amountOperator(e);
   if(operator){

@@ -97,9 +97,48 @@ const mappingCollator=new Intl.Collator(undefined,{numeric:true,sensitivity:"bas
 function sortedMappingRows(rows,index,direction,readValue){
  return rows.map((row,order)=>({row,order,value:readValue(row,index)})).sort((a,b)=>direction*mappingCollator.compare(a.value,b.value)||a.order-b.order).map(x=>x.row);
 }
+function tableLayoutState(ids,defaults,saved,min){
+ const seen=new Set(),out=[];
+ for(const c of Array.isArray(saved)?saved:[]){if(!c||!ids.includes(c.id)||seen.has(c.id)||!Number.isFinite(c.width))continue;seen.add(c.id);out.push({id:c.id,width:Math.max(min(c.id),c.width)});}
+ for(const id of ids)if(!seen.has(id))out.push({id,width:Math.max(min(id),defaults[id]||100)});
+ return out;
+}
+function installSmallTableLayout(table,kind,ids){
+ if(table._mfpLayout)return;
+ const headers=[...table.tHead.rows[0].cells];if(headers.length!==ids.length)return;
+ const key="mfp-small-grid-layout-v1:"+kind,min=id=>id==="action"?38:45;
+ const defaults=Object.fromEntries(headers.map((h,i)=>[ids[i],Math.ceil(h.getBoundingClientRect().width)||120]));
+ let saved;try{saved=JSON.parse(localStorage.getItem(key)||"null");}catch{}
+ let state=tableLayoutState(ids,defaults,saved,min);
+ let cols=table.querySelector("colgroup");if(!cols){cols=el("colgroup");table.prepend(cols);}
+ for(const row of table.rows){if(row.cells.length!==ids.length)continue;[...row.cells].forEach((cell,i)=>{cell.dataset.mfpColumn=ids[i];});}
+ table._mfpLayout=true;
+ const parent=table.parentElement;if(parent){parent.style.overflowX="auto";parent.style.minWidth="0";}
+ table.style.tableLayout="fixed";table.style.maxWidth="none";table.style.minWidth="0";
+ function apply(){
+  for(const row of table.rows){if(row.cells.length!==ids.length)continue;const cells=new Map([...row.cells].map(c=>[c.dataset.mfpColumn,c]));for(const c of state){const cell=cells.get(c.id);if(cell){if(row.cells[state.indexOf(c)]!==cell)row.insertBefore(cell,row.cells[state.indexOf(c)]||null);cell.style.width=c.width+"px";cell.style.maxWidth=c.width+"px";cell.style.boxSizing="border-box";cell.style.overflow="hidden";}}}
+  cols.replaceChildren(...state.map(c=>{const col=el("col");col.style.width=c.width+"px";return col;}));
+  table.style.width=state.reduce((n,c)=>n+c.width,0)+"px";
+ }
+ function save(){try{localStorage.setItem(key,JSON.stringify(state));}catch{}}
+ function resize(id,delta){const c=state.find(c=>c.id===id);if(!c)return;c.width=Math.max(min(id),Math.round(c.width+delta));apply();save();}
+ function move(id,target){const from=state.findIndex(c=>c.id===id),to=state.findIndex(c=>c.id===target);if(from<0||to<0||from===to)return;state.splice(to,0,state.splice(from,1)[0]);apply();save();}
+ for(const h of headers){
+  const id=h.dataset.mfpColumn;h.style.position="relative";h.style.paddingRight="14px";h.style.paddingLeft="14px";h.tabIndex=0;
+  h.title="Ctrl+Left/Right: resize; Ctrl+Shift+Left/Right: reorder";
+  const grip=el("span","⋮");grip.style.cssText="position:absolute;left:1px;top:0;bottom:0;display:flex;align-items:center;cursor:grab;touch-action:none;font-weight:bold";grip.setAttribute("aria-hidden","true");
+  const edge=el("span");edge.style.cssText="position:absolute;right:0;top:0;bottom:0;width:9px;border-right:1px solid #91a8bd;cursor:col-resize;touch-action:none";edge.setAttribute("aria-hidden","true");
+  h.append(grip,edge);
+  for(const g of [grip,edge])g.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();});
+  edge.addEventListener("pointerdown",e=>{e.preventDefault();e.stopPropagation();edge.setPointerCapture(e.pointerId);let last=e.clientX;const drag=ev=>{const dx=ev.clientX-last;last=ev.clientX;const c=state.find(c=>c.id===id);c.width=Math.max(min(id),Math.round(c.width+dx));apply();};const end=()=>{edge.removeEventListener("pointermove",drag);edge.removeEventListener("lostpointercapture",end);save();};edge.addEventListener("pointermove",drag);edge.addEventListener("lostpointercapture",end);});
+  grip.addEventListener("pointerdown",e=>{e.preventDefault();e.stopPropagation();grip.setPointerCapture(e.pointerId);const end=ev=>{grip.removeEventListener("pointerup",end);const target=document.elementFromPoint(ev.clientX,ev.clientY)?.closest("th[data-mfp-column]");if(target&&table.contains(target))move(id,target.dataset.mfpColumn);};grip.addEventListener("pointerup",end,{once:true});grip.addEventListener("pointercancel",()=>grip.removeEventListener("pointerup",end),{once:true});});
+ }
+ table.addEventListener("keydown",e=>{if(!e.ctrlKey||e.altKey||e.metaKey||e.isComposing||!["ArrowLeft","ArrowRight"].includes(e.key))return;const cell=e.target.closest("td[data-mfp-column],th[data-mfp-column]");if(!cell||!table.contains(cell))return;const id=cell.dataset.mfpColumn,dir=e.key==="ArrowLeft"?-1:1;e.preventDefault();e.stopImmediatePropagation();if(e.shiftKey){const i=state.findIndex(c=>c.id===id);if(state[i+dir])move(id,state[i+dir].id);}else resize(id,dir*12);},{capture:true});
+ apply();
+}
 function sortableMappingHeaders(hr,tb,labels,state){
  const buttons=[];
- const readValue=(row,index)=>{const cell=row.cells[index],input=cell?.querySelector("input");return String(input?input.value:cell?.textContent??"").trim();};
+ const readValue=(row,index)=>{const cell=row.cells[buttons[index]?.th.cellIndex??index],input=cell?.querySelector("input");return String(input?input.value:cell?.textContent??"").trim();};
  const apply=()=>{
   for(const [i,{th,b,label}] of buttons.entries()){
    const active=state.index===i;
@@ -195,7 +234,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
    dest.onchange=()=>{if(dest.value==="__mfp_ignore__"||dest.value==="__mfp_balance__"){a.mode=dest.value==="__mfp_ignore__"?"ignore":"balance";}else{a.target=dest.value;if(a.mode!=="external")a.mode="all";}};
    const tr=el("tr"),left=el("td",name),right=el("td");right.append(dest);tr.append(left,right);tb.append(tr);
   }
-  if(accountNames.length)body.append(t);
+  if(accountNames.length){body.append(t);installSmallTableLayout(t,"empower-accounts",["source","target"]);}
   const row=el("div");row.className="mfp-config-add-account";const source=el("input");source.placeholder="Exact Empower account name";source.setAttribute("aria-label","Empower account name");const add=button("Add",()=>{const n=source.value.trim();if(n&&!accountNames.includes(n)){accountNames.push(n);accountNames.sort((a,b)=>a.localeCompare(b));draw();}});add.className="editor-secondary";row.append(source,add);body.append(row);
   const match=el("input");match.type="checkbox";match.checked=c.matchTransfers;match.onchange=()=>c.matchTransfers=match.checked;
   const matchLabel=el("label");matchLabel.className="mfp-config-check";matchLabel.append(match,el("span","Match unambiguous same-date opposite transfers"));body.append(matchLabel);
@@ -215,7 +254,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
    return Math.ceil(measure.measureText(String(value||"")).width)+8+(parseFloat(style.paddingLeft)||0)+(parseFloat(style.paddingRight)||0)+(parseFloat(style.borderLeftWidth)||0)+(parseFloat(style.borderRightWidth)||0);
   }
   function sizeMappingColumns(){
-   if(!t.isConnected||!measure)return;
+   if(!t.isConnected||!measure||t._mfpLayout)return;
    const headers=[...t.querySelectorAll("thead th")],widths=headers.map(h=>widthFor(h,h.textContent));
    for(const row of t.querySelectorAll("tbody tr"))[...row.cells].forEach((cell,i)=>{
     const input=cell.querySelector("input"),button=cell.querySelector("button"),style=getComputedStyle(cell);
@@ -238,7 +277,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
    const right=el("td");right.append(dest);tr.append(right);
    const remove=button("×",()=>{c.categoryMappings=c.categoryMappings.filter(x=>x!==m);tr.remove();sizeMappingColumns();});remove.title="Remove mapping";remove.setAttribute("aria-label","Remove mapping");remove.className="editor-secondary";const action=el("td");action.append(remove);tr.append(action);tb.append(tr);
   }
-  applySort();wrapper.append(t);body.append(wrapper);sizeMappingColumns();
+  applySort();wrapper.append(t);body.append(wrapper);sizeMappingColumns();installSmallTableLayout(t,"empower-categories",["account","payee","category","target","action"]);
   body.append(el("p","Choose Unassigned to deliberately leave the imported transaction uncategorized and remove it from Needs category. No mapping (blank) is not saved. Transfer destinations are available in the same picker."));
  }
  function editRule(index){editExclusionRule(index==null?{}:c.rules[index],index!=null,rule=>{if(index==null)c.rules.push(rule);else c.rules[index]=rule;selectedRule=rule;draw();});}
@@ -270,7 +309,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
   for(const r of c.rules)row(r,[r.account,r.description,r.category,r.tags],true,legacyRule(r)||!hasRuleCondition(r));
   for(const a of external)row(a,[a.source,"Internal investment activity (existing setting)","",""],false);
   if(!entries.length){const tr=el("tr"),td=el("td","No transaction exclusion rules.");td.colSpan=4;tr.append(td);tbody.append(tr);}
-  body.append(table);refresh();
+  body.append(table);installSmallTableLayout(table,"empower-exclusions",["account","description","category","tags"]);refresh();
   if(needsRuleReview(c)){const warning=el("p","Highlighted obsolete rules are inactive. Edit or remove them before importing.");warning.className="mfp-legacy-rule-note";body.append(warning);}
   body.append(el("p","Blank cells match any value. Rules use original CSV data before account matching. Categories and tags are not imported."));
  }
@@ -398,7 +437,7 @@ async function bankConfigUI(raw,text,onSave,settings=null){
    if(tab==="accounts"){
     const table=el("table"),head=el("thead"),hr=el("tr"),tb=el("tbody");table.className="mfp-mapping-table";hr.append(el("th",isCSV?"CSV Account":"Source Account"),el("th","MFP Account"));head.append(hr);table.append(head,tb);
     for(const key of accountNames()){const m=accountMap.get(key)||{source:key,target:"",mode:"all"},tr=el("tr"),td=el("td"),select=options(accountChoices,String(m.target||""),"Destination for "+key,true);select.onchange=()=>{accountMap.set(key,{source:key,target:select.value,mode:"all"});dirty=true;};td.append(select);tr.append(el("td",workingFormat?key.slice(formatPrefix(workingFormat).length):key),td);tb.append(tr);}
-    body.append(table);return;
+    body.append(table);installSmallTableLayout(table,(isCSV?"csv":"qfx")+"-accounts",["source","target"]);return;
    }
    const fields=sourceFieldsFor(workingFormat,scope);
    const add=button("+ Add Mapping",()=>{const rule=categoryMapping({scope,payee:"",target:UNASSIGNED_MAPPING});rules.unshift(rule);dirty=true;draw();[...body.querySelectorAll("tbody tr")].find(r=>r._mappingRule===rule)?.querySelector("input")?.focus();});add.className="editor-primary";body.append(add,el("p","Click a column heading to sort the display without changing rule priority. MFP Payee matches the adjusted payee, not the bank reference. Existing description rules remain compatible; edit a legacy payee condition to replace it. Blank source fields match anything. More specific rules win; manual choices and payee history work as before."));
@@ -406,7 +445,7 @@ async function bankConfigUI(raw,text,onSave,settings=null){
    const applySort=sortableMappingHeaders(hr,tb,[...fields.map(([,label])=>label),"MFP Category"],categorySort);head.append(hr);table.append(head,tb);
    for(const rule of rules){const tr=el("tr");tr._mappingRule=rule;for(const [key,label] of fields){const td=el("td"),input=el("input");input.value=mappingInputValue(rule,key);input.placeholder="Any";describeLegacyPayee(input,rule,key);input.setAttribute("aria-label",label);input.style.cssText="width:100%;box-sizing:border-box";input.oninput=()=>{updateMappingInput(rule,key,input.value);input.title="";dirty=true;};td.append(input);tr.append(td);}
     const td=el("td");td.append(categoryAutocomplete(categoryItems,rule.target,"MFP Category",id=>{rule.target=id;dirty=true;},{placeholder:"No mapping",gridNavigation:true}));const action=el("td"),remove=button("×",()=>{rules=rules.filter(r=>r!==rule);dirty=true;draw();});remove.setAttribute("aria-label","Remove mapping");action.append(remove);tr.append(td,action);tb.append(tr);}
-   applySort();wrap.append(table);body.append(wrap);
+   applySort();wrap.append(table);body.append(wrap);installSmallTableLayout(table,(isCSV?"csv":"qfx")+"-categories",[...fields.map(([key])=>key),"target","action"]);
   }
   body.addEventListener("keydown",e=>{if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)||e.target.getAttribute("aria-expanded")==="true")return;const cell=e.target.closest("td"),row=cell?.parentElement;if(!cell||!row)return;const rows=[...row.parentElement.rows],i=rows.indexOf(row),j=cell.cellIndex,vertical=e.key==="ArrowUp"||e.key==="ArrowDown",delta=e.key==="ArrowUp"||e.key==="ArrowLeft"?-1:1;const next=vertical?rows[i+delta]?.cells[j]:row.cells[j+delta],control=next?.querySelector("input,button");if(control){e.preventDefault();e.stopPropagation();control.focus();}});
   function requestClose(){if(!busy&&(!dirty||confirm("Abandon unsaved import configuration changes?")))d.close();}
@@ -602,8 +641,8 @@ function render(host){
    if(!saved||disposed||grid!==api||!gridHost.isConnected)return;
    const first=saved.firstRowId&&api.getRowNode(saved.firstRowId);
    const vertical=gridHost.querySelector(".ag-body-viewport"),horizontal=gridHost.querySelector(".ag-center-cols-viewport");
-   if(first?.rowIndex!=null&&first.rowIndex>=0)api.ensureIndexVisible(first.rowIndex,"top");
-   else if(vertical&&Number.isFinite(saved.vertical))vertical.scrollTop=saved.vertical;
+   if(vertical&&Number.isFinite(saved.vertical))vertical.scrollTop=saved.vertical;
+   else if(first?.rowIndex!=null&&first.rowIndex>=0)api.ensureIndexVisible(first.rowIndex,"top");
    if(horizontal&&Number.isFinite(saved.horizontal))horizontal.scrollLeft=saved.horizontal;
    if(main&&Number.isFinite(saved.main))main.scrollTop=saved.main;
    const index=restoredRowIndex(api,saved);
@@ -614,6 +653,10 @@ function render(host){
    const cell=[...gridHost.querySelectorAll('.ag-row[row-index="'+index+'"] .ag-cell')].find(el=>el.getAttribute("col-id")===id);
    cell?.focus({preventScroll:true});
    if(["transferPreview","mfpPayee","mfpNotes"].includes(id))cell?.querySelector("input,textarea")?.focus({preventScroll:true});
+   // Focusing a cell can scroll the grid; restore the captured pixel offsets last.
+   if(vertical&&Number.isFinite(saved.vertical))vertical.scrollTop=saved.vertical;
+   if(horizontal&&Number.isFinite(saved.horizontal))horizontal.scrollLeft=saved.horizontal;
+   if(main&&Number.isFinite(saved.main))main.scrollTop=saved.main;
   }
   function queuePosition(){if(disposed||restoringGrid||!previewReady)return;capturePosition();clearTimeout(scrollTimer);scrollTimer=setTimeout(saveDraft,150);}
  function flush(){clearTimeout(scrollTimer);if(disposed)return;capturePosition();saveDraft();}
@@ -644,15 +687,37 @@ function render(host){
   finally{working=false;if(!disposed)update();}
  }
  function update(){const counts={};for(const x of preview)counts[x.status]=(counts[x.status]||0)+1;
- stage.hidden=!previewReady;summary.hidden=!previewReady;actions.hidden=!draftId;picker.hidden=true;sources.hidden=!!draftId||!draftKey;for(const b of sources.querySelectorAll("button"))b.disabled=working||!draftKey||!!draftId;discard.disabled=working||!draftId;summary.textContent="Read "+raw.length+" | Ready "+(counts.Ready||0)+" | Excluded "+(counts.Excluded||0)+" | Duplicates "+(counts.Duplicates||0)+" | Missing transfer targets "+preview.filter(x=>selected.has(x.id)&&isTransfer(x)&&!x.transferTargetId).length;
+ stage.hidden=!previewReady;summary.hidden=!previewReady;actions.hidden=!draftId;picker.hidden=true;sources.hidden=!!draftId||!draftKey;for(const b of sources.querySelectorAll("button"))b.disabled=working||!draftKey||!!draftId;discard.disabled=working||!draftId;summary.textContent="Read "+raw.length+" | Ready "+(counts.Ready||0)+" | Excluded "+(counts.Excluded||0)+" | Duplicates "+((counts.Duplicates||0)+preview.filter(x=>x.fuzzyDuplicate==="Duplicate").length)+" | Potential duplicates "+preview.filter(x=>x.fuzzyDuplicate==="Potential duplicate").length+" | Missing transfer targets "+preview.filter(x=>selected.has(x.id)&&isTransfer(x)&&!x.transferTargetId).length;
  const review=transferReviewCount();if(review)summary.textContent+=" | "+review+" transfer row"+(review===1?"":"s")+" need review";doImport.title="Import selected ready transactions as one undo operation.";doImport.textContent="Import "+selected.size;doImport.disabled=working||!previewReady||!selected.size||reviewRules;reset.disabled=working||!grid;findCategory.disabled=working||!grid;updateResizeButtons();scheduleGridHeight();
  configure.disabled=working||!draftId;run.disabled=working||!raw.length;file.disabled=working||!!draftId||!draftKey;picker.setAttribute("aria-disabled",String(working));tabs.disabled=working||!previewReady;}
  function clearPreview(){activeColumnId=null;reviewRules=false;previewReady=false;preview=[];expectedConfig="";previewBaseline=null;selected.clear();if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();update();}
  function resetFile(message){manualTargets.clear();manualCategories.clear();manualPayees.clear();manualNotes.clear();raw=[];sourceText="";filename="";file.value="";pickerText.textContent="Choose File";clearPreview();status.textContent=message;}
  function needsCategory(x){return x.status==="Ready"&&!categorySelection(x);}
- function draw(){if(!previewReady)return;activeColumnId=null;restoringGrid=true;if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();const resolveCategories=()=>{applyPayeeNotes(preview,existingPayees,manualPayees,manualNotes,{customFormats:formats});applyCategoryOverrides(preview,manualTargets,manualCategories,categoryMappings);resolveTransferTargets(preview,selected,accounts,manualTargets,matchTransfers);assignOrdinaryCategories(preview,accounts,categories,categoryMappings,manualCategories,payeeHistory);};resolveCategories();const data=preview.filter(x=>view==="Preview"||x.status===view||(view==="Needs category"&&x.status==="Ready"));
+ function draw(){if(!previewReady)return;activeColumnId=null;restoringGrid=true;if(grid){grid.destroy();grid=null;}gridHost.replaceChildren();const resolveCategories=()=>{applyPayeeNotes(preview,existingPayees,manualPayees,manualNotes,{customFormats:formats});applyCategoryOverrides(preview,manualTargets,manualCategories,categoryMappings);resolveTransferTargets(preview,selected,accounts,manualTargets,matchTransfers);assignOrdinaryCategories(preview,accounts,categories,categoryMappings,manualCategories,payeeHistory);};resolveCategories();const data=preview.filter(x=>view==="Preview"||x.status===view||(view==="Duplicates"&&!!x.fuzzyDuplicate)||(view==="Needs category"&&x.status==="Ready"));
  if(!window.agGrid?.createGrid){restoringGrid=false;gridHost.append(el("p","AG Grid unavailable. Reload before importing."));update();return;}
  const col=(field,headerName,width)=>({field,headerName,width,minWidth:25,filter:true,sortable:true,resizable:true,cellClass:"mfp-preview-text",tooltipValueGetter:p=>p.value==null?"":field==="cents"?(p.value/100).toFixed(2):String(p.value)});
+ async function visitDuplicate(p,match){
+  if(working||disposed||!previewReady)return;
+  const active=document.activeElement;if(gridHost.contains(active)&&active.matches("input,textarea"))active.blur();
+  capturePosition();
+  if(position){position={...position,rowId:p.data.id,rowIndex:p.node.rowIndex,column:"reviewReason"};}
+  selectionSnapshot=[...selected];saveDraft();
+  try{await window.MFPJumpToImportDuplicate(match.id);}
+  catch(error){alert("Could not open existing transaction: "+error.message);}
+ }
+ function chooseDuplicate(p){
+  const matches=p.data.duplicateMatches||[];if(!matches.length||working||disposed)return;
+  if(matches.length===1){void visitDuplicate(p,matches[0]);return;}
+  const d=el("dialog");d.style.cssText="width:min(90vw,420px);max-height:75dvh;overflow:auto;padding:12px;border:1px solid #173852;border-radius:8px;color:#173852;background:white";
+  d.append(el("h3","Choose existing transaction"));
+  for(const match of matches){const b=button(match.date+" · "+(match.payee||"Unknown payee")+" · "+(match.cents/100).toFixed(2),()=>{d.close();void visitDuplicate(p,match);});b.style.cssText="display:block;width:100%;text-align:left;margin:6px 0;padding:8px;white-space:normal";d.append(b);}
+  d.append(button("Cancel",()=>d.close()));d.addEventListener("close",()=>{d.remove();},{once:true});document.body.append(d);d.showModal();
+ }
+ const duplicateReviewCol={...col("reviewReason","Review / reason",220),suppressKeyboardEvent:p=>activatePreviewControl(p,"button"),cellRenderer:p=>{
+  const wrap=el("span");wrap.style.cssText="display:flex;align-items:center;gap:5px;height:100%;overflow:hidden";
+  if(p.data.duplicateMatches?.length){const b=button("↔",()=>chooseDuplicate(p));b.title="View existing transaction";b.setAttribute("aria-label",b.title);b.style.cssText="flex:none;border:0;background:transparent;color:#245d91;font-size:19px;line-height:1;padding:2px 3px";b.addEventListener("click",e=>e.stopPropagation());wrap.append(b);}
+  const label=el("span",p.value||"");label.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap";wrap.append(label);return wrap;
+ }};
  function activatePreviewControl(p,selector){
   const e=p.event;if(e.isComposing||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!["Enter"," ","Spacebar"].includes(e.key))return false;
   const cell=e.target?.closest?.(".ag-cell"),control=cell?.querySelector(selector);
@@ -812,7 +877,7 @@ function render(host){
   if(working||disposed||p.event?.target?.closest?.("input,textarea,button,[role=option],.autocomplete-results"))return;
   const selection=window.getSelection()?.toString();if(selection)return;
   const value=previewCellText(p.data,p.column,null);if(value!==null)copyPreviewText(value);
- },onCellFocused:p=>{if(p.column?.getColDef()?.resizable!==false&&p.column)activeColumnId=p.column.getColId();updateResizeButtons();queuePosition();if(restoringGrid||!["transferPreview","mfpPayee","mfpNotes"].includes(p.column?.getColId())||p.rowIndex==null)return;const active=document.activeElement;if(!active?.matches?.(".ag-cell")||!gridHost.contains(active))return;active.querySelector("input,textarea")?.focus({preventScroll:true});},getRowId:p=>p.data.id,getRowClass:p=>p.data.status==="Excluded"?"mfp-preview-excluded":p.data.status==="Duplicates"?"mfp-preview-duplicate":undefined,defaultColDef:{sortable:true,filter:true,resizable:true},columnDefs:[...(raw.some(x=>x.sourceType)?[]:[ruleCol]),{headerName:"✓",colId:"include",width:48,minWidth:48,maxWidth:48,resizable:false,sortable:false,filter:false,suppressKeyboardEvent:p=>activatePreviewControl(p,"input[type=checkbox]"),cellRenderer:p=>{const c=el("input");c.type="checkbox";const ready=p.data.status==="Ready";c.disabled=!ready;c.checked=ready&&selected.has(p.data.id);c.setAttribute("aria-label",ready?"Include transaction":p.data.status==="Excluded"?"Excluded — skipped":"Duplicate — skipped");c.onchange=()=>{if(!ready)return;if(c.checked)selected.add(p.data.id);else selected.delete(p.data.id);selectionSnapshot=[...selected];refreshTransfers();};return c;}},col("date","Date",105),col("target","MFP Account",145),col("description","Description",200),payeeCol,...(raw.some(x=>hasMappedNotes(x,{customFormats:formats}))?[notesCol]:[]),{...col("cents","Amount",100),valueFormatter:p=>(p.value/100).toFixed(2)},col("category","Source Category",150),col("reviewReason","Review / reason",220),transferCol,mappingCol,...(showSourceAccount(raw,formats)?[col("account","Source Account",155)]:[]),...(raw.some(x=>x.sourceType)?[]:[col("tags","Tags",125)])],rowHeight:32,headerHeight:32,onFirstDataRendered:p=>{initialLayout(p.api);const a=p.api,saved=position;if(filterState)a.setFilterModel(filterState);if(sortState?.length)a.applyColumnState({state:sortState,defaultState:{sort:null},applyOrder:false});requestAnimationFrame(()=>requestAnimationFrame(()=>{if(disposed||grid!==a)return;if(restorePosition&&saved)restoreGridFocus(a,saved);restorePosition=false;restoringGrid=false;queuePosition();}));},onBodyScrollEnd:queuePosition,onFilterChanged:queuePosition,onSortChanged:queuePosition,onColumnResized:p=>{if(layoutReady&&p.finished)saveLayout(p.api);updateResizeButtons();},onColumnMoved:p=>{if(layoutReady&&p.finished!==false)saveLayout(p.api);}});update();}
+ },onCellFocused:p=>{if(p.column?.getColDef()?.resizable!==false&&p.column)activeColumnId=p.column.getColId();updateResizeButtons();queuePosition();if(restoringGrid||!["transferPreview","mfpPayee","mfpNotes"].includes(p.column?.getColId())||p.rowIndex==null)return;const active=document.activeElement;if(!active?.matches?.(".ag-cell")||!gridHost.contains(active))return;active.querySelector("input,textarea")?.focus({preventScroll:true});},getRowId:p=>p.data.id,getRowClass:p=>p.data.status==="Excluded"?"mfp-preview-excluded":p.data.status==="Duplicates"||p.data.fuzzyDuplicate==="Duplicate"?"mfp-preview-duplicate":undefined,defaultColDef:{sortable:true,filter:true,resizable:true},columnDefs:[...(raw.some(x=>x.sourceType)?[]:[ruleCol]),{headerName:"✓",colId:"include",width:48,minWidth:48,maxWidth:48,resizable:false,sortable:false,filter:false,suppressKeyboardEvent:p=>activatePreviewControl(p,"input[type=checkbox]"),cellRenderer:p=>{const c=el("input");c.type="checkbox";const ready=p.data.status==="Ready";c.disabled=!ready;c.checked=ready&&selected.has(p.data.id);c.setAttribute("aria-label",ready?"Include transaction":p.data.status==="Excluded"?"Excluded — skipped":"Duplicate — skipped");c.onchange=()=>{if(!ready)return;if(c.checked)selected.add(p.data.id);else selected.delete(p.data.id);selectionSnapshot=[...selected];refreshTransfers();};return c;}},col("date","Date",105),col("target","MFP Account",145),col("description","Description",200),payeeCol,...(raw.some(x=>hasMappedNotes(x,{customFormats:formats}))?[notesCol]:[]),{...col("cents","Amount",100),valueFormatter:p=>(p.value/100).toFixed(2)},col("category","Source Category",150),duplicateReviewCol,transferCol,mappingCol,...(showSourceAccount(raw,formats)?[col("account","Source Account",155)]:[]),...(raw.some(x=>x.sourceType)?[]:[col("tags","Tags",125)])],rowHeight:32,headerHeight:32,onFirstDataRendered:p=>{initialLayout(p.api);const a=p.api,saved=position;if(filterState)a.setFilterModel(filterState);if(sortState?.length)a.applyColumnState({state:sortState,defaultState:{sort:null},applyOrder:false});requestAnimationFrame(()=>requestAnimationFrame(()=>{if(disposed||grid!==a)return;if(restorePosition&&saved)restoreGridFocus(a,saved);restorePosition=false;restoringGrid=false;queuePosition();}));},onBodyScrollEnd:queuePosition,onFilterChanged:queuePosition,onSortChanged:queuePosition,onColumnResized:p=>{if(layoutReady&&p.finished)saveLayout(p.api);updateResizeButtons();},onColumnMoved:p=>{if(layoutReady&&p.finished!==false)saveLayout(p.api);}});update();}
   function transferReviewCount(){const byId=new Map(accounts.map(a=>[String(a.id),a]));return preview.filter(x=>selected.has(x.id)&&isTransfer(x)&&(!x.transferTargetId||!x.transferPairId||!selected.has(x.transferPairId)||Boolean(byId.get(String(x.accountId))?.onBudget??byId.get(String(x.accountId))?.on_budget)!==Boolean(byId.get(String(x.transferTargetId))?.onBudget??byId.get(String(x.transferTargetId))?.on_budget))).length;}
  async function commitSelected(){
   if(working||!previewReady||!selected.size||reviewRules||!previewBaseline)return;
@@ -854,7 +919,7 @@ function render(host){
    const results=classify(raw,data);
    if(results.some(x=>x.status==="Unmapped"))throw Error("Unresolved account mapping. Select the file again.");
    formats=data.config.customFormats||[];accounts=data.accounts;existingPayees=payeeIndex(data.payees||[]);categories=categoryChoices(data);categoryMappings=data.config.categoryMappings||[];payeeHistory=historicalCategories(data,categories);preview=results;reviewRules=raw.some(r=>!r.sourceType)&&needsRuleReview(data.config);expectedConfig=JSON.stringify(data.config);previewBaseline=data._occ;matchTransfers=data.config.matchTransfers;
-   const kept=(resume||preserveSelection)&&Array.isArray(selectionSnapshot)?new Set(selectionSnapshot):null;selected.clear();preview.filter(x=>x.status==="Ready"&&(!kept||kept.has(x.id))).forEach(x=>selected.add(x.id));selectionSnapshot=[...selected];tabs.value=view;previewReady=true;restorePosition=!!position;saveDraft();
+   const kept=(resume||preserveSelection)&&Array.isArray(selectionSnapshot)?new Set(selectionSnapshot):null;selected.clear();preview.filter(x=>x.status==="Ready"&&(kept?kept.has(x.id):!x.fuzzyDuplicate)).forEach(x=>selected.add(x.id));selectionSnapshot=[...selected];tabs.value=view;previewReady=true;restorePosition=!!position;saveDraft();
    status.textContent=filename+" — review and select transactions to import"+(reviewRules?" — Import blocked: edit or remove obsolete exclusion rules in Configure.":"");update();draw();
   }catch(e){if(current()){clearPreview();status.textContent=e.message;}}
  }

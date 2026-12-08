@@ -2,7 +2,7 @@
 (function(){
 "use strict";
 const GRAPH="https://graph.microsoft.com/v1.0",AUTH="https://login.microsoftonline.com/consumers/oauth2/v2.0",SCOPE="https://graph.microsoft.com/Files.Read";
-const CLIENT="mfp-onedrive-client-id",LAST="mfp-onedrive-last-folder",PENDING="mfp-onedrive-pkce";
+const CLIENT="mfp-onedrive-client-id",LAST="mfp-onedrive-test-last-folder",PENDING="mfp-onedrive-test-pkce";
 const redirect=location.origin+location.pathname;
 let token="",expires=0,authError="",returned=false,writeAuthorized=false,returnPurpose="import";
 const b64=bytes=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
@@ -26,7 +26,7 @@ async function finishSignIn(){
  if(!pending)return;
  sessionStorage.removeItem(PENDING);
  // Remove the code before loading other app components or external requests.
- history.replaceState({screen:"Settings"},"",redirect+"?v=20261204-278#Settings");
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261207-390-test#Settings");
  returned=true;returnPurpose=pending.purpose||"import";
  try{
   if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
@@ -200,7 +200,7 @@ async function readFile(f,signal){
 }
 
 // Opt-in, device-local restart cache. No tokens or signed links are stored.
-const CACHE="mfp-ynab4-download-checkpoint-v1",MAX_CACHE=128*1024*1024;
+const CACHE="mfp-onedrive-test-download-checkpoint-v1",MAX_CACHE=128*1024*1024;
 function openCache(){
  return new Promise((resolve,reject)=>{const q=indexedDB.open(CACHE,1);q.onupgradeneeded=()=>q.result.createObjectStore("files");q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);q.onblocked=()=>reject(Error("Checkpoint database is busy."));});
 }
@@ -355,7 +355,7 @@ async function connectDatabase(purpose="storage"){
  await signIn(id,purpose);return false;
 }
 function databasePath(c){if(!c.driveId||!c.id)throw Error("Missing OneDrive file identity.");return "/drives/"+encodeURIComponent(c.driveId)+"/items/"+encodeURIComponent(c.id);}
-async function requireDatabaseToken(){await ready;if(!connected()||!writeAuthorized)throw Error("OneDrive write sign-in required. Use Settings → Database Storage → Reconnect.");}
+async function requireDatabaseToken(){await ready;if(!connected()||!writeAuthorized)throw Object.assign(Error("OneDrive sign-in required. Use Check In Now or select OneDrive again."),{code:"MFP_EXTERNAL_PERMISSION"});}
 async function readDatabase(c){
  await requireDatabaseToken();
  const path=databasePath(c),meta=await graph(path),url=secureDownloadUrl(meta);
@@ -380,19 +380,19 @@ async function renameDatabase(c,filename,etag){
 async function writeDatabase(c,bytes,etag){
  await requireDatabaseToken();if(!etag)throw Error("OneDrive version is missing.");
  const path=databasePath(c),meta=await graph(path);
- if(meta.eTag!==etag)throw Error("OneDrive file changed. Nothing was overwritten.");
+ if(meta.eTag!==etag)throw cloudConflict();
  // An upload session has a documented If-Match precondition. It is not a cross-device lock.
  const response=await fetch(GRAPH+path+"/createUploadSession",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","If-Match":etag},body:JSON.stringify({item:{"@microsoft.graph.conflictBehavior":"replace"}}),credentials:"omit"});
- if(!response.ok)throw Error("OneDrive could not start conditional upload ("+response.status+").");
+ if(response.status===412||response.status===409)throw cloudConflict();if(!response.ok)throw Error("OneDrive could not start conditional upload ("+response.status+").");
  const session=await response.json(),u=new URL(session.uploadUrl);
  if(u.protocol!=="https:"||u.username||u.password)throw Error("Invalid OneDrive upload URL.");
  const chunk=320*1024*16;
  try{
   for(let start=0;start<bytes.length;start+=chunk){
    const end=Math.min(bytes.length,start+chunk);
-   if(end===bytes.length&&(await graph(path)).eTag!==etag)throw Error("OneDrive file changed before final upload.");
+   if(end===bytes.length&&(await graph(path)).eTag!==etag)throw cloudConflict();
    const r=await fetch(u.href,{method:"PUT",headers:{"Content-Range":"bytes "+start+"-"+(end-1)+"/"+bytes.length,"Content-Type":"application/octet-stream"},body:bytes.slice(start,end),credentials:"omit",referrerPolicy:"no-referrer"});
-   if(end<bytes.length?r.status!==202:![200,201].includes(r.status))throw Error("OneDrive upload failed ("+r.status+").");
+   if(r.status===412||r.status===409)throw cloudConflict();if(end<bytes.length?r.status!==202:![200,201].includes(r.status))throw Error("OneDrive upload failed ("+r.status+").");
   }
  }catch(e){try{await fetch(u.href,{method:"DELETE",credentials:"omit"});}catch{}throw e;}
 }
@@ -413,6 +413,41 @@ async function chooseDatabase(onSelected){
  await list();
 }
 
-window.MFPOneDrive={browse,connected,browseLocal,clearCheckpoint,connectDatabase,chooseDatabase,readDatabase,writeDatabase,renameDatabase};
+
+const cloudConflict=()=>Object.assign(Error("OneDrive version changed; check-in blocked. Local working copy retained."),{code:"MFP_EXTERNAL_CONFLICT"});
+const abortError=()=>new DOMException("Selection cancelled","AbortError");
+function chooseLocation(title,local,cloud){
+ return new Promise((resolve,reject)=>{const d=node("dialog"),localButton=btn("Local File",()=>select(local)),cloudButton=btn("OneDrive",()=>select(cloud));let chosen=false;
+ function select(fn){if(chosen)return;chosen=true;d.close();try{resolve(fn());}catch(e){reject(e);}}
+ d.style.cssText="width:min(90vw,380px);padding:16px;border:1px solid #173852;border-radius:10px";d.append(node("h3",title),localButton,cloudButton,btn("Cancel",()=>d.close()));d.onclose=()=>{d.remove();if(!chosen)reject(abortError());};document.body.append(d);d.showModal();localButton.focus();});
+}
+async function writable(){await ready;return connected()&&writeAuthorized;}
+async function selectCloud({folder=false,extension=/\.(sqlite3?|db)$/i,title="Choose OneDrive file"}={}){
+ if(!await connectDatabase("storage-picker"))throw abortError();
+ const drive=await graph("/me/drive?$select=id"),root=await graph("/me/drive/root?$select=id,name");if(!drive.id||!root.id)throw Error("Drive identity unavailable.");
+ return new Promise((resolve,reject)=>{const d=node("dialog"),status=node("p","Loading…"),body=node("div"),stack=[{id:root.id,name:"OneDrive"}];let chosen=false,serial=0;
+ d.style.cssText="width:min(94vw,640px);max-height:85dvh;overflow:auto;border:1px solid #173852;border-radius:10px;padding:12px";d.append(node("h3",title),status,body,btn("Cancel",()=>d.close()));d.onclose=()=>{d.remove();if(!chosen)reject(abortError());};document.body.append(d);d.showModal();
+ function pick(item){chosen=true;resolve({mode:"onedrive",driveId:drive.id,id:item.id,name:item.name});d.close();}
+ async function list(){const ticket=++serial,f=stack.at(-1);body.replaceChildren();status.textContent="Reading "+f.name+"…";try{const items=await children(f.id,true);if(!d.open||ticket!==serial)return;status.textContent=stack.map(x=>x.name).join(" / ");if(stack.length>1)body.append(btn("↑ Parent folder",()=>{stack.pop();void list();}));if(folder)body.append(btn("Use this folder",()=>pick(f)));for(const item of items.filter(x=>!x.remoteItem&&(x.folder||!folder&&x.file&&extension.test(x.name))).sort((a,b)=>Number(!!b.folder)-Number(!!a.folder)||a.name.localeCompare(b.name))){const b=btn((item.folder?"📁 ":"")+item.name,()=>{if(item.folder){stack.push(item);void list();}else pick(item);});b.style.cssText+=";display:block;width:100%;text-align:left";body.append(b);}}catch(e){if(d.open)status.textContent=e.message;}}
+ void list();});
+}
+async function folderItems(folder){await requireDatabaseToken();let next=databasePath(folder)+"/children?$top=200",all=[],seen=new Set();while(next){if(seen.has(next))throw Error("Repeated OneDrive listing.");seen.add(next);const page=await graph(next);all.push(...page.value);next=page["@odata.nextLink"]||"";}return all;}
+async function createFile(folder,name,data){
+ await requireDatabaseToken();if(!name||/[\\/:*?"<>|]/.test(name))throw Error("Invalid OneDrive filename.");
+ const bytes=data instanceof Uint8Array?data:new Uint8Array(await (data instanceof Blob?data.arrayBuffer():Promise.resolve(data)));
+ if(!bytes.length)throw Error("Refusing to create empty file.");
+ const path=databasePath(folder)+":/"+encodeURIComponent(name)+":/createUploadSession";
+ const r=await fetch(GRAPH+path,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({item:{"@microsoft.graph.conflictBehavior":"fail"}}),credentials:"omit",cache:"no-store"});
+ if(!r.ok)throw Error("Cannot create new OneDrive file ("+r.status+"). Existing files are not replaced.");
+ const session=await r.json(),url=new URL(session.uploadUrl);if(url.protocol!=="https:"||url.username||url.password)throw Error("Invalid upload URL.");
+ let item;try{const chunk=320*1024*16;for(let start=0;start<bytes.length;start+=chunk){const end=Math.min(start+chunk,bytes.length),part=await fetch(url.href,{method:"PUT",headers:{"Content-Range":"bytes "+start+"-"+(end-1)+"/"+bytes.length,"Content-Type":"application/octet-stream"},body:bytes.slice(start,end),credentials:"omit",referrerPolicy:"no-referrer"});if(end===bytes.length){if(![200,201].includes(part.status))throw Error("OneDrive file creation failed ("+part.status+").");item=await part.json();}else if(part.status!==202)throw Error("OneDrive upload failed ("+part.status+").");}}catch(e){try{await fetch(url.href,{method:"DELETE",credentials:"omit"});}catch{}throw e;}
+ if(!item?.id||item.name!==name)throw Error("OneDrive returned unexpected file identity.");
+ const descriptor={mode:"onedrive",driveId:folder.driveId,id:item.id,name:item.name};const read=await readDatabase(descriptor),hash=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b))).join(",");
+ if(read.bytes.length!==bytes.length||await hash(read.bytes)!==await hash(bytes))throw Error("New OneDrive file failed read-back verification.");
+ return descriptor;
+}
+async function deleteFile(file,etag){await requireDatabaseToken();if(!etag)throw Error("Missing version for backup retention.");const r=await fetch(GRAPH+databasePath(file),{method:"DELETE",headers:{Authorization:"Bearer "+token,"If-Match":etag},credentials:"omit"});if(!r.ok&&r.status!==404)throw Error("Backup retention delete failed ("+r.status+").");}
+
+window.MFPOneDrive={browse,connected,browseLocal,clearCheckpoint,connectDatabase,chooseDatabase,readDatabase,writeDatabase,renameDatabase,chooseLocation,selectCloud,writable,createFile,folderItems,deleteFile};
 if(returned&&returnPurpose==="import")document.addEventListener("DOMContentLoaded",()=>{ready.then(()=>{const b=document.getElementById("ynab4-browse-onedrive");if(b){const details=b.closest("details.mfp-settings-accordion");if(details)details.open=true;b.click();}});},{once:true});
 })();

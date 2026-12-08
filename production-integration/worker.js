@@ -1,6 +1,6 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261204-296";
-import {createDispatcher} from "./service-contract.js?v=20261206-366";
-import "./empower-preview-core.js?v=20261206-360";
+import {createDispatcher} from "./service-contract.js?v=20261207-379";
+import "./empower-preview-core.js?v=20261207-374";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
@@ -502,6 +502,7 @@ const noteColumn=["note","notes","memo"].find(n=>rows("PRAGMA table_info(account
 const accounts=rows("SELECT entity_id AS id,name,account_type AS type,on_budget AS onBudget,hidden AS legacyHidden,"+(noteColumn?noteColumn:"NULL")+" AS note FROM accounts WHERE COALESCE(deleted,0)=0");
 const accountOrder=new Map(rows("SELECT account_id,position FROM mfp_s6_account_order").map(r=>[String(r.account_id),Number(r.position)]));const accountOriginal=new Map(accounts.map((a,i)=>[String(a.id),i]));accounts.sort((a,b)=>(accountOrder.get(String(a.id))??accountOriginal.get(String(a.id)))-(accountOrder.get(String(b.id))??accountOriginal.get(String(b.id))));
 const closedIds=new Set(rows("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_closed_accounts'").length?rows("SELECT account_id FROM mfp_closed_accounts").map(r=>r.account_id):[]);
+const lastReconciled=new Map(rows("SELECT account_id,statement_date FROM mfp_s6_reconciliation_statement").map(r=>[String(r.account_id),r.statement_date]));
 const balances=rows("SELECT account_id,balance FROM mfp_s6_account_balance");
 const byBalance=new Map(balances.map(r=>[r.account_id,r.balance]));
 const byAccount=new Map(accounts.map(r=>[r.id,r.name]));
@@ -539,7 +540,7 @@ if(options.metadataOnly){
  return {payeeNames:[...new Set(payees.values())].filter(Boolean),
  categoryNames:[...new Set(categories.values())],
  visibleCategoryNames:[...categoryVisible],
- accounts:accounts.map(a=>({_occ:occToken(saved),id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:Math.round((Number(byBalance.get(a.id))||0)*100)/100,rawBalance:Number(byBalance.get(a.id))||0})),
+ accounts:accounts.map(a=>({_occ:occToken(saved),id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:accountBalanceCents(Number(byBalance.get(a.id))||0)/100,rawBalance:Number(byBalance.get(a.id))||0,lastReconciled:lastReconciled.get(String(a.id))??null})),
  transactions:[]};
 }
 
@@ -548,7 +549,7 @@ const splitTransferRows=rows("SELECT name FROM sqlite_master WHERE type='table' 
 for(const r of rows("SELECT entity_id,parent_transaction_id,category_id,amount_milliunits FROM transaction_splits")){if(!splits.has(r.parent_transaction_id))splits.set(r.parent_transaction_id,[]);splits.get(r.parent_transaction_id).push({category:categories.get(r.category_id)||"",amount:r.amount_milliunits,...(splitTransferMap.has(r.entity_id)?{type:"transfer",transferTo:byAccount.get(splitTransferMap.get(r.entity_id).target_account_id),counterpartId:splitTransferMap.get(r.entity_id).counterpart_id}:{})});}
 const invalidCategories=new Map(rows("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_invalid_categories'").length?rows("SELECT transaction_id,label FROM mfp_invalid_categories").map(r=>[r.transaction_id,r.label]):[]);
 const transactions=rows("SELECT entity_id AS id,account_id,category_id,payee_id,amount_milliunits,txn_date,cleared,accepted,target_account_id,transfer_transaction_id FROM transactions WHERE COALESCE(deleted,0)=0").filter(r=>byAccount.has(r.account_id)).map(r=>({splitCounterpart:splitCounterparts.has(r.id),splitParentId:splitCounterpartParents.get(r.id)||null,id:r.id,account:byAccount.get(r.account_id),date:r.txn_date,payee:payees.get(r.payee_id)||"",category:window.TransactionLookups.incomeCategory(invalidCategories.get(r.id)||categories.get(r.category_id)||r.category_id)||invalidCategories.get(r.id)||categories.get(r.category_id)||"",amount:r.amount_milliunits,approved:r.accepted===1,cleared:/^(cleared|reconciled)$/i.test(r.cleared||""),reconciled:/reconciled/i.test(r.cleared||""),transferId:r.transfer_transaction_id,transferTo:byAccount.get(r.target_account_id)||null,type:r.target_account_id?"transfer":undefined,splits:splits.get(r.id)||undefined}));
-return {payeeNames:[...new Set(payees.values())].filter(Boolean),categoryNames:[...new Set(categories.values())],visibleCategoryNames:[...categoryVisible],accounts:accounts.map(a=>({id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:Math.round((Number(byBalance.get(a.id))||0)*100)/100,rawBalance:Number(byBalance.get(a.id))||0})),transactions};
+return {payeeNames:[...new Set(payees.values())].filter(Boolean),categoryNames:[...new Set(categories.values())],visibleCategoryNames:[...categoryVisible],accounts:accounts.map(a=>({id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:accountBalanceCents(Number(byBalance.get(a.id))||0)/100,rawBalance:Number(byBalance.get(a.id))||0,lastReconciled:lastReconciled.get(String(a.id))??null})),transactions};
 }finally{db.close();}}
 async function queryTransactionBlock(options={}){
  const started=performance.now(),db=await getBlockReader();if(!db)return {rows:[],total:0};
@@ -658,6 +659,8 @@ function openAccount(name){
  const a=list[0];if(Number(a.hidden)||no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_closed_accounts'")&&no("SELECT 1 AS ok FROM mfp_closed_accounts WHERE account_id=?",[a.entity_id]))throw Error("Account is closed: "+name);
  return a;
 }
+// Account balances are stored in dollars; compare and display at cent precision.
+function accountBalanceCents(value){const n=Number(value);return Number.isFinite(n)?(Math.sign(n)*Math.round(Math.abs(n)*100)||0):NaN;}
 function moneyValue(value){if(typeof value!=="number"||!Number.isFinite(value)||!Number.isSafeInteger(Math.round(value*100)))throw Error("Enter a valid amount.");return Math.round(value*100)/100;}
 function realDate(value){if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;const d=new Date(value+"T00:00:00Z");return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value;}
 function resolveTestCategory(label,allowIncome=true){
@@ -750,7 +753,7 @@ if(old&&!row)throw Error("Transaction not found");
 if(row&&q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_split_transfers'").length&&q("SELECT 1 FROM mfp_split_transfers WHERE counterpart_id=?",[old.id]).length)throw Error("Split transfer counterpart is protected; edit the parent split.");
 
 const linked=row?.transfer_transaction_id?q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[row.transfer_transaction_id])[0]:null;
-if(row?.target_account_id&&(!linked||linked.transfer_transaction_id!==row.entity_id||linked.account_id!==row.target_account_id||linked.target_account_id!==row.account_id||Math.round((linked.amount_milliunits+row.amount_milliunits)*100)!==0||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[linked.entity_id]).length))throw Error("Split or inconsistent transfer link; no changes saved.");
+if((row?.target_account_id||row?.transfer_transaction_id)&&(!linked||linked.transfer_transaction_id!==row.entity_id||linked.account_id!==row.target_account_id||linked.target_account_id!==row.account_id||Math.round((linked.amount_milliunits+row.amount_milliunits)*100)!==0||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[linked.entity_id]).length))throw Error("Split or inconsistent transfer link; no changes saved.");
 
 if(remove){db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[old.id]);if(linked)db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[linked.entity_id]);return;}
 if(next?.splits?.length){
@@ -834,7 +837,13 @@ db.run("DELETE FROM mfp_invalid_categories WHERE transaction_id IN (?,?)",[x,y])
 const pair=q("SELECT * FROM transactions WHERE entity_id IN (?,?)",[x,y]);if(pair.length!==2||pair.some(t=>!pair.some(u=>u.entity_id===t.transfer_transaction_id&&u.transfer_transaction_id===t.entity_id&&u.account_id===t.target_account_id&&u.amount_milliunits===-t.amount_milliunits)))throw Error("Transfer validation failed.");
 saveNotes(x);if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");return;
 }
-if(linked)throw Error("Converting a transfer to an ordinary transaction is not enabled yet.");
+// Converting a linked transfer keeps the edited posting and removes only its
+// opposite posting. Both updates are captured in the same history transaction.
+if(linked){
+ if(q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[row.entity_id]).length)throw Error("Split transfers must be edited in the parent split.");
+ if(/reconciled/i.test(String(linked.cleared||""))&&Number(linked.amount_milliunits)!==0)throw Error("The linked transfer is reconciled. Unreconcile the linked posting before converting it.");
+ if(isClosed(linked.account_id))throw Error("Reopen the linked account before converting this transfer.");
+}
 if(next.type==="transfer"||next.transferTo||next.splits?.length)throw Error("Transfers and splits are not enabled yet.");
 const acct=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.account])[0];if(!acct)throw Error("Account not found.");
 if(!Number.isFinite(next.amount)||!next.payee.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(next.date))throw Error("Invalid transaction.");
@@ -843,9 +852,20 @@ let p=q("SELECT * FROM payees WHERE lower(name)=lower(?)",[next.payee]).find(p=>
 let category=null,invalidLabel=null;const incomeCode=window.TransactionLookups.incomeCode(next.category);if(incomeCode){category=incomeCode;}else if(next.category){const cats=q("SELECT * FROM categories");const table=["category_groups","master_categories","category_group"].find(t=>q("SELECT name FROM sqlite_master WHERE type='table' AND name=?",[t]).length);const groups=table?q("SELECT * FROM "+table):[];const names=new Map([...cats,...groups].map(c=>[c.entity_id??c.id,c.name]));const matches=cats.filter(c=>{const parent=c.parent_category_id??c.parent_id??c.master_category_id??c.category_group_id??c.group_id;const g=c.group_name??c.master_category_name??c.category_group_name??names.get(parent)??"";const label=g&&g!==c.name?g+" → "+c.name:c.name;const income=window.TransactionLookups.incomeCategory(next.category);return (label===next.category||(income&&window.TransactionLookups.incomeCategory(label)===income))&&!c.deleted;});if(matches.length!==1)invalidLabel=next.category;else category=matches[0].entity_id??matches[0].id;}
 const status=q("SELECT DISTINCT cleared FROM transactions").map(r=>r.cleared).find(v=>String(v).toLowerCase()===(next.cleared?"cleared":"uncleared"));if(status===undefined)throw Error("Unrecognized clearing status.");
 const d={account_id:acct.entity_id,payee_id:p.entity_id,category_id:category,amount_milliunits:Math.round(next.amount*100)/100,txn_date:next.date,cleared:row&&/reconciled/i.test(row.cleared||"")?row.cleared:status,accepted:Number(next.approved)};
+if(linked){
+ if(row.account_id!==acct.entity_id)throw Error("Keep the original account when converting a transfer.");
+ if(/reconciled/i.test(String(row.cleared||""))&&(row.txn_date!==next.date||Math.round(Number(row.amount_milliunits)*100)!==Math.round(next.amount*100)))throw Error("Unreconcile the original posting before changing its date or amount.");
+ if(invalidLabel)throw Error("Choose an existing category before converting the transfer.");
+ if(Number(acct.on_budget)&&!category)throw Error("Choose a budget category before converting the transfer.");
+ d.target_account_id=null;
+ d.transfer_transaction_id=null;
+ db.run("UPDATE transactions SET deleted=1,target_account_id=NULL,transfer_transaction_id=NULL WHERE entity_id=?",[linked.entity_id]);
+}
 const txId=row?old.id:id("transactions");if(row){const keys=Object.keys(d);db.run("UPDATE transactions SET "+keys.map(k=>k+"=?").join(",")+" WHERE entity_id=?",[...keys.map(k=>d[k]),old.id]);}else insert("transactions",{...d,entity_id:txId,deleted:0,target_account_id:null});
 if(invalidLabel){db.run("CREATE TABLE IF NOT EXISTS mfp_invalid_categories (transaction_id PRIMARY KEY,label TEXT NOT NULL)");db.run("INSERT OR REPLACE INTO mfp_invalid_categories VALUES (?,?)",[txId,invalidLabel]);}else if(q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_invalid_categories'").length)db.run("DELETE FROM mfp_invalid_categories WHERE transaction_id=?",[txId]);
-saveNotes(txId);if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");
+saveNotes(txId);
+if(linked){const saved=q("SELECT * FROM transactions WHERE entity_id=?",[txId])[0],removed=q("SELECT * FROM transactions WHERE entity_id=?",[linked.entity_id])[0];if(!saved||saved.deleted||saved.target_account_id||saved.transfer_transaction_id||!removed||!removed.deleted||removed.target_account_id||removed.transfer_transaction_id)throw Error("Transfer conversion validation failed.");}
+if(q("PRAGMA foreign_key_check").length)throw Error("Foreign key validation failed.");
 },(remove?"Delete transaction: ":old?"Edit transaction: ":"Add transaction: ")+(next?.payee||old?.payee||""),context(),null,false,{kind:"transaction",baseline:old?old._occ:baseline,ids:old?[old.id]:[],accountNames:[next?.account,next?.transferTo,...(next?.splits||[]).map(s=>s.transferTo)].filter(Boolean),categoryNames:[next?.category,next?.transferCategory,...(next?.splits||[]).map(s=>s.category)].filter(Boolean)});}
 function changeSelectedTransactionCategory(ids,category,baseline){
  if(!Array.isArray(ids)||!ids.length)throw Error("Select transactions first.");
@@ -1001,7 +1021,7 @@ async function getTransactionForEdit(id){
 function saveAccount(account,values,baseline){return commitWorkingCopy(db=>{const name=values.name.trim();if(!name)throw Error("Account name is required");const query=(sql,args)=>{const st=db.prepare(sql);try{st.bind(args);const rows=[];while(st.step())rows.push(st.getAsObject());return rows;}finally{st.free();}};if(query("SELECT entity_id FROM accounts WHERE lower(name)=lower(?) AND COALESCE(deleted,0)=0",[name]).some(r=>r.entity_id!==account?.id))throw Error("Another account already has that name.");let noteColumn=["note","notes","memo"].find(n=>query("PRAGMA table_info(accounts)",[]).some(c=>c.name===n));if(!noteColumn){db.run("ALTER TABLE accounts ADD COLUMN note TEXT");noteColumn="note";}if(account){const current=query("SELECT * FROM accounts WHERE entity_id=? AND COALESCE(deleted,0)=0",[account.id])[0];if(!current)throw Error("Account no longer exists");
 db.run("CREATE TABLE IF NOT EXISTS mfp_closed_accounts (account_id TEXT PRIMARY KEY)");
 const wasClosed=query("SELECT 1 FROM mfp_closed_accounts WHERE account_id=?",[account.id]).length>0||!!current.hidden;
-if(values.closed&&!wasClosed){const balance=query("SELECT COALESCE(SUM(amount_milliunits),0) AS balance FROM transactions WHERE account_id=? AND COALESCE(deleted,0)=0",[account.id])[0].balance;if(Math.round(Number(balance)*100)!==0)throw Error("An account can only be closed when its balance is exactly $0.00.");db.run("INSERT INTO mfp_closed_accounts(account_id) VALUES (?)",[account.id]);}
+if(values.closed&&!wasClosed){const balance=query("SELECT COALESCE(SUM(amount_milliunits),0) AS balance FROM transactions WHERE account_id=? AND COALESCE(deleted,0)=0",[account.id])[0].balance;if(accountBalanceCents(balance)!==0)throw Error("An account can only be closed when its balance is exactly $0.00.");db.run("INSERT INTO mfp_closed_accounts(account_id) VALUES (?)",[account.id]);}
 if(!values.closed&&wasClosed){db.run("DELETE FROM mfp_closed_accounts WHERE account_id=?",[account.id]);db.run("UPDATE accounts SET hidden=0 WHERE entity_id=?",[account.id]);}if((!!current.on_budget!==values.onBudget||String(current.account_type||"other").toLowerCase()!==values.type)&&query("SELECT 1 FROM transactions WHERE COALESCE(deleted,0)=0 AND (account_id=? OR target_account_id=?) LIMIT 1",[account.id,account.id]).length)throw Error("Account type and budget status cannot be changed for an account with transactions.");db.run("UPDATE accounts SET name=?,account_type=?,on_budget=? WHERE entity_id=?",[name,String(current.account_type||"other").toLowerCase()===values.type?current.account_type:values.type,Number(values.onBudget),account.id]);db.run("UPDATE accounts SET "+noteColumn+"=? WHERE entity_id=?",[values.note||"",account.id]);}else{if(values.closed)throw Error("Create the account first, then close it.");if(values.balance!==0)throw Error("Use a zero beginning balance for now; opening balance transactions will be enabled with transaction maintenance.");const columns=query("PRAGMA table_info(accounts)",[]);const idColumn=columns.find(c=>c.name==="entity_id");const id=/INT/i.test(idColumn?.type||"")?query("SELECT COALESCE(MAX(entity_id),0)+1 AS id FROM accounts",[])[0].id:crypto.randomUUID();const data={entity_id:id,name,account_type:values.type,on_budget:Number(values.onBudget),deleted:0,hidden:0,[noteColumn]:values.note||""};const keys=Object.keys(data).filter(k=>columns.some(c=>c.name===k));db.run("INSERT INTO accounts ("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>data[k]));}const check=query("PRAGMA foreign_key_check",[]);if(check.length)throw Error("Foreign key validation failed; no changes saved.");},account?"Edit account: "+account.name:"Add account: "+values.name,{...context(),screen:"Accounts"},null,false,{kind:"account",baseline:account?account._occ:baseline,ids:account?[account.id]:[],name:values.name});}
 async function loadCategoryCatalog(){
  const bytes=revision;if(!bytes)return null;
@@ -1028,6 +1048,51 @@ async function loadCategoryCatalog(){
   groups.sort((a,b)=>(order.get(a.id)??a.position)-(order.get(b.id)??b.position));
   categories.sort((a,b)=>(order.get(a.id)??a.position)-(order.get(b.id)??b.position));
   return {groups,categories,_occ:occToken(bytes)};
+ }finally{db.close();}
+}
+function buildReconciliationHistory(summaries,ledger,categoryTotals,fresh,lines,invalid){
+ const maps=arr=>new Map(arr.map(r=>[r.month,r]));
+ const L=maps(ledger),C=maps(categoryTotals),F=maps(fresh),B=maps(lines),I=maps(invalid);
+ const months=[...new Set([...summaries,...ledger,...fresh,...categoryTotals].map(r=>r.month).filter(Boolean))].sort(),S=maps(summaries);
+ let account=0,priorDifference=0,priorAccounted=0,priorKnown=true;
+ return months.map(month=>{
+  const s=S.get(month),f=F.get(month),c=C.get(month),activity=Number(L.get(month)?.cents||0);account+=activity;
+  const bucket=Number(c?.cents||0),available=Number(s?.available||0),deferred=Number(s?.deferred_received||0),accounted=bucket+available+deferred;
+  const complete=!!s&&!!f&&!!c,difference=complete?account-accounted:null,change=complete&&priorKnown?difference-priorDifference:null;
+  const lineActivity=Number(B.get(month)?.cents||0),ledgerVsLines=activity-lineActivity,budgetVsLines=complete&&priorKnown?lineActivity-(accounted-priorAccounted):null;
+  const cacheMismatch=!complete||["immediate","deferred_received","deferred_released","budgeted","bucket_total","previous_overspending","available","carryover"].some(k=>Number(s?.[k]||0)!==Number(f?.[k]||0))||bucket!==Number(s?.bucket_total||0);
+  const result={month:month.slice(0,7),account,bucket,available,deferred,accounted,difference,change,cacheMismatch,complete,activity,lineActivity,ledgerVsLines,budgetVsLines,invalidCents:Number(I.get(month)?.cents||0),invalidCount:Number(I.get(month)?.count||0),freshAccounted:f?Number(f.bucket_total)+Number(f.available)+Number(f.deferred_received):null};
+  priorKnown=complete;priorDifference=difference;priorAccounted=accounted;return result;
+ });
+}
+async function loadBudgetReconciliation(month=null,detail=null){
+ if(month!==null&&(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||!realDate(month+"-01")))throw Error("Choose a valid month.");
+ const db=await getBlockReader();if(!db)throw Error("Open a budget first.");
+ const query=(sql,args=[])=>{const st=db.prepare(sql),out=[];try{if(args.length)st.bind(args);while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
+ const ledgerWhere="a.on_budget=1 AND COALESCE(a.deleted,0)=0 AND COALESCE(t.deleted,0)=0";
+ const txnSelect="SELECT t.entity_id AS id,t.txn_date AS date,a.name AS account,COALESCE(p.name,'') AS payee,COALESCE(c.name,t.category_id,'Unassigned') AS category,CAST(ROUND(t.amount_milliunits*100) AS INTEGER) cents";
+ const txnFrom=" FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=t.category_id";
+ try{
+  if(month===null){
+   const summaries=query("SELECT * FROM mfp_monthly_summary ORDER BY month"),ledger=query("SELECT date(t.txn_date,'start of month') month,SUM(CAST(ROUND(t.amount_milliunits*100) AS INTEGER)) cents FROM transactions t JOIN accounts a ON a.entity_id=t.account_id WHERE "+ledgerWhere+" GROUP BY 1 ORDER BY 1"),categories=query("SELECT month,SUM(ending) cents FROM mfp_monthly_balances GROUP BY month"),fresh=query("SELECT * FROM mfp_budget_summary ORDER BY month"),lines=query("SELECT month,SUM(cents) cents FROM mfp_budget_lines GROUP BY month"),invalid=query("SELECT l.month,SUM(l.cents) cents,COUNT(DISTINCT l.transaction_id) count FROM mfp_budget_lines l WHERE "+invalidBudgetLineCondition()+" GROUP BY l.month");
+   return {history:buildReconciliationHistory(summaries,ledger,categories,fresh,lines,invalid),undated:ledger.filter(x=>!x.month).reduce((n,x)=>n+Number(x.cents||0),0),revision};
+  }
+  const m=month+"-01";
+  if(detail?.kind==="account")return {rows:query(txnSelect+txnFrom+" WHERE "+ledgerWhere+" AND t.account_id=? AND date(t.txn_date)<date(?,'+1 month') ORDER BY t.txn_date DESC,t.entity_id",[String(detail.id),m]),revision};
+  if(detail?.kind==="category"||detail?.kind==="deferred"||detail?.kind==="income"||detail?.kind==="invalid"){
+   let where="l.month=?",args=[m];
+   if(detail.kind==="category"){where+=" AND l.category_id=?";args.push(String(detail.id));}
+   if(detail.kind==="deferred")where+=" AND l.category_id='Category/__DeferredIncome__'";
+   if(detail.kind==="income"){where="((l.month=? AND l.category_id='Category/__ImmediateIncome__') OR (l.month=date(?,'-1 month') AND l.category_id='Category/__DeferredIncome__'))";args=[m,m];}
+   if(detail.kind==="invalid")where+=" AND "+invalidBudgetLineCondition();
+   return {rows:query("SELECT l.transaction_id id,t.txn_date date,a.name account,COALESCE(p.name,'') payee,COALESCE(c.name,l.category_id,'Unassigned') category,l.cents cents FROM mfp_budget_lines l JOIN transactions t ON t.entity_id=l.transaction_id JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=l.category_id WHERE "+where+" ORDER BY t.txn_date,t.entity_id",args),revision};
+  }
+  const accounts=query("SELECT a.entity_id id,a.name name,COALESCE(SUM(CAST(ROUND(t.amount_milliunits*100) AS INTEGER)),0) cents, SUM(CASE WHEN date(t.txn_date)>=date(?) AND CAST(ROUND(t.amount_milliunits*100) AS INTEGER)<>0 THEN 1 ELSE 0 END) activityCount FROM accounts a LEFT JOIN transactions t ON t.account_id=a.entity_id AND COALESCE(t.deleted,0)=0 AND date(t.txn_date)<date(?,'+1 month') WHERE a.on_budget=1 AND COALESCE(a.deleted,0)=0 GROUP BY a.entity_id,a.name ORDER BY a.name COLLATE NOCASE",[m,m]);
+  const categories=query("SELECT b.category_id id,COALESCE(c.name,b.category_id) name,COALESCE(c.group_id,b.group_id) groupId,COALESCE(g.name,'Other categories') groupName,COALESCE(g.hidden,0) groupHidden,b.beginning,b.budgeted,b.activity,b.ending cents,b.handling,COALESCE(c.hidden,0) hidden,CASE WHEN c.entity_id IS NULL OR COALESCE(c.deleted,0)<>0 THEN 1 ELSE 0 END deleted FROM mfp_monthly_balances b LEFT JOIN categories c ON c.entity_id=b.category_id LEFT JOIN category_groups g ON g.entity_id=COALESCE(c.group_id,b.group_id) LEFT JOIN mfp_category_order go ON go.entity_id=g.entity_id LEFT JOIN mfp_category_order co ON co.entity_id=c.entity_id WHERE b.month=? ORDER BY COALESCE(go.position,2147483647),g.name COLLATE NOCASE,COALESCE(co.position,2147483647),c.name COLLATE NOCASE",[m]);
+  const invalid=query("SELECT l.transaction_id id,t.txn_date date,a.name account,COALESCE(p.name,'') payee,COALESCE(c.name,l.category_id,'Unassigned') category,l.cents cents FROM mfp_budget_lines l JOIN transactions t ON t.entity_id=l.transaction_id JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=l.category_id WHERE l.month=? AND "+invalidBudgetLineCondition()+" ORDER BY t.txn_date,t.entity_id",[m]);
+  const candidates=query(txnSelect+txnFrom+" WHERE "+ledgerWhere+" AND date(t.txn_date,'start of month')=? AND (COALESCE(t.target_account_id,'')<>'' OR EXISTS(SELECT 1 FROM transaction_splits sp WHERE sp.parent_transaction_id=t.entity_id)) ORDER BY t.txn_date,t.entity_id",[m]);
+  const summary=query("SELECT * FROM mfp_monthly_summary WHERE month=?",[m])[0]||null;
+  return {accounts,categories,invalid,candidates,summary,revision};
  }finally{db.close();}
 }
 async function loadBudgetWindow(months){
@@ -1319,7 +1384,7 @@ function maintainAccount(id,values,baseline){
  const old=id==null?null:accountRecord(id),onBudget=!!values.onBudget,closed=!!values.closed,note=String(values.note??"");
  if(id!=null&&!old)throw Error("Account not found.");
  if(!old&&closed)throw Error("Create the account before closing it.");
- if(old&&closed&&!old.closed&&Number(old.balance)!==0)throw Error("An account can only be closed when its balance is exactly zero.");
+ if(old&&closed&&!old.closed&&accountBalanceCents(old.balance)!==0)throw Error("An account can only be closed when its balance is exactly zero.");
  if(old&&(!!old.on_budget!==onBudget||String(old.account_type||"other").toLowerCase()!==type)&&accountHasHistory(id))throw Error("Account type and budget status cannot change when transaction history exists.");
  const noteCol=nr("PRAGMA table_info(accounts)").find(c=>["note","notes","memo"].includes(c.name)).name;
  return commitWorkingCopy(db=>{
@@ -1540,6 +1605,10 @@ async function readImportPreviewData(){
  const payees=nr("SELECT name FROM payees WHERE COALESCE(deleted,0)=0 ORDER BY rowid");
  return {...data,tx,payeeHistory,payees};
 }
+function importHistoryLabel(rows,config){
+ const sources=new Set(rows.map(r=>{const type=String(r.sourceType||"");if(!type)return "Empower";if(type.startsWith("ofx:"))return "QFX/OFX";if(type.startsWith("csv:")){const id=type.split(":")[1],format=(config.customFormats||[]).find(f=>String(f.id)===id),name=String(format?.name||"").trim();return name?"CSV ("+name+")":"Custom CSV";}return "Transaction";}));
+ return (sources.size===1?[...sources][0]:"Mixed-source")+" import: "+rows.length+" transaction"+(rows.length===1?"":"s");
+}
 function commitEmpowerImport(raw,selection,baseline,draftId=null){
  if(!native||baseline?.revision!==revision)throw conflict();
  if(draftId!==null&&(typeof draftId!=="string"||!/^[0-9a-f-]{36}$/i.test(draftId)))throw Error("Invalid import draft ID.");
@@ -1591,7 +1660,7 @@ function commitEmpowerImport(raw,selection,baseline,draftId=null){
     if(!a||!b||a.transfer_transaction_id!==b.entity_id||b.transfer_transaction_id!==a.entity_id||a.target_account_id!==b.account_id||b.target_account_id!==a.account_id||Math.round((Number(a.amount_milliunits)+Number(b.amount_milliunits))*100)!==0)throw Error("Imported transfer verification failed.");
    }
    if(draftId)nx("INSERT INTO mfp_s6_settings(key,value) VALUES('empower-last-completed-draft',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[draftId]);
-  },"Empower import: "+selected.length+" transactions",null,null,false,{kind:"transaction",baseline});
+  },importHistoryLabel(selected,data.config),null,null,false,{kind:"transaction",baseline});
   return {...out,imported:selected.length,createdCounterparts:selected.filter(r=>r.createTransferCounterpart).length,linkedExisting:selected.filter(r=>r.existingTransferId).length,pendingTransfers:selected.filter(r=>r.pendingTransferLabel).length,needsTransferCategory:selected.filter(r=>r.transferTargetId&&(r.importReviewNote||r.counterpartReviewNote)).length};
  });
 }
@@ -1637,7 +1706,7 @@ async function prepareBudgetFile(bytes){
   try{candidate?.close();}finally{({native,adapter,revision,auditTables,invalidActivityCache}=saved);for(const path of [check,stage])if(pool.getFileNames().includes(path))pool.unlink(path);}
  }
 }
-const operations={loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+const operations={loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,simulatedExternalBytes,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);

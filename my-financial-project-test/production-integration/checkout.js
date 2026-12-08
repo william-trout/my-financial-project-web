@@ -1,5 +1,5 @@
 /* Only handle + recovery journal are stored in IndexedDB. Financial data stays in OPFS. */
-const DB="mfp-test-integration-checkout-v1",STORE="journal",KEY="session";
+const DB="mfp-onedrive-test-checkout-v1",STORE="journal",KEY="session";
 let dbPromise;
 function database(){return dbPromise??=new Promise((resolve,reject)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>r.result.createObjectStore(STORE);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 export async function store(value,read=false,key=KEY){const db=await database();return new Promise((resolve,reject)=>{const t=db.transaction(STORE,read?"readonly":"readwrite"),s=t.objectStore(STORE),r=read?s.get(key):value==null?s.delete(key):s.put(value,key);let result;r.onsuccess=()=>result=r.result;t.oncomplete=()=>resolve(result??null);t.onabort=t.onerror=()=>reject(t.error||r.error||Error("Checkout recovery journal failed."));});}
@@ -10,31 +10,33 @@ export function pendingDisposition(record,external){
  if(matches(record.baseline,external))return "baseline";
  return "conflict";
 }
-async function snapshot(handle){try{const f=await handle.getFile(),bytes=new Uint8Array(await f.arrayBuffer());return {bytes,fingerprint:await fingerprint(bytes)};}catch(e){if(e.name==="NotFoundError")throw Object.assign(Error("External database file cannot be located. Your OPFS working copy is safe. Reconnect the original or use Recover to new file."),{code:"MFP_EXTERNAL_MISSING"});throw e;}}
+export const isCloud=handle=>handle?.mode==="onedrive";
+export async function sameSource(a,b){if(isCloud(a)||isCloud(b))return isCloud(a)&&isCloud(b)&&a.driveId===b.driveId&&a.id===b.id;return a.isSameEntry(b);}
+export async function snapshot(handle){try{if(isCloud(handle)){const r=await window.MFPOneDrive.readDatabase(handle);return {...r,fingerprint:await fingerprint(r.bytes)};}const f=await handle.getFile(),bytes=new Uint8Array(await f.arrayBuffer());return {bytes,fingerprint:await fingerprint(bytes)};}catch(e){if(e.name==="NotFoundError")throw Object.assign(Error("External database file cannot be located. Your OPFS working copy is safe. Reconnect the original or use Recover to new file."),{code:"MFP_EXTERNAL_MISSING"});throw e;}}
 const conflictMessage="Check-in blocked: the external database has changed since checkout. Neither database was overwritten. Your changes are safe in OPFS; the external file retains its changes. Export your working copy separately to preserve both versions.";
 const externalConflict=()=>Object.assign(Error(conflictMessage),{code:"MFP_EXTERNAL_CONFLICT"});
 async function testBackup(id,create=false){
  if(!/^[0-9a-f-]{36}$/i.test(id))throw Error("Invalid checkout identity.");
  const root=await navigator.storage.getDirectory();
- return root.getFileHandle("mfp-test-conflict-backup-"+id+".sqlite",{create});
+ return root.getFileHandle("mfp-onedrive-test-conflict-backup-"+id+".sqlite",{create});
 }
 async function deleteTestBackup(id){
  const root=await navigator.storage.getDirectory();
- try{await root.removeEntry("mfp-test-conflict-backup-"+id+".sqlite");}catch(e){if(e.name!=="NotFoundError")throw e;}
+ try{await root.removeEntry("mfp-onedrive-test-conflict-backup-"+id+".sqlite");}catch(e){if(e.name!=="NotFoundError")throw e;}
 }
 async function replaceExternal(handle,bytes,expected){
  if(!matches((await snapshot(handle)).fingerprint,expected))throw externalConflict();
  let stream=await handle.createWritable({keepExistingData:false,mode:"exclusive"});
  try{await stream.write(bytes);if(!matches((await snapshot(handle)).fingerprint,expected))throw externalConflict();await stream.close();stream=null;}finally{if(stream)try{await stream.abort();}catch{}}
 }
-async function permission(handle,request=false){const opts={mode:"readwrite"};if(await handle.queryPermission(opts)==="granted")return true;return request&&await handle.requestPermission(opts)==="granted";}
-const permissionRequired=()=>Object.assign(Error("External file access required — allow read/write access to resume automatic saving."),{code:"MFP_EXTERNAL_PERMISSION"});
+async function permission(handle){return await handle.queryPermission({mode:"readwrite"})==="granted";}
+const permissionRequired=()=>Object.assign(Error("External file access required — use Check In Now. Your OPFS changes are retained."),{code:"MFP_EXTERNAL_PERMISSION"});
 export class LocalCheckout{
  constructor(rpc,log,background){this.rpc=rpc;this.log=log;this.background=background;this.record=null;this.identity={connected:false};this.available=typeof window.showOpenFilePicker==="function";}
  async load(){this.record=await store(null,true);this.identity=await this.rpc("checkoutIdentity");if(this.record&&!this.identity.connected&&this.record.phase==="releasing"){await store(null);this.record=null;}return this.status();}
  status(currentRevision){
   const r=this.record,i=this.identity,valid=!!(i.connected&&r&&r.id===i.id);
-  return {available:this.available,connected:i.connected,bound:valid,name:r?.name??"",pending:!!r?.pending,recovery:!!r?.recovery,recoveryName:r?.recovery?.name??"",simulation:!!r?.simulation,conflict:!!r?.conflict,phase:r?.phase??"",hasJournal:!!r,clean:valid&&!r.pending&&!r.simulation&&!r.conflict&&r.lastCheckedRevision!=null&&r.lastCheckedRevision===(currentRevision??i.revision)};
+  return {available:this.available||!!window.MFPOneDrive,source:isCloud(r?.handle)?"OneDrive":"Local File",connected:i.connected,bound:valid,name:r?.name??"",pending:!!r?.pending,recovery:!!r?.recovery,recoveryName:r?.recovery?.name??"",simulation:!!r?.simulation,conflict:!!r?.conflict,phase:r?.phase??"",hasJournal:!!r,clean:valid&&!r.pending&&!r.simulation&&!r.conflict&&r.lastCheckedRevision!=null&&r.lastCheckedRevision===(currentRevision??i.revision)};
  }
  async save(record){await store(record);this.record=record;}
  // Start picker directly in a user click; no prior asynchronous storage work.
@@ -45,8 +47,8 @@ export class LocalCheckout{
   this.log("Selected external budget file: "+handle.name);
   await this.rpc("validateCheckoutFile",source.bytes);
   this.log("Validated schema 6 and database marker.");
-  if(!confirmed&&!window.confirm("Open this budget?\n\n"+handle.name+"\n\nAutomatic saving will write to this selected file. Keep a backup of your original database."))return null;
-  const record={id,name:handle.name,handle,baseline:source.fingerprint,lastCheckedRevision:null,pending:null,phase:"checking-out"};
+  if(!confirmed&&!window.confirm("Open this budget?\n\n"+handle.name+"\n\nEdits are saved to the local working database. Check In Now updates this selected file; automatic check-in runs only when permission is already available. Keep a backup of your original database."))return null;
+  const record={id,name:handle.name,handle,etag:source.etag??null,baseline:source.fingerprint,lastCheckedRevision:null,pending:null,phase:"checking-out"};
   // Persist before importing. If interrupted, never silently attach a different file.
   await this.save(record);this.log("Checkout source SHA-256 "+source.fingerprint.hash.slice(0,16)+"… · "+source.fingerprint.size+" bytes");
   try{
@@ -59,26 +61,26 @@ export class LocalCheckout{
    throw e;
   }
  }
- async permissionState(){return this.record?.handle?await this.record.handle.queryPermission({mode:"readwrite"}):"unbound";}
- async authorize(){const r=this.record;if(!r?.handle)throw Error("No external file handle is stored.");if(await r.handle.requestPermission({mode:"readwrite"})!=="granted")throw permissionRequired();return true;}
+ async permissionState(){return isCloud(this.record?.handle)?(await window.MFPOneDrive.writable()?"granted":"prompt"):this.record?.handle?await this.record.handle.queryPermission({mode:"readwrite"}):"unbound";}
+ async authorize(){const r=this.record;if(!r?.handle)throw Error("No external file handle is stored.");if(isCloud(r.handle)){if(!await window.MFPOneDrive.connectDatabase("storage"))throw permissionRequired();return true;}if(await r.handle.requestPermission({mode:"readwrite"})!=="granted")throw permissionRequired();return true;}
  async reconnect(handle){
   const r=this.record;if(!r?.handle)throw Error("No checkout journal.");
-  if(!await r.handle.isSameEntry(handle))throw Error("Select the exact same external test file. The selected file is different.");
+  if(!await sameSource(r.handle,handle))throw Error("Select the exact same external test file. The selected file is different.");
   await this.save({...r,handle});this.log("Reconnected to original checkout file.");
  }
  async reconcile(){
   const r=this.record;if(!r||!this.identity.connected||this.identity.id!==r.id)throw Error("Checkout journal and working copy do not match. Export the working copy for recovery.");
-  const external={fingerprint:this.background?await this.background.externalFingerprint(r.handle):(await snapshot(r.handle)).fingerprint},disposition=pendingDisposition(r,external.fingerprint);
+  const cloud=isCloud(r.handle),external=cloud?await snapshot(r.handle):{fingerprint:this.background?await this.background.externalFingerprint(r.handle):(await snapshot(r.handle)).fingerprint};let disposition=pendingDisposition(r,external.fingerprint);if(cloud&&disposition==="baseline"&&r.etag!==external.etag)disposition="conflict";
   if(disposition==="conflict"){if(!r.conflict)await this.save({...r,conflict:true});throw externalConflict();}
   if(r.simulation)throw Error("A conflict test is awaiting restoration. Use Restore test file before check-in.");
   if(disposition==="completed"){
-   await this.save({...r,baseline:r.pending.fingerprint,lastCheckedRevision:r.pending.revision,pending:null,phase:"active",conflict:false});
+   await this.save({...r,baseline:r.pending.fingerprint,etag:external.etag??r.etag,lastCheckedRevision:r.pending.revision,pending:null,phase:"active",conflict:false});
    this.log("Recovered previously completed check-in by matching its SHA-256.");
   }else if(r.conflict)await this.save({...r,conflict:false});
   return external.fingerprint;
  }
  async checkIn(){
-  if(!this.record?.handle||!await permission(this.record.handle))throw permissionRequired();
+  if(isCloud(this.record?.handle))return this.checkInCloud();if(!this.record?.handle||!await permission(this.record.handle))throw permissionRequired();
   this.identity=await this.rpc("checkoutIdentity");
   await this.reconcile();
   let r=this.record;
@@ -105,6 +107,15 @@ export class LocalCheckout{
    throw e;
   }finally{if(prepared)try{await this.background.discard(prepared.token);}catch{}}
  }
+ async checkInCloud(){
+  if(!await window.MFPOneDrive.writable())throw permissionRequired();
+  this.identity=await this.rpc("checkoutIdentity");await this.reconcile();let r=this.record;
+  if(r.recovery)throw Error("Complete recovery before saving.");
+  if(r.lastCheckedRevision===this.identity.revision&&!r.pending)return;
+  const result=await this.rpc("checkoutSnapshot",r.id),finger=await fingerprint(result.bytes);
+  r={...r,pending:{fingerprint:finger,revision:result.revision},phase:"writing"};await this.save(r);
+  try{await window.MFPOneDrive.writeDatabase(r.handle,result.bytes,r.etag);const external=await snapshot(r.handle);if(!matches(external.fingerprint,finger))throw Error("OneDrive read-back verification failed. Local changes retained.");await this.save({...r,etag:external.etag,baseline:finger,lastCheckedRevision:result.revision,pending:null,phase:"active",conflict:false});this.log("OneDrive check-in verified by SHA-256.");}catch(e){if(e.code==="MFP_EXTERNAL_CONFLICT")await this.save({...this.record,conflict:true});throw e;}
+ }
  async prepareRecovery(){
   const r=this.record;this.identity=await this.rpc("checkoutIdentity");
   if(!r||!this.identity.connected||r.id!==this.identity.id)throw Error("Checkout identity mismatch. Export working copy for separate recovery.");
@@ -125,7 +136,7 @@ export class LocalCheckout{
   if(!window.confirm("Use this verified file as the new external database?\n\n"+handle.name+"\n\nThe former external file, if it still exists, will not be modified. Any simulated external changes belong to the old file. Your working database and undo history are retained. No merge is performed."))return false;
   // Retain the previous association and any simulation backup reference; no old file is written or removed.
   await store({...r,archivedAt:new Date().toISOString()},false,"archived-"+r.id+"-"+crypto.randomUUID());
-  await this.save({...r,name:handle.name,handle,baseline:selected.fingerprint,lastCheckedRevision:q.revision,pending:null,simulation:null,conflict:false,recovery:null,phase:"active"});
+  await this.save({...r,name:handle.name,handle,etag:selected.etag??null,baseline:selected.fingerprint,lastCheckedRevision:q.revision,pending:null,simulation:null,conflict:false,recovery:null,phase:"active"});
   this.log("Recovery file verified by SHA-256 and attached · "+handle.name+" · "+selected.fingerprint.size+" bytes. Old file untouched; working database retained.");
   return true;
  }
