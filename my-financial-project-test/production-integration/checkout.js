@@ -33,7 +33,7 @@ async function permission(handle){return await handle.queryPermission({mode:"rea
 const permissionRequired=()=>Object.assign(Error("External file access required — use Check In Now. Your OPFS changes are retained."),{code:"MFP_EXTERNAL_PERMISSION"});
 export class LocalCheckout{
  constructor(rpc,log,background){this.rpc=rpc;this.log=log;this.background=background;this.record=null;this.identity={connected:false};this.available=typeof window.showOpenFilePicker==="function";}
- async load(){this.record=await store(null,true);this.identity=await this.rpc("checkoutIdentity");if(this.record&&!this.identity.connected&&this.record.phase==="releasing"){await store(null);this.record=null;}return this.status();}
+ async load(){this.record=await store(null,true);this.identity=await this.rpc("checkoutIdentity");if(this.record?.phase==="switching"){const r=this.record;if(this.identity.id===r.next?.id)await this.save({...r.next,lastCheckedRevision:this.identity.revision,phase:"active"});else if(this.identity.id===r.id)await this.save(r.previous);else throw Error("Interrupted budget switch requires recovery; working database retained.");}if(this.record&&!this.identity.connected&&this.record.phase==="releasing"){await store(null);this.record=null;}return this.status();}
  status(currentRevision){
   const r=this.record,i=this.identity,valid=!!(i.connected&&r&&r.id===i.id);
   return {available:this.available||!!window.MFPOneDrive,restoreHold:!!r?.restoreHold,source:isCloud(r?.handle)?"OneDrive":"Local File",connected:i.connected,bound:valid,name:r?.name??"",pending:!!r?.pending,recovery:!!r?.recovery,recoveryName:r?.recovery?.name??"",simulation:!!r?.simulation,conflict:!!r?.conflict,phase:r?.phase??"",hasJournal:!!r,clean:valid&&!r.pending&&!r.simulation&&!r.conflict&&r.lastCheckedRevision!=null&&r.lastCheckedRevision===(currentRevision??i.revision)};
@@ -54,7 +54,7 @@ export class LocalCheckout{
   try{
    const result=await this.rpc("checkoutImport",source.bytes,id);
    this.identity=await this.rpc("checkoutIdentity");if(this.identity.id!==id)throw Error("Checkout identity verification failed.");
-   await this.save({...record,phase:"active"});return result;
+   await this.save({...record,phase:"active",lastCheckedRevision:this.identity.revision});return result;
   }catch(e){
    // Keep the journal and any installed copy, even if recovery is necessary.
    try{this.identity=await this.rpc("checkoutIdentity");}catch{}
@@ -115,6 +115,23 @@ export class LocalCheckout{
   const result=await this.rpc("checkoutSnapshot",r.id),finger=await fingerprint(result.bytes);
   r={...r,pending:{fingerprint:finger,revision:result.revision},phase:"writing"};await this.save(r);
   try{await window.MFPOneDrive.writeDatabase(r.handle,result.bytes,r.etag);const external=await snapshot(r.handle);if(!matches(external.fingerprint,finger))throw Error("OneDrive read-back verification failed. Local changes retained.");await this.save({...r,etag:external.etag,baseline:finger,lastCheckedRevision:result.revision,pending:null,phase:"active",conflict:false});this.log("OneDrive check-in verified by SHA-256.");}catch(e){if(e.code==="MFP_EXTERNAL_CONFLICT")await this.save({...this.record,conflict:true});throw e;}
+ }
+ async switchBudget(handle,source){
+  const previous=this.record;this.identity=await this.rpc("checkoutIdentity");
+  if(!previous||!this.identity.connected||this.identity.id!==previous.id)throw Error("Working copy association requires recovery.");
+  const id=crypto.randomUUID(),next={id,name:handle.name,handle,etag:source.etag??null,baseline:source.fingerprint,lastCheckedRevision:null,pending:null,phase:"active"};
+  await this.save({...previous,phase:"switching",previous,next});
+  try{
+   const out=await this.rpc("restoreCheckout",source.bytes,previous.id,this.identity.revision,id);
+   this.identity=await this.rpc("checkoutIdentity");
+   if(out.id!==id||this.identity.id!==id)throw Error("New checkout identity could not be verified.");
+   await this.save({...next,lastCheckedRevision:this.identity.revision});
+   this.log("Switched budget to "+handle.name+"; previous external file untouched.");
+   return out;
+  }catch(e){
+   try{this.identity=await this.rpc("checkoutIdentity");if(this.identity.id===previous.id)await this.save(previous);else if(this.identity.id===id)await this.save({...next,lastCheckedRevision:this.identity.revision});}catch(recoveryError){this.log("Switch journal retained: "+recoveryError.message);}
+   throw e;
+  }
  }
  async prepareRecovery(){
   const r=this.record;this.identity=await this.rpc("checkoutIdentity");

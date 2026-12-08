@@ -1533,8 +1533,8 @@ async function recoverRestore(){
  await pool.importDb(PATH,old);openDb();requireCheckoutTest(native);
  pool.unlink(RESTORE_ROLLBACK);
 }
-async function restoreCheckout(bytes,id,expectedRevision){
- assertCheckout(id,expectedRevision);await validateCheckoutFile(bytes);
+async function restoreCheckout(bytes,id,expectedRevision,newId=id){
+ assertCheckout(id,expectedRevision);if(typeof newId!=="string"||!/^[0-9a-f-]{36}$/i.test(newId))throw Error("Invalid new checkout identity.");await validateCheckoutFile(bytes);
  if(pool.getFileNames().includes(RESTORE_ROLLBACK))throw Error("Previous restore recovery is pending; reopen the application.");
  if(pool.getFileNames().includes(RESTORE_STAGE))pool.unlink(RESTORE_STAGE);
  // The original remains open until a complete, validated rollback image exists.
@@ -1546,9 +1546,9 @@ async function restoreCheckout(bytes,id,expectedRevision){
  try{
   progress("Replace local working database");closeDb();pool.unlink(PATH);
   await pool.importDb(PATH,new Uint8Array(bytes));openDb();
-  const fresh=crypto.randomUUID();tx(()=>{nx("INSERT INTO mfp_s6_settings(key,value) VALUES('local-checkout-session',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[id]);nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[fresh]);});revision=fresh;readerImages.set(adapter,occToken(revision));
+  const fresh=crypto.randomUUID();tx(()=>{nx("INSERT INTO mfp_s6_settings(key,value) VALUES('local-checkout-session',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[newId]);nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[fresh]);});revision=fresh;readerImages.set(adapter,occToken(revision));
   progress("Verify restored working database");const v=verifyBudget(),links=verifyTransactionLinks();if([...Object.values(v.checks),...Object.values(links)].some(n=>n!==0))throw Error("Restored budget failed integrity checks.");
-  assertCheckout(id,fresh);pool.unlink(RESTORE_ROLLBACK);return {revision:fresh,id};
+  assertCheckout(newId,fresh);pool.unlink(RESTORE_ROLLBACK);return {revision:fresh,id:newId};
  }catch(e){try{await recoverRestore();}catch(r){closeDb();throw Error("Restore failed; rollback copy retained in OPFS. Reopen to recover: "+r.message);}throw Error("Restore failed; previous working database recovered: "+e.message);}
 }
 async function checkoutRelease(id,expectedRevision){
