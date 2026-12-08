@@ -4,7 +4,11 @@
 const GRAPH="https://graph.microsoft.com/v1.0",AUTH="https://login.microsoftonline.com/consumers/oauth2/v2.0",SCOPE="https://graph.microsoft.com/Files.Read";
 const CLIENT="mfp-onedrive-client-id",LAST="mfp-onedrive-last-folder",PENDING="mfp-onedrive-pkce";
 const redirect=location.origin+location.pathname;
-let token="",expires=0,authError="",returned=false,writeAuthorized=false,returnPurpose="import";
+let token="",expires=0,authError="",returned=false,writeAuthorized=false,returnPurpose="import",resumePurpose="";
+const SESSION=PENDING+"-session";
+function forgetToken(){token="";expires=0;writeAuthorized=false;try{sessionStorage.removeItem(SESSION);}catch{}}
+function rememberToken(){try{sessionStorage.setItem(SESSION,JSON.stringify({token,expires,writeAuthorized,id:localStorage.getItem(CLIENT)}));}catch{}}
+try{const cached=JSON.parse(sessionStorage.getItem(SESSION)||"null");if(cached&&cached.id===localStorage.getItem(CLIENT)&&cached.expires>Date.now()+30000){({token,expires,writeAuthorized}=cached);}else forgetToken();}catch{forgetToken();}
 const b64=bytes=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 const random=()=>b64(crypto.getRandomValues(new Uint8Array(32)));
 const validClient=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -16,7 +20,7 @@ async function signIn(id,purpose="import"){
  localStorage.setItem(CLIENT,id);
  sessionStorage.setItem(PENDING,JSON.stringify({id,verifier,state,redirect,scope,purpose,created:Date.now()}));
  const url=new URL(AUTH+"/authorize");
- url.search=new URLSearchParams({client_id:id,response_type:"code",redirect_uri:redirect,response_mode:"query",scope,state,code_challenge:challenge,code_challenge_method:"S256",prompt:"select_account"}).toString();
+ url.search=new URLSearchParams({client_id:id,response_type:"code",redirect_uri:redirect,response_mode:"query",scope,state,code_challenge:challenge,code_challenge_method:"S256"}).toString();
  location.assign(url.href);
 }
 async function finishSignIn(){
@@ -26,7 +30,7 @@ async function finishSignIn(){
  if(!pending)return;
  sessionStorage.removeItem(PENDING);
  // Remove the code before loading other app components or external requests.
- history.replaceState({screen:"Settings"},"",redirect+"?v=20261207-392#Settings");
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261207-393#Settings");
  returned=true;returnPurpose=pending.purpose||"import";
  try{
   if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
@@ -34,17 +38,18 @@ async function finishSignIn(){
   const result=await fetch(AUTH+"/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({client_id:pending.id,grant_type:"authorization_code",code:p.get("code"),redirect_uri:redirect,code_verifier:pending.verifier,scope:pending.scope||SCOPE}),cache:"no-store",credentials:"omit"});
   const data=await result.json();
   if(!result.ok||!data.access_token)throw Error("Microsoft sign-in failed: "+(data.error_description||data.error||result.status));
-  token=data.access_token;expires=Date.now()+Number(data.expires_in||3600)*1000;writeAuthorized=/(?:^|\s)(?:https:\/\/graph.microsoft.com\/)?Files.ReadWrite(?:\s|$)/i.test(data.scope||pending.scope||"");
- }catch(e){authError=e.message;}
+  token=data.access_token;expires=Date.now()+Number(data.expires_in||3600)*1000;writeAuthorized=/(?:^|\s)(?:https:\/\/graph.microsoft.com\/)?Files.ReadWrite(?:\s|$)/i.test(data.scope||pending.scope||"");rememberToken();resumePurpose=pending.purpose||"import";
+ }catch(e){forgetToken();authError=e.message;}
 }
 const ready=finishSignIn();
+async function takeResume(){await ready;const result={purpose:resumePurpose==="import"?"":resumePurpose,error:returned?authError:""};resumePurpose="";returned=false;return result;}
 async function graph(path,signal){
  if(!connected())throw Error("OneDrive sign-in expired. Close this window and sign in again.");
  const url=new URL(path.startsWith("https://")?path:GRAPH+path);
  if(url.origin!=="https://graph.microsoft.com"||!url.pathname.startsWith("/v1.0/"))throw Error("Unexpected Microsoft Graph URL.");
  for(let attempt=0;attempt<3;attempt++){
   const r=await fetch(url.href,{headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit",signal});
-  if(r.status===401){token="";throw Error("OneDrive session expired. Close this window and sign in again.");}
+  if(r.status===401){forgetToken();throw Error("OneDrive session expired. Close this window and sign in again.");}
   if((r.status===429||r.status===503)&&attempt<2){await new Promise(resolve=>setTimeout(resolve,Math.min(30,Math.max(1,Number(r.headers.get("Retry-After"))||2))*1000));continue;}
   if(!r.ok){const e=Error("OneDrive request failed ("+r.status+").");e.status=r.status;throw e;}
   return r.json();
@@ -326,7 +331,7 @@ async function browse(onSelected){
   const controls=node("div");if(stack.length>1)controls.append(btn("↑ Parent folder",guard(async()=>{stack.pop();await showFolder();})));
   controls.append(btn("Scan this folder for YNAB4 budgets",guard(()=>scan(current))));
   const last=lastFolder();if(stack.length===1&&last?.id&&last.id!=="root")controls.append(btn("Last scanned folder",guard(async()=>{try{stack=[stack[0],last];await showFolder();}catch(e){stack=[stack[0]];await showFolder();throw e;}})));
-  controls.append(btn("Disconnect",()=>{token="";expires=0;close();}));controls.append(btn("Change application ID",()=>{token="";expires=0;localStorage.removeItem(CLIENT);authError="";status.textContent="";config();}));
+  controls.append(btn("Disconnect",()=>{forgetToken();close();}));controls.append(btn("Change application ID",()=>{forgetToken();localStorage.removeItem(CLIENT);authError="";status.textContent="";config();}));
   body.append(controls);
   const list=node("div");for(const f of items.filter(x=>x.folder&&!x.remoteItem).sort((a,b)=>a.name.localeCompare(b.name))){
    const b=btn("📁 "+f.name,guard(async()=>{stack.push({id:f.id,path:current.path+"/"+f.name});await showFolder();}));b.style.display="block";b.style.width="100%";b.style.textAlign="left";list.append(b);
@@ -417,14 +422,14 @@ async function chooseDatabase(onSelected){
 
 const cloudConflict=()=>Object.assign(Error("OneDrive version changed; check-in blocked. Local working copy retained."),{code:"MFP_EXTERNAL_CONFLICT"});
 const abortError=()=>new DOMException("Selection cancelled","AbortError");
-function chooseLocation(title,local,cloud){
+function chooseLocation(title,local,cloud,browser){
  return new Promise((resolve,reject)=>{const d=node("dialog"),localButton=btn("Local File",()=>select(local)),cloudButton=btn("OneDrive",()=>select(cloud));let chosen=false;
  function select(fn){if(chosen)return;chosen=true;d.close();try{resolve(fn());}catch(e){reject(e);}}
- d.style.cssText="width:min(90vw,380px);padding:16px;border:1px solid #173852;border-radius:10px";d.append(node("h3",title),localButton,cloudButton,btn("Cancel",()=>d.close()));d.onclose=()=>{d.remove();if(!chosen)reject(abortError());};document.body.append(d);d.showModal();localButton.focus();});
+ d.style.cssText="width:min(90vw,380px);padding:16px;border:1px solid #173852;border-radius:10px";d.append(node("h3",title),localButton,cloudButton);if(browser)d.append(btn("Browser Storage",()=>select(browser)));d.append(btn("Cancel",()=>d.close()));d.onclose=()=>{d.remove();if(!chosen)reject(abortError());};document.body.append(d);d.showModal();localButton.focus();});
 }
 async function writable(){await ready;return connected()&&writeAuthorized;}
-async function selectCloud({folder=false,extension=/\.(sqlite3?|db)$/i,title="Choose OneDrive file"}={}){
- if(!await connectDatabase("storage-picker"))throw abortError();
+async function selectCloud({folder=false,extension=/\.(sqlite3?|db)$/i,title="Choose OneDrive file",purpose="storage-picker"}={}){
+ if(!await connectDatabase(purpose))throw abortError();
  const drive=await graph("/me/drive?$select=id"),root=await graph("/me/drive/root?$select=id,name");if(!drive.id||!root.id)throw Error("Drive identity unavailable.");
  return new Promise((resolve,reject)=>{const d=node("dialog"),status=node("p","Loading…"),body=node("div"),stack=[{id:root.id,name:"OneDrive"}];let chosen=false,serial=0;
  d.style.cssText="width:min(94vw,640px);max-height:85dvh;overflow:auto;border:1px solid #173852;border-radius:10px;padding:12px";d.append(node("h3",title),status,body,btn("Cancel",()=>d.close()));d.onclose=()=>{d.remove();if(!chosen)reject(abortError());};document.body.append(d);d.showModal();
@@ -449,6 +454,6 @@ async function createFile(folder,name,data){
 }
 async function deleteFile(file,etag){await requireDatabaseToken();if(!etag)throw Error("Missing version for backup retention.");const r=await fetch(GRAPH+databasePath(file),{method:"DELETE",headers:{Authorization:"Bearer "+token,"If-Match":etag},credentials:"omit"});if(!r.ok&&r.status!==404)throw Error("Backup retention delete failed ("+r.status+").");}
 
-window.MFPOneDrive={browse,connected,browseLocal,clearCheckpoint,connectDatabase,chooseDatabase,readDatabase,writeDatabase,renameDatabase,chooseLocation,selectCloud,writable,createFile,folderItems,deleteFile};
+window.MFPOneDrive={browse,connected,browseLocal,clearCheckpoint,connectDatabase,chooseDatabase,readDatabase,writeDatabase,renameDatabase,chooseLocation,selectCloud,writable,createFile,folderItems,deleteFile,takeResume};
 if(returned&&returnPurpose==="import")document.addEventListener("DOMContentLoaded",()=>{ready.then(()=>{const b=document.getElementById("ynab4-browse-onedrive");if(b){const details=b.closest("details.mfp-settings-accordion");if(details)details.open=true;b.click();}});},{once:true});
 })();

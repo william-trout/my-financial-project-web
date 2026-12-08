@@ -1,8 +1,8 @@
 import {DatabaseClient} from "./client.js?v=20261207-391";
-import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261207-391";
+import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261207-393";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261205-329";
-import {backupSettings} from "./backup-settings.js?v=20261207-391";
+import {backupSettings} from "./backup-settings.js?v=20261207-393";
 
 const $=id=>document.getElementById(id);
 const client=new DatabaseClient(new URL("./worker.js?v=20261207-391&slot=checkout",import.meta.url).href);
@@ -171,10 +171,10 @@ async function switchTo(handle){
   const failure=Object.assign(Error(loadMessage),{code:e.code,cause:e});log("ERROR "+loadMessage);throw failure;
  }
 }
-function choose(recovery=false){return ()=>{
+function choose(recovery=false,cloudOnly=false){return ()=>{
  if(busy||storageBusy||sync.running||permissionBusy){loadStage("Database storage is busy. Try again when the current operation finishes.");return;}
  error="";loadMessage="";window.MFPBudgetPickerActive=true;
- let selected;try{selected=recovery?provider.pick():window.MFPOneDrive.chooseLocation("Load Budget",()=>provider.pick(),async()=>[await window.MFPOneDrive.selectCloud({title:"Load OneDrive Budget"})]);}catch(e){window.MFPBudgetPickerActive=false;report(e);alert("Could not open file picker: "+e.message);return;}
+ let selected;try{const cloud=async()=>[await window.MFPOneDrive.selectCloud({title:"Load OneDrive Budget",purpose:"budget-load"})];selected=recovery?provider.pick():cloudOnly?cloud():window.MFPOneDrive.chooseLocation("Load Budget",()=>provider.pick(),cloud);}catch(e){window.MFPBudgetPickerActive=false;report(e);alert("Could not open file picker: "+e.message);return;}
  storageTask(async()=>{
   let handle;
   try{[handle]=await selected;}catch(e){if(e.name==="AbortError"){loadStage("File selection cancelled; current budget unchanged.");return;}throw e;}
@@ -194,13 +194,16 @@ export function installPanel(){
  $("integration-open").onclick=choose();
  $("integration-attach").onclick=choose(true);
  $("integration-checkin").onclick=()=>checkInNow();
- $("integration-export").onclick=action(()=>window.MFPOneDrive.chooseLocation("Export Budget (Unencrypted)",()=>processing("Exporting local database…",()=>exclusive(async()=>download(await rpc("exportCopy"),"MFP-integration-working-"+crypto.randomUUID().slice(0,8)+".sqlite"))),async()=>{const folder=await window.MFPOneDrive.selectCloud({folder:true,title:"Export to OneDrive folder"});return processing("Exporting database to OneDrive…",async()=>{const bytes=await exclusive(()=>rpc("exportCopy"));const name=(provider.record?.name||"Budget.sqlite").replace(/\.(sqlite3?|db)$/i,"")+"-export-"+crypto.randomUUID().slice(0,8)+".sqlite";await window.MFPOneDrive.createFile(folder,name,bytes);alert("Verified export created: "+name);});}));
+ const exportCloud=async()=>{const folder=await window.MFPOneDrive.selectCloud({folder:true,title:"Export to OneDrive folder",purpose:"budget-export"});return processing("Exporting database to OneDrive…",async()=>{const bytes=await exclusive(()=>rpc("exportCopy"));const name=(provider.record?.name||"Budget.sqlite").replace(/\.(sqlite3?|db)$/i,"")+"-export-"+crypto.randomUUID().slice(0,8)+".sqlite";await window.MFPOneDrive.createFile(folder,name,bytes);alert("Verified export created: "+name);});};
+ $("integration-export").onclick=action(()=>window.MFPOneDrive.chooseLocation("Export Budget (Unencrypted)",()=>processing("Exporting local database…",()=>exclusive(async()=>download(await rpc("exportCopy"),"MFP-integration-working-"+crypto.randomUUID().slice(0,8)+".sqlite"))),exportCloud));
+ section._resumeOneDrive=purpose=>{if(purpose==="budget-load")return choose(false,true)();if(purpose==="budget-export")return action(exportCloud)();if(purpose==="storage")return checkInNow();return backups.resume(purpose);};
  $("integration-recover").onclick=action(()=>storageTask(()=>exclusive(async()=>{const out=await provider.prepareRecovery();sync.setEnabled(false);download(out.bytes,out.name);},{guard:true})));
  $("integration-clear").onclick=action(()=>storageTask(()=>exclusive(()=>provider.clearFailedJournal(),{guard:true})));
  $("integration-verify").onclick=action(()=>exclusive(async()=>{const v=await rpc("verifyBudget"),links=await rpc("verifyTransactionLinks");log("Verification "+JSON.stringify({checks:v.checks,links}));alert(Object.values(v.checks).concat(Object.values(links)).every(x=>x===0)?"Database verification passed.":"Database verification failed. See diagnostics.");},{guard:true}));
  $("integration-copy-log").onclick=action(()=>navigator.clipboard.writeText("MFP integration v385\n"+logs.join("\n")));
  render();
 }
+window.addEventListener("mfp-resume-onedrive",async e=>{await initializeStorage();installPanel();await $("mfp-database-storage")?._resumeOneDrive?.(e.detail.purpose);});
 const reads=["loadBudgetReconciliation","loadReconciliation","prepareBudgetFile","readImportConfiguration","readImportPreviewData","loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];
 export const api=Object.freeze({
  initializeStorage,
