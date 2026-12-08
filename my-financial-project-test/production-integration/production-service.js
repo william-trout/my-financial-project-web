@@ -14,8 +14,40 @@ const background=new SnapshotSyncClient(log),provider=new LocalCheckout(rpc,log,
 // Safety and presentation are independent: quiet startup retains its input
 // guard but does not display the modal overlay.
 let transferProgress=null;
+function stageExplanation(message){
+ const m=String(message||"").toLowerCase();
+ if(m.startsWith("downloading "))return "Reading the selected file from OneDrive.";
+ if(m.startsWith("uploading "))return "Sending the file to OneDrive in upload-session chunks.";
+ if(m.includes("verifying onedrive file version"))return "Checking that the file version did not change during the download.";
+ if(m.includes("compare mfp_monthly_activity"))return "Comparing recorded monthly category activity with the underlying transactions.";
+ if(m.includes("compare mfp_monthly_balances"))return "Checking calculated category balances against the source data.";
+ if(m.includes("compare mfp_monthly_summary"))return "Checking monthly budget totals against the source data.";
+ if(m.includes("encrypting and verifying"))return "Encrypting with your backup password and decrypting the result to verify it.";
+ if(m.includes("decrypting"))return "Authenticating and decrypting the password-protected backup.";
+ if(m.includes("protect current working"))return "Saving and validating a temporary rollback copy of the current OPFS database.";
+ if(m.includes("recover previous working"))return "Reinstalling the saved rollback copy after an interrupted restore.";
+ if(m.includes("replace local working")||m.includes("restoring current budget"))return "Installing the restored data in OPFS without changing the associated external file.";
+ if(m.includes("verify restored working")||m.includes("verify working database"))return "Checking SQLite integrity, calculated budget totals and transaction relationships.";
+ if(m.includes("validating restored")||m.includes("converting and verifying")||m.includes("verify selected database")||m.includes("reopen and verify"))return "Checking database structure, schema and consistency before accepting the file.";
+ if(m.includes("capture consistent")||m.includes("export explicit")||m.includes("export converted"))return "Capturing a consistent SQLite image of the committed working data.";
+ if(m.includes("verified schema-6 export"))return "The exported database passed its structural checks.";
+ if(m.includes("import test copy"))return "Staging the selected SQLite file for validation in private browser storage.";
+ if(m.includes("install validated")||m.includes("load selected budget"))return "Opening the validated database as the local working copy.";
+ if(m.includes("check in")||m.includes("checking in"))return "Checking the external file for changes before writing the working database.";
+ if(m.includes("verify and release"))return "Confirming the old database is safely checked in before switching.";
+ if(m.includes("check access"))return "Checking whether the current external file can be updated.";
+ if(m.includes("creating encrypted"))return "Preparing an encrypted backup from the current OPFS working database.";
+ if(m.includes("reading encrypted"))return "Reading the backup before decryption and validation.";
+ if(m.includes("exporting"))return "Preparing an unencrypted copy of the current OPFS database.";
+ if(m.includes("acquire exclusive"))return "Checking that no other browser tab has this working database open.";
+ if(m.includes("load official sqlite"))return "Initializing the SQLite database engine.";
+ if(m.includes("initialize private migration"))return "Opening the private browser storage used by the working database.";
+ if(m.includes("open existing test copy"))return "Checking the structure of the saved working database.";
+ if(m.includes("upgrade isolated"))return "Converting a separate database image to the current schema.";
+ return "";
+}
 function paintGuard(){
- const e=$("mfp-storage-guard");if(e){e.hidden=!visibleGuards;e.style.display=visibleGuards?"flex":"none";e.querySelector("strong").textContent=progress||"Checking database…";let bar=e.querySelector("progress");if(!bar){bar=document.createElement("progress");bar.style.cssText="display:block;width:100%;margin-top:12px";e.querySelector("strong").after(bar);}bar.hidden=!transferProgress;if(transferProgress){bar.max=transferProgress.total||1;if(transferProgress.total)bar.value=transferProgress.loaded;else bar.removeAttribute("value");}}
+ const e=$("mfp-storage-guard");if(e){e.hidden=!visibleGuards;e.style.display=visibleGuards?"flex":"none";e.querySelector("strong").textContent=progress||"Checking database…";const note=e.querySelector("[data-stage-description]");if(note){note.textContent=stageExplanation(progress);note.hidden=!note.textContent;}let bar=e.querySelector("progress");if(!bar){bar=document.createElement("progress");bar.style.cssText="display:block;width:100%;margin-top:12px";e.querySelector("strong").after(bar);}bar.hidden=!transferProgress;if(transferProgress){bar.max=transferProgress.total||1;if(transferProgress.total)bar.value=transferProgress.loaded;else bar.removeAttribute("value");}}
  paintDatabaseStatus();
 }
 function paintDatabaseStatus(){const e=$("dbBuild");if(e)e.textContent=guards>visibleGuards?"DB opening…":active?"DB 6 · OPFS":"DB —";}
@@ -42,7 +74,7 @@ client.addEventListener("log",e=>log(e.detail.message));
 client.addEventListener("revision",()=>sync.revisionChanged());
 client.addEventListener("closed",e=>{active=false;window.MFPRealData=false;error=e.detail;sync.close();background.close(e.detail);render();});
 sync.addEventListener("state",render);
-const backups=backupSettings({status:()=>({...provider.status(client.revision),id:provider.record?.id,revision:client.revision,sourceKey:isCloud(provider.record?.handle)?provider.record.handle.driveId+"/"+provider.record.handle.id:null}),snapshot:async()=>{await initializeStorage();return exclusive(async()=>{const r=provider.record;if(!active||!r||!provider.status(client.revision).bound)throw Error("Load a budget first.");const data=await rpc("checkoutExport",r.id,client.revision);return {...data,filename:r.name,id:r.id};});},prepare:async bytes=>{await initializeStorage();progress="Converting and verifying database…";return exclusive(()=>rpc("prepareBudgetFile",bytes),{guard:true});},restoreCurrent:restoreCurrent,processing,stage,pick:()=>provider.pick(),log,onError:report});
+const backups=backupSettings({status:()=>({...provider.status(client.revision),id:provider.record?.id,revision:client.revision,sourceKey:isCloud(provider.record?.handle)?provider.record.handle.driveId+"/"+provider.record.handle.id:null}),snapshot:async()=>{await initializeStorage();return exclusive(async()=>{const r=provider.record;if(!active||!r||!provider.status(client.revision).bound)throw Error("Load a budget first.");const data=await rpc("checkoutExport",r.id,client.revision);return {...data,filename:r.name,id:r.id};});},prepare:async bytes=>{await initializeStorage();stage("Converting and verifying database…");return exclusive(()=>rpc("prepareBudgetFile",bytes),{guard:true});},restoreCurrent:restoreCurrent,processing,stage,pick:()=>provider.pick(),log,onError:report});
 window.addEventListener("online",()=>{sync.wake({verify:true,retry:true});void backups.daily();});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){refreshPermission();sync.wake({verify:true,retry:true});void backups.daily();}});
 window.addEventListener("pageshow",e=>{if(e.persisted){refreshPermission();sync.wake({verify:true,retry:true});}});
