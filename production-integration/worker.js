@@ -96,6 +96,16 @@ function loadPayeeCatalog(){
 function assignPayeeGroup(input,baseline){
  const ids=[...new Set((Array.isArray(input?.payeeIds)?input.payeeIds:[]).map(String))];
  if(!ids.length||ids.length>20000)throw Error("Select at least one payee.");
+ if(input.unlink===true){
+  const groupId=String(input.groupId||"");if(!groupId)throw Error("Select a group to unlink from.");
+  return commitWorkingCopy(()=>{
+   if(!no("SELECT id FROM mfp_payee_groups WHERE id=?",[groupId]))throw Error("Group no longer exists.");
+   for(const id of ids){
+    if(!no("SELECT payee_id FROM mfp_payee_group_members WHERE payee_id=? AND group_id=?",[id,groupId]))throw Error("Payee is no longer linked to this group.");
+    nx("DELETE FROM mfp_payee_group_members WHERE payee_id=? AND group_id=?",[id,groupId]);
+   }
+  },"Unlink "+ids.length+" payee(s) from group",null,false,true,{kind:"catalog",baseline});
+ }
  const groupId=input.groupId?String(input.groupId):crypto.randomUUID(),name=String(input.name??"").trim(),parentId=input.parentId?String(input.parentId):null;
  return commitWorkingCopy(()=>{
   if(input.groupId){if(!no("SELECT id FROM mfp_payee_groups WHERE id=?",[groupId]))throw Error("Group no longer exists.");}
