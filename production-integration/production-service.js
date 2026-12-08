@@ -1,11 +1,11 @@
-import {DatabaseClient} from "./client.js?v=20261208-398";
-import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261208-398";
+import {DatabaseClient} from "./client.js?v=20261208-399";
+import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261208-399";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261205-329";
-import {backupSettings} from "./backup-settings.js?v=20261208-398";
+import {backupSettings} from "./backup-settings.js?v=20261208-399";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261208-398&slot=checkout",import.meta.url).href);
+const client=new DatabaseClient(new URL("./worker.js?v=20261208-399&slot=checkout",import.meta.url).href);
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,visibleGuards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionBusy=false,loadMessage="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
@@ -108,9 +108,9 @@ function render(){
  const info=$("integration-storage-status");if(info)info.textContent=(provider.status(client.revision).name||"No budget selected")+" · "+provider.status(client.revision).source+" · "+s.text+(error?" · "+error:"");
  const diagnostics=$("integration-diagnostics");if(diagnostics)diagnostics.textContent=logs.join("\n");
  const st=provider.status(client.revision);
- const warning=st.conflict?"Conflict detected. The external database has changed since checkout. Your working copy is preserved; check-in is blocked. Export it if you want to retain your changes.":active&&st.bound&&(!st.clean||st.restoreHold)?"The current working database has changes not checked in. Export it before loading another budget if you wish to retain these changes.":"";
+ const warning=st.conflict?"Conflict detected. The external database has changed since checkout. Your working copy is preserved; check-in is blocked. Export it if you want to retain your changes.":active&&!st.bound?"The working database is open, but its external file association is invalid. Check-in is blocked. Export your working copy or load a budget to establish a new association.":active&&(!st.clean||st.restoreHold)?"The current working database has changes not checked in. Export it before loading another budget if you wish to retain these changes.":"";
  for(const id of ["integration-status-warning","integration-load-warning"]){const el=$(id);if(el){el.textContent=warning;el.hidden=!warning;}}
- for(const [id,disabled] of Object.entries({"integration-open":busy||(!active&&st.hasJournal)||!st.available||(active&&(!st.bound||st.recovery||st.simulation||st.phase==="switching")),"integration-checkin":busy||!st.bound||st.recovery||st.conflict||st.phase==="switching","integration-status-export":busy||!active,"integration-export":busy||!active,"integration-recover":busy||!st.bound,"integration-attach":busy||!st.recovery||!st.available,"integration-clear":busy||active||!st.hasJournal,"integration-verify":busy||!active})){
+ for(const [id,disabled] of Object.entries({"integration-open":busy||(!active&&st.hasJournal)||!st.available||(active&&st.phase==="switching"),"integration-checkin":busy||!st.bound||st.recovery||st.conflict||st.phase==="switching","integration-status-export":busy||!active,"integration-export":busy||!active,"integration-recover":busy||!st.bound,"integration-attach":busy||!st.recovery||!st.available,"integration-clear":busy||active||!st.hasJournal,"integration-verify":busy||!active})){
   if($(id))$(id).disabled=!!disabled||storageBusy||sync.running||permissionBusy;
  }
  if($("integration-attach"))$("integration-attach").hidden=!st.recovery;
@@ -148,7 +148,7 @@ function confirmSwitch(oldName,newName){
   d.addEventListener("cancel",e=>{e.preventDefault();if(!d.querySelector("[data-cancel]").disabled)finish(false);});
   d.querySelector("[data-export]").onclick=async()=>{
    const buttons=[...d.querySelectorAll("button")],note=d.querySelector("[data-export-note]");buttons.forEach(b=>b.disabled=true);note.hidden=false;note.textContent="Preparing verified export…";
-   try{const r=provider.record;const out=await rpc("checkoutExport",r.id,client.revision);const name=(r.name||"MFP").replace(/\.(sqlite3?|db)$/i,"")+"-export-"+crypto.randomUUID().slice(0,8)+".sqlite";download(out.bytes,name);note.textContent="Download started: "+name+". Confirm the file has been saved, then select Continue Loading.";d.querySelector("[data-export]").textContent="Export Again";}
+   try{const identity=await rpc("checkoutIdentity");const out=await rpc("checkoutExport",identity.id,identity.revision);const name=(provider.record?.name||"MFP").replace(/\.(sqlite3?|db)$/i,"")+"-export-"+crypto.randomUUID().slice(0,8)+".sqlite";download(out.bytes,name);note.textContent="Download started: "+name+". Confirm the file has been saved, then select Continue Loading.";d.querySelector("[data-export]").textContent="Export Again";}
    catch(e){note.textContent="Export failed: "+e.message+". The current budget is still open.";}
    finally{buttons.forEach(b=>b.disabled=false);d.querySelector("[data-cancel]").focus();}
   };
@@ -157,7 +157,7 @@ function confirmSwitch(oldName,newName){
 }
 async function switchTo(handle){
 
- const oldName=provider.record?.name||"";
+ const oldName=provider.record?.name||"current budget";
  const step=message=>loadStage(message);
  try{
   const st=provider.status(client.revision);
@@ -165,8 +165,8 @@ async function switchTo(handle){
   step("Verify selected database: "+handle.name);
   const candidate=await snapshot(handle);await rpc("validateCheckoutFile",candidate.bytes);
   if(active){
-   if(!st.bound||st.recovery||st.simulation)throw Error("Complete database recovery before switching.");
-   if((!st.clean||st.restoreHold)&&!await confirmSwitch(oldName,handle.name)){loadStage("Load cancelled; current budget unchanged.");return false;}
+   if(st.phase==="switching")throw Error("An interrupted budget switch is pending. Reopen the application first.");
+   if((!st.clean||st.restoreHold||st.recovery||st.simulation)&&!await confirmSwitch(oldName,handle.name)){loadStage("Load cancelled; current budget unchanged.");return false;}
    sync.setEnabled(false);
    step("Load selected budget: "+handle.name);
    await provider.switchBudget(handle,candidate);
@@ -193,6 +193,7 @@ function choose(recovery=false,cloudOnly=false){return ()=>{
   let handle;
   try{[handle]=await selected;}catch(e){if(e.name==="AbortError"){loadStage("File selection cancelled; current budget unchanged.");return;}throw e;}
   if(!handle){loadStage("No file selected; current budget unchanged.");return;}
+  await initializeStorage();
   await exclusive(async()=>{
    if(recovery){if(await provider.attachRecovery(handle)){await refreshPermission();sync.manualSuccess();sync.setEnabled(autoAllowed());loadStage("Connected "+handle.name+".");}}
    else await switchTo(handle);
@@ -214,7 +215,7 @@ export function installPanel(){
  $("integration-recover").onclick=action(()=>storageTask(()=>exclusive(async()=>{const out=await provider.prepareRecovery();sync.setEnabled(false);download(out.bytes,out.name);},{guard:true})));
  $("integration-clear").onclick=action(()=>storageTask(()=>exclusive(()=>provider.clearFailedJournal(),{guard:true})));
  $("integration-verify").onclick=action(()=>exclusive(async()=>{const v=await rpc("verifyBudget"),links=await rpc("verifyTransactionLinks");log("Verification "+JSON.stringify({checks:v.checks,links}));alert(Object.values(v.checks).concat(Object.values(links)).every(x=>x===0)?"Database verification passed.":"Database verification failed. See diagnostics.");},{guard:true}));
- $("integration-copy-log").onclick=action(()=>navigator.clipboard.writeText("MFP integration v398\n"+logs.join("\n")));
+ $("integration-copy-log").onclick=action(()=>navigator.clipboard.writeText("MFP integration v399\n"+logs.join("\n")));
  render();
 }
 window.addEventListener("mfp-resume-onedrive",async e=>{await initializeStorage();installPanel();await $("mfp-database-storage")?._resumeOneDrive?.(e.detail.purpose);});

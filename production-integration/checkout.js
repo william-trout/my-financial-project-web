@@ -33,7 +33,7 @@ async function permission(handle){return await handle.queryPermission({mode:"rea
 const permissionRequired=()=>Object.assign(Error("External file access required — use Check In Now. Your OPFS changes are retained."),{code:"MFP_EXTERNAL_PERMISSION"});
 export class LocalCheckout{
  constructor(rpc,log,background){this.rpc=rpc;this.log=log;this.background=background;this.record=null;this.identity={connected:false};this.available=typeof window.showOpenFilePicker==="function";}
- async load(){this.record=await store(null,true);this.identity=await this.rpc("checkoutIdentity");if(this.record?.phase==="switching"){const r=this.record;if(this.identity.id===r.next?.id)await this.save({...r.next,lastCheckedRevision:this.identity.revision,phase:"active"});else if(this.identity.id===r.id)await this.save(r.previous);else throw Error("Interrupted budget switch requires recovery; working database retained.");}if(this.record&&!this.identity.connected&&this.record.phase==="releasing"){await store(null);this.record=null;}return this.status();}
+ async load(){this.record=await store(null,true);this.identity=await this.rpc("checkoutIdentity");if(this.record?.phase==="switching"){const r=this.record;if(this.identity.connected&&this.identity.id===r.next?.id)await this.save({...r.next,lastCheckedRevision:this.identity.revision,phase:"active"});else if(this.identity.connected&&this.identity.id===r.id)await this.save(r.previous??null);else throw Error("Interrupted budget switch requires recovery; working database retained.");}if(this.record&&!this.identity.connected&&this.record.phase==="releasing"){await store(null);this.record=null;}return this.status();}
  status(currentRevision){
   const r=this.record,i=this.identity,valid=!!(i.connected&&r&&r.id===i.id);
   return {available:this.available||!!window.MFPOneDrive,restoreHold:!!r?.restoreHold,source:isCloud(r?.handle)?"OneDrive":"Local File",connected:i.connected,bound:valid,name:r?.name??"",pending:!!r?.pending,recovery:!!r?.recovery,recoveryName:r?.recovery?.name??"",simulation:!!r?.simulation,conflict:!!r?.conflict,phase:r?.phase??"",hasJournal:!!r,clean:valid&&!r.pending&&!r.simulation&&!r.conflict&&r.lastCheckedRevision!=null&&r.lastCheckedRevision===(currentRevision??i.revision)};
@@ -118,18 +118,20 @@ export class LocalCheckout{
  }
  async switchBudget(handle,source){
   const previous=this.record;this.identity=await this.rpc("checkoutIdentity");
-  if(!previous||!this.identity.connected||this.identity.id!==previous.id)throw Error("Working copy association requires recovery.");
+  if(!this.identity.connected)throw Error("The working database is not open. Reopen the application before switching.");
+  const oldId=this.identity.id,oldRevision=this.identity.revision;
+  // A stale or absent external-file journal cannot authorize a write. It also must not prevent a confirmed, rollback-protected load.
   const id=crypto.randomUUID(),next={id,name:handle.name,handle,etag:source.etag??null,baseline:source.fingerprint,lastCheckedRevision:null,pending:null,phase:"active"};
-  await this.save({...previous,phase:"switching",previous,next});
+  await this.save({...previous,id:oldId,phase:"switching",previous,next});
   try{
-   const out=await this.rpc("restoreCheckout",source.bytes,previous.id,this.identity.revision,id);
+   const out=await this.rpc("restoreCheckout",source.bytes,oldId,oldRevision,id);
    this.identity=await this.rpc("checkoutIdentity");
    if(out.id!==id||this.identity.id!==id)throw Error("New checkout identity could not be verified.");
    await this.save({...next,lastCheckedRevision:this.identity.revision});
    this.log("Switched budget to "+handle.name+"; previous external file untouched.");
    return out;
   }catch(e){
-   try{this.identity=await this.rpc("checkoutIdentity");if(this.identity.id===previous.id)await this.save(previous);else if(this.identity.id===id)await this.save({...next,lastCheckedRevision:this.identity.revision});}catch(recoveryError){this.log("Switch journal retained: "+recoveryError.message);}
+   try{this.identity=await this.rpc("checkoutIdentity");if(this.identity.connected&&this.identity.id===oldId)await this.save(previous);else if(this.identity.connected&&this.identity.id===id)await this.save({...next,lastCheckedRevision:this.identity.revision});}catch(recoveryError){this.log("Switch journal retained: "+recoveryError.message);}
    throw e;
   }
  }
