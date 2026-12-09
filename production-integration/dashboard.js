@@ -42,6 +42,8 @@ function render(host,open,accounts=[]){
  const current=()=>ticket===serial&&host.isConnected&&!host.closest("[hidden]");
  const fail=(t,e)=>{if(current())t.update("—","Unavailable: "+e.message);};
  const db=window.MFPInstalledDatabase;
+ const reminder=button(null,()=>open("Scheduled Transactions"),"mfp-dashboard-attention"),reminderText=el("span","Checking scheduled transactions…");reminder.append(el("span","◷"),reminderText,el("span","›"));attention.insertBefore(reminder,backup);
+ db.loadScheduledTransactions().then(result=>{if(!current())return;const today=window.MFPScheduleCore.today(),due=result.rows.filter(r=>!r.paused&&r.reminder_days>=0&&r.txn_date<=window.MFPScheduleCore.addDays(today,r.reminder_days)),overdue=due.filter(r=>r.txn_date<today).length;reminderText.textContent=overdue+" overdue · "+(due.length-overdue)+" upcoming scheduled reminders";}).catch(e=>{if(current())reminderText.textContent="Scheduled reminders unavailable: "+e.message;});
  Promise.resolve().then(()=>db.loadBudgetSummary([range.month])).then(result=>{if(!current())return;const row=result?.get(range.month);if(!row||!Number.isFinite(Number(row.available)))available.update("—","No current-month budget summary");else available.update(money(Number(row.available)),"Current month · Budget",Number(row.available)>=0);}).catch(e=>fail(available,e));
  Promise.resolve().then(()=>db.loadReportCatalog()).then(catalog=>{
   if(!current())return;
