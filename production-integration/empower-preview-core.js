@@ -137,6 +137,14 @@ function exactPayee(description,index){
  if(star>=0){const detail=payeeKey(original.slice(star+1)),prefix=payeeKey(original.slice(0,star));if(detail&&index.has(detail))return index.get(detail);if(prefix&&index.has(prefix))return index.get(prefix);}
  return index.get(full)??null;
 }
+// A terminal merchant location ID is not part of the imported payee.
+ // Require 3+ unmarked digits; explicit store/#/* markers may use shorter IDs.
+function stripStoreNumber(description){
+ const source=String(description??"").trim();
+ const match=source.match(/^(.+?)(?:\s+(?:store|location)\s*[:#*-]?\s*\d+|\s*[#*]\s*\d+|\s+\d{3,}|(?<=[\p{L}])\d{3,})$/iu);
+ const base=match?.[1]?.trim();
+ return base&&/\p{L}/u.test(base)?base:source;
+}
 function proposedPayee(description,index){
  const original=String(description??""),star=original.search(/[*#]/),full=payeeKey(original);
  if(index.canonicalGroups&&index.has(full)&&index.canonicalGroups.has(payeeKey(index.get(full))))return index.get(full);
@@ -158,13 +166,21 @@ function applyPayeeNotes(rows,index,payeeOverrides=new Map(),noteOverrides=new M
   const manual=payeeOverrides.get(r.id);r.payeeMatch=null;r.originalMatchedPayee=null;
   if(manual!==undefined){r.mfpPayee=String(manual).trim();r.payeeMatch={kind:"manual"};}
   else{
-   const exact=exactPayee(r.description,candidates);
+   const source=String(r.description??"").trim(),cleaned=stripStoreNumber(source),changed=cleaned!==source;
+   const original=exactPayee(source,index.originalIndex||index);
+   // Explicit group membership on the original merchant always wins.
+   const full=candidates.get(payeeKey(source));
+   const group=full!==undefined&&index.canonicalGroups?.has(payeeKey(full));
+   const exact=group?full:exactPayee(cleaned,candidates);
    if(exact!==null){
-    r.mfpPayee=exact;r.originalMatchedPayee=exactPayee(r.description,index.originalIndex||index);r.payeeMatch={kind:"exact"};
+    r.mfpPayee=exact;r.originalMatchedPayee=original??exactPayee(cleaned,index.originalIndex||index);r.payeeMatch={kind:"exact"};
    }else{
-    const match=fuzzyPayee(r.description,index);
-    if(match){r.mfpPayee=match.name;r.originalMatchedPayee=index.originalIndex?.get(match.alias)||null;r.payeeMatch={kind:"fuzzy",alias:match.alias,score:match.score};}
-    else{r.mfpPayee=proposedPayee(r.description,candidates);}
+    const match=fuzzyPayee(cleaned,index);
+    if(match){
+     const target=index.canonicalGroups?.has(payeeKey(match.name))?match.name:changed?stripStoreNumber(match.name):match.name;
+     r.mfpPayee=target;r.originalMatchedPayee=original??index.originalIndex?.get(match.alias)??null;r.payeeMatch={kind:"fuzzy",alias:match.alias,score:match.score};
+    }
+    else{r.mfpPayee=proposedPayee(cleaned,candidates);r.originalMatchedPayee=original;}
    }
   }
   const mapped=hasMappedNotes(r,config);r.mfpNotes=importNotes(r.description,noteOverrides.has(r.id)?noteOverrides.get(r.id):r.notes,mapped);
@@ -358,5 +374,5 @@ function validateEmpowerPlan(core,raw,data,selection){
  }
  return selectedRows;
 }
- globalThis.MFPEmpowerPreviewCore=Object.freeze({normalize,similarity,importSimilarity,fuzzyPayee,exactPayee,UNASSIGNED_MAPPING,mappingScope,payeeKey,blankPayee,payeeIndex,proposedPayee,hasMappedNotes,importNotes,applyPayeeNotes,csv,dateValue,centsValue,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
+ globalThis.MFPEmpowerPreviewCore=Object.freeze({normalize,similarity,importSimilarity,fuzzyPayee,exactPayee,UNASSIGNED_MAPPING,mappingScope,payeeKey,blankPayee,payeeIndex,proposedPayee,stripStoreNumber,hasMappedNotes,importNotes,applyPayeeNotes,csv,dateValue,centsValue,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
 })();
