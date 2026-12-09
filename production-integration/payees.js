@@ -48,12 +48,27 @@ function suggestions(payees){
 }
 function el(tag,text,cls){const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;}
 function button(label,fn){const b=el("button",label,"mfp-settings-action");b.type="button";b.onclick=fn;return b;}
+function payeeAccordion(title){
+ const details=el("details",undefined,"mfp-settings-accordion");
+ details.setAttribute("name","mfp-payees-accordion");
+ details.style.cssText="border:1px solid #b9c7d5;border-radius:9px;margin:8px 0;background:var(--panel-bg,#fff);overflow:hidden";
+ const summary=el("summary",title);
+ summary.style.cssText="padding:14px 16px;font-weight:700;cursor:pointer;min-height:20px";
+ const content=el("div",undefined,"panel");content.style.margin="0";
+ details.append(summary,content);return {details,content};
+}
+function exclusivePayeeAccordions(panels){
+ for(const panel of panels)panel.addEventListener("toggle",()=>{
+  if(panel.open)for(const other of panels)if(other!==panel)other.open=false;
+ });
+}
 function render(host){
- const root=el("section",undefined,"panel");root.classList.add("mfp-payees");host.replaceChildren(root);
+ const root=el("section",undefined,"mfp-payees");host.replaceChildren(root);
  root.append(el("p","Group original payees for reporting without changing transactions or original payee names."));
  const status=el("p","Loading payees…");status.setAttribute("role","status");root.append(status);
- const existing=el("details",undefined,"panel");existing.open=true;existing.append(el("summary","Existing Payee Groups"));const groupList=el("div");existing.append(groupList);root.append(existing);
- const discover=el("details",undefined,"panel");discover.append(el("summary","Find New Payee Groups"));const findPanel=el("div");discover.append(findPanel);root.append(discover);
+ const {details:existing,content:groupList}=payeeAccordion("Existing Payee Groups");
+ const {details:discover,content:findPanel}=payeeAccordion("Find New Payee Groups");
+ root.append(existing,discover);exclusivePayeeAccordions([existing,discover]);
  const search=el("input");search.type="search";search.placeholder="Search original payee or group";search.setAttribute("aria-label","Search payees");
  const mode=el("select");mode.setAttribute("aria-label","Payee view");for(const [v,t] of [["similar","Similar payees"],["ungrouped","All ungrouped payees"],["all","All payees"]])mode.add(new Option(t,v));
  const tools=el("div");tools.style.cssText="display:flex;gap:6px;flex-wrap:wrap;align-items:center";search.style.cssText="flex:1 1 140px;min-width:0";mode.style.cssText="flex:0 1 auto;max-width:100%";tools.append(search,mode);findPanel.append(tools);

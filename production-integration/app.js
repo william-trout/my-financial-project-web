@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 403";
+document.getElementById("appBuild").textContent="JS 404";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -754,14 +754,14 @@ function arrangeSettingsAccordions(){
  const configs=[["mfp-database-storage","Database Status"],["local-database-setup","Load Budget"],["ynab4-import-settings","Import YNAB4"],["backup-recovery-settings","Backup & Recovery"],["empower-import-settings","Transaction Import Configuration"],["memory-diagnostics","Memory Diagnostics"]];
  for(const [id,title] of configs){const section=host.querySelector("#"+id);if(!section||section.closest("details.mfp-settings-accordion"))continue;const details=document.createElement("details");details.className="mfp-settings-accordion";details.style.cssText="border:1px solid #b9c7d5;border-radius:9px;margin:8px 0;background:var(--panel-bg,#fff);overflow:hidden";const summary=document.createElement("summary");summary.textContent=title;summary.style.cssText="padding:14px 16px;font-weight:700;cursor:pointer;min-height:20px";details.append(summary);section.before(details);details.append(section);section.style.margin="0";section.querySelector("h3")?.remove();details.addEventListener("toggle",()=>{if(details.open){for(const other of host.querySelectorAll("details.mfp-settings-accordion"))if(other!==details)other.open=false;}});}
 }
-// Settings keyboard navigation: arrows move through controls, Escape collapses the active accordion.
+// Settings and Payees keyboard navigation: arrows move through controls, Escape collapses the active accordion.
 document.addEventListener("keydown",e=>{
- if(document.getElementById("pageTitle")?.textContent!=="Settings"||document.getElementById("detail")?.hidden||e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;
+ if(!["Settings","Payees"].includes(document.getElementById("pageTitle")?.textContent)||document.getElementById("detail")?.hidden||e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;
  const host=document.getElementById("accountContent"),openSection=document.activeElement?.closest("details.mfp-settings-accordion");
  if(e.key==="Escape"){if(e.repeat)return;const expanded=openSection?.open?openSection:[...host.querySelectorAll("details.mfp-settings-accordion[open]")][0];if(expanded){e.preventDefault();e.stopImmediatePropagation();expanded.open=false;expanded.querySelector("summary")?.focus({preventScroll:true});}return;}
  if(!["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key))return;
  const active=document.activeElement;
- if(active?.matches("input[type=text],input[type=password],textarea")&&["ArrowLeft","ArrowRight"].includes(e.key))return;
+ if(active?.matches("input[type=text],input[type=password],input[type=search],textarea")&&["ArrowLeft","ArrowRight"].includes(e.key))return;
  if(active?.matches("summary")&&["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();active.parentElement.open=e.key==="ArrowRight";return;}
  if(!["ArrowUp","ArrowDown"].includes(e.key))return;
  const items=[...host.querySelectorAll("summary,details[open] button,details[open] input:not([type=hidden]),details[open] select,details[open] textarea")].filter(el=>!el.disabled&&el.getClientRects().length&&!el.closest("[hidden]"));
