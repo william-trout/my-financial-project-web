@@ -105,7 +105,7 @@ function validateSchedule(t,rule,previous){
  const date=t.date,frequency=String(rule.frequency||"Once"),anchor=Number(rule.anchor_day)||Number(date?.slice(8,10));
  if(!scheduleCore.validDate(date)||!Object.hasOwn(scheduleCore.frequencies,frequency)||!Number.isFinite(t.amount)||!Number.isInteger(anchor)||anchor<1||anchor>31)throw Error("Invalid schedule date, frequency or amount.");
  const accountId=scheduleAccount(t.account),targetId=t.transferTo?scheduleAccount(t.transferTo):null;if(targetId===accountId)throw Error("Choose a different transfer account.");
- if(!String(t.payee||"").trim()&&!targetId)throw Error("Enter a payee.");
+ // Blank payees are allowed in planning templates; actual postings still use normal validation.
  const payeeId=no("SELECT entity_id FROM payees WHERE lower(trim(name))=lower(trim(?)) AND COALESCE(deleted,0)=0",[t.payee||""])?.entity_id??null,categoryId=scheduleCategoryId(targetId?t.transferCategory:t.category);
  const splits=t.splits?.map(s=>({...s,categoryId:scheduleCategoryId(s.category),targetId:s.transferTo?scheduleAccount(s.transferTo):null}))||null;
  if(splits&&(!splits.length||splits.some(s=>!Number.isFinite(s.amount)||!s.amount||s.targetId===accountId)||splits.reduce((a,s)=>a+Math.round(s.amount*100),0)!==Math.round(t.amount*100)))throw Error("Invalid scheduled splits.");
@@ -118,7 +118,7 @@ function validateSchedule(t,rule,previous){
  if(frequency!=="Once")scheduleCore.nextDate(row.regular_date,row);return row;}
 function advanceSchedule(scheduleId,expectedDate,action,transactionId=null){
  const row=no("SELECT * FROM scheduled_transactions WHERE entity_id=? AND deleted=0",[scheduleId]);if(!row||row.txn_date!==expectedDate||row.paused)throw Error("Schedule changed, is completed or is paused. Refresh and retry.");
- if(transactionId!=null){const actual=no("SELECT entity_id,account_id,transfer_transaction_id FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[transactionId]);if(!actual||String(actual.account_id)!==String(row.account_id))throw Error("Choose an actual transaction in the scheduled account.");const ids=[String(transactionId),String(actual.transfer_transaction_id||transactionId)];if(no("SELECT 1 FROM mfp_scheduled_occurrences WHERE transaction_id IN (?,?)",ids))throw Error("That transaction or its linked transfer already fulfills a schedule.");}
+ if(action==="fulfilled"&&transactionId==null)throw Error("Choose an actual transaction.");if(transactionId!=null){const actual=no("SELECT entity_id,account_id,transfer_transaction_id FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[transactionId]);if(!actual||String(actual.account_id)!==String(row.account_id))throw Error("Choose an actual transaction in the scheduled account.");const ids=[String(transactionId),String(actual.transfer_transaction_id||transactionId)];if(no("SELECT 1 FROM mfp_scheduled_occurrences WHERE transaction_id IN (?,?)",ids))throw Error("That transaction or its linked transfer already fulfills a schedule.");}
  nx("INSERT INTO mfp_scheduled_occurrences(entity_id,schedule_id,due_date,action,transaction_id,recorded_at) VALUES(?,?,?,?,?,?)",[crypto.randomUUID(),scheduleId,row.txn_date,action,transactionId==null?null:String(transactionId),new Date().toISOString()]);
  let remaining=row.remaining==null?null:row.remaining-1,next=scheduleCore.nextDate(row.regular_date||row.txn_date,row);while(next&&next<=row.txn_date)next=scheduleCore.nextDate(next,row);const finished=!next||remaining===0||(row.end_date&&next>row.end_date);
  nx("UPDATE scheduled_transactions SET txn_date=?,regular_date=?,remaining=?,deleted=? WHERE entity_id=?",[finished?row.txn_date:next,finished?row.regular_date:next,remaining,finished?1:0,scheduleId]);}
@@ -129,7 +129,7 @@ function maintainScheduled(input,baseline){
   else if(!row)throw Error("Select a schedule.");
   else if(input.action==="delete")nx("UPDATE scheduled_transactions SET deleted=1 WHERE entity_id=?",[row.entity_id]);
   else if(input.action==="pause")nx("UPDATE scheduled_transactions SET paused=? WHERE entity_id=?",[row.paused?0:1,row.entity_id]);
-  else if(input.action==="reschedule"){if(!scheduleCore.validDate(input.date)||row.end_date&&input.date>row.end_date)throw Error("Invalid occurrence date.");nx("UPDATE scheduled_transactions SET txn_date=? WHERE entity_id=?",[input.date,row.entity_id]);}
+  else if(input.action==="reschedule"){const next=scheduleCore.nextDate(row.regular_date||row.txn_date,row);if(!scheduleCore.validDate(input.date)||row.end_date&&input.date>row.end_date)throw Error("Invalid occurrence date.");if(next&&input.date>=next)throw Error("Reschedule before the next regular occurrence, or edit the recurring schedule instead.");nx("UPDATE scheduled_transactions SET txn_date=? WHERE entity_id=?",[input.date,row.entity_id]);}
   else if(input.action==="skip"||input.action==="fulfill")advanceSchedule(row.entity_id,input.date,input.action==="skip"?"skipped":"fulfilled",input.action==="fulfill"?input.transactionId:null);
   else throw Error("Unknown schedule action.");
  },"Scheduled transaction: "+input.action,null,null,true,{kind:"catalog",baseline});}
@@ -1728,7 +1728,7 @@ async function readImportPreviewData(){
  const payeeHistory=nr("SELECT t.entity_id id,t.txn_date date,t.amount_milliunits amount,t.category_id,p.name payee,pg.name AS groupPayee FROM transactions t JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN mfp_payee_group_members pm ON pm.payee_id=CAST(t.payee_id AS TEXT) LEFT JOIN mfp_payee_groups pg ON pg.id=pm.group_id JOIN accounts a ON a.entity_id=t.account_id WHERE COALESCE(t.deleted,0)=0 AND COALESCE(p.deleted,0)=0 AND a.on_budget=1 AND t.category_id IS NOT NULL AND COALESCE(t.target_account_id,\'\')=\'\' AND COALESCE(t.transfer_transaction_id,\'\')=\'\' AND NOT EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers s WHERE s.counterpart_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_invalid_categories c WHERE c.transaction_id=t.entity_id)");
  const payees=nr("SELECT p.name,pm.group_id AS groupId FROM payees p LEFT JOIN mfp_payee_group_members pm ON pm.payee_id=CAST(p.entity_id AS TEXT) WHERE COALESCE(p.deleted,0)=0 ORDER BY p.rowid");
  const payeeGroups=nr("SELECT id,name,parent_id AS parentId FROM mfp_payee_groups ORDER BY name COLLATE NOCASE");
- return {...data,tx,payeeHistory,payees,payeeGroups};
+ return {...data,tx,payeeHistory,payees,payeeGroups,schedules:loadScheduledTransactions().rows};
 }
 function importHistoryLabel(rows,config){
  const sources=new Set(rows.map(r=>{const type=String(r.sourceType||"");if(!type)return "Empower";if(type.startsWith("ofx:"))return "QFX/OFX";if(type.startsWith("csv:")){const id=type.split(":")[1],format=(config.customFormats||[]).find(f=>String(f.id)===id),name=String(format?.name||"").trim();return name?"CSV ("+name+")":"Custom CSV";}return "Transaction";}));
@@ -1741,7 +1741,8 @@ function commitEmpowerImport(raw,selection,baseline,draftId=null){
  return readImportPreviewData().then(data=>{
   if(baseline.revision!==revision||data._occ?.revision!==revision)throw conflict();
   const core=globalThis.MFPEmpowerPreviewCore;
-  const selected=core.validateEmpowerPlan(core,raw,data,selection);
+  const selected=core.validateEmpowerPlan(core,raw,data,selection),requested=new Map(selection.filter(r=>r.scheduleLink).map(r=>[r.id,r.scheduleLink])),claims=new Set();let fulfilled=0;
+  for(const r of selected){const link=requested.get(r.id);if(!link)continue;const candidates=scheduleCore.importMatches(r,data.schedules,data.payees,data.payeeGroups);if(!candidates.some(c=>c.id===link.id&&c.date===link.date)||claims.has(link.id))throw Error("Scheduled occurrence changed or is selected more than once. Reprocess the import.");claims.add(link.id);}
   const out=commitWorkingCopy(()=>{
    const accountIds=new Map(data.accounts.map(a=>[String(a.id),a.id]));
    const categoryIds=new Map(core.categoryChoices(data).map(c=>[String(c.id),c.id]));
@@ -1785,9 +1786,10 @@ function commitEmpowerImport(raw,selection,baseline,draftId=null){
     const a=no("SELECT entity_id,account_id,target_account_id,transfer_transaction_id,amount_milliunits FROM transactions WHERE entity_id=?",[newIds.get(r.id)]),b=a&&no("SELECT entity_id,account_id,target_account_id,transfer_transaction_id,amount_milliunits FROM transactions WHERE entity_id=?",[a.transfer_transaction_id]);
     if(!a||!b||a.transfer_transaction_id!==b.entity_id||b.transfer_transaction_id!==a.entity_id||a.target_account_id!==b.account_id||b.target_account_id!==a.account_id||Math.round((Number(a.amount_milliunits)+Number(b.amount_milliunits))*100)!==0)throw Error("Imported transfer verification failed.");
    }
+   for(const r of selected){const link=requested.get(r.id);if(link){advanceSchedule(link.id,link.date,"fulfilled",newIds.get(r.id));fulfilled++;}}
    if(draftId)nx("INSERT INTO mfp_s6_settings(key,value) VALUES('empower-last-completed-draft',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[draftId]);
   },importHistoryLabel(selected,data.config),null,null,false,{kind:"transaction",baseline});
-  return {...out,imported:selected.length,createdCounterparts:selected.filter(r=>r.createTransferCounterpart).length,linkedExisting:selected.filter(r=>r.existingTransferId).length,pendingTransfers:selected.filter(r=>r.pendingTransferLabel).length,needsTransferCategory:selected.filter(r=>r.transferTargetId&&(r.importReviewNote||r.counterpartReviewNote)).length};
+  return {...out,fulfilled,imported:selected.length,createdCounterparts:selected.filter(r=>r.createTransferCounterpart).length,linkedExisting:selected.filter(r=>r.existingTransferId).length,pendingTransfers:selected.filter(r=>r.pendingTransferLabel).length,needsTransferCategory:selected.filter(r=>r.transferTargetId&&(r.importReviewNote||r.counterpartReviewNote)).length};
  });
 }
 function saveImportConfiguration(config,baseline){if(!config||!Array.isArray(config.accounts)||!Array.isArray(config.rules)||(config.categoryMappings!==undefined&&(!Array.isArray(config.categoryMappings)||config.categoryMappings.some(m=>!m||typeof (m.category??m.source)!=="string"||typeof m.target!=="string"||(m.account!==undefined&&typeof m.account!=="string")||(m.description!==undefined&&typeof m.description!=="string")||(m.payee!==undefined&&typeof m.payee!=="string"))))||typeof config.matchTransfers!=="boolean")throw Error("Invalid Empower configuration.");const core=globalThis.MFPEmpowerPreviewCore,mappings=(config.categoryMappings||[]).map(core.categoryMapping).filter(m=>m.target),keys=new Set();for(const m of mappings){const key=core.categoryMappingKey(m);if(keys.has(key))throw Error("Duplicate category mapping conditions.");keys.add(key);}const json=JSON.stringify({...config,categoryMappings:mappings});return commitWorkingCopy(()=>nx("INSERT INTO mfp_import_configuration(source,config_json) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET config_json=excluded.config_json WHERE config_json<>excluded.config_json",["Empower",json]),"Save Empower import configuration",null,null,true,{kind:"catalog",baseline});}
