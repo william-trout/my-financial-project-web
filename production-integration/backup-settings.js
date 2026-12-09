@@ -47,8 +47,8 @@ async function saveUpgradedBudget(value,filename){
 }
 function day(){const d=new Date();return [d.getFullYear(),d.getMonth()+1,d.getDate()].join("-");}
 export function backupSettings({status,snapshot,prepare,restoreCurrent,processing,stage,pick,log,onError}){
- let dailyQueue=Promise.resolve(),running=false,dailyStatus="",dailyLink=null;
- function announce(message,link=null){dailyStatus=message;dailyLink=link;const label=document.getElementById("mfp-auto-status");if(label){label.textContent=message;if(link&&/^https:\/\//i.test(link)){const a=document.createElement("a");a.href=link;a.target="_blank";a.rel="noopener noreferrer";a.textContent="Open OneDrive folder";label.append(" ",a);}}log(message);}
+ let dailyQueue=Promise.resolve(),running=false,dailyStatus="",dailyLink=null,dailyStatusId=null;
+ function announce(message,link=null){dailyStatus=message;dailyLink=link;dailyStatusId=status().id;window.dispatchEvent(new Event("mfp-backup-status"));const label=document.getElementById("mfp-auto-status");if(label){label.textContent=message;if(link&&/^https:\/\//i.test(link)){const a=document.createElement("a");a.href=link;a.target="_blank";a.rel="noopener noreferrer";a.textContent="Open OneDrive folder";label.append(" ",a);}}log(message);}
  const draftKey="mfp-auto-backup-draft:"+location.pathname;
  const defaults={enabled:true,destination:"browser",retain:7,folder:null,scope:null};
  const config=async()=>({...defaults,...await store(null,true,"daily-backup-config")});
@@ -220,5 +220,5 @@ export function backupSettings({status,snapshot,prepare,restoreCurrent,processin
   if(dailyStatus)announce(dailyStatus,dailyLink);
   savedKey().then(k=>{if(panel.isConnected&&!busy&&!message.textContent)message.textContent=k?"Backup password configured.":"Set a backup password to enable daily backups.";}).catch(e=>message.textContent=e.message);
  }
- return {install,daily,resume:purpose=>document.getElementById("backup-recovery-settings")?._resumeOneDrive?.(purpose)};
+ return {install,daily,dashboardStatus:()=>dailyStatusId===status().id?dailyStatus:"",resume:purpose=>document.getElementById("backup-recovery-settings")?._resumeOneDrive?.(purpose)};
 }

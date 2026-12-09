@@ -2,7 +2,7 @@ import {DatabaseClient} from "./client.js?v=20261209-442";
 import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261208-402";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261209-414";
-import {backupSettings} from "./backup-settings.js?v=20261208-402";
+import {backupSettings} from "./backup-settings.js?v=20261209-443";
 
 const $=id=>document.getElementById(id);
 const client=new DatabaseClient(new URL("./worker.js?v=20261209-442&slot=checkout",import.meta.url).href);
@@ -221,6 +221,7 @@ export function installPanel(){
 window.addEventListener("mfp-resume-onedrive",async e=>{await initializeStorage();installPanel();await $("mfp-database-storage")?._resumeOneDrive?.(e.detail.purpose);});
 const reads=["loadNetWorth","loadNetWorthActivity","loadReportCatalog","loadReportPostings","loadPayeeCatalog","loadBudgetReconciliation","loadReconciliation","prepareBudgetFile","readImportConfiguration","readImportPreviewData","loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];
 export const api=Object.freeze({
+ dashboardBackupStatus:()=>backups.dashboardStatus(),
  initializeStorage,
  assignPayeeGroup:(...args)=>write("assignPayeeGroup",args,{refresh:false}),
  finishReconciliation:(...args)=>write("finishReconciliation",args,{refresh:false}),

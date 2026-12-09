@@ -3,6 +3,7 @@
 const MONTH_KEY="mfp-integration-budget-first-month",VIEW_MONTH_KEY="mfp-integration-budget-visible-month";let visibleMonth=null,monthNavigationBusy=false,currentMonth=null,showHidden=false,collapsed=new Set(JSON.parse(localStorage.getItem("mfp-integration-budget-collapsed")||'["MasterCategory/__Hidden__"]')),api=null,serial=0,pendingMonthFocus=null,pendingHeaderMonth=null,orderTimer=null,orderPending=null,orderSaving=Promise.resolve();
 let budgetReturnView=null,copyBudgetBusy=false,activeActivityDialog=null,activityRestorer=null,pendingActivity=null;
 window.MFPSetBudgetReturnView=view=>{budgetReturnView=view||null;};
+window.MFPSetBudgetDashboardMonth=month=>{if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return;budgetReturnView=null;currentMonth=visibleMonth=month;localStorage.setItem(MONTH_KEY,month);localStorage.setItem(VIEW_MONTH_KEY,month);};
 window.MFPCloseBudgetActivityDialog=()=>{if(activeActivityDialog?.open){activeActivityDialog.dataset.navigationClose="true";activeActivityDialog.close();}};
 window.MFPRestoreBudgetActivity=async view=>{if(!view)return;pendingActivity=view;if(activityRestorer&&document.querySelector("#accountContent .budget-screen-grid")&&api&&!api.isDestroyed?.()){const saved=pendingActivity;pendingActivity=null;await activityRestorer(saved);}};
 function resolveBudgetReturn(rows,saved,hasColumn){

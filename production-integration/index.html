@@ -333,22 +333,44 @@ dialog.mfp-import-config:not([open]){display:none}
 .mfp-config-grid .ag-cell>input,.mfp-config-grid .ag-cell>.mfp-shared-dropdown,.mfp-config-grid .ag-cell>.mfp-import-category-autocomplete{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
 .mfp-config-form-scroll{flex:1 1 0;min-height:0;min-width:0;overflow:auto;padding-right:14px}
 </style>
+<style>
+#home>.mfp-home-nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin:0 0 8px;min-width:0}
+#home>.mfp-home-nav>.tile{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:54px;padding:5px 2px;gap:2px;border:1px solid #b6c8d8;border-radius:7px;background:#fff;color:#173852;box-sizing:border-box;text-align:center}
+#home>.mfp-home-nav .symbol{font-size:20px;line-height:1.15;margin:0}
+#home>.mfp-home-nav strong{font-size:clamp(10px,2.5vw,14px);white-space:nowrap;margin:0}
+#home>.mfp-home-nav small{display:none}
+#mfp-dashboard{display:grid;gap:7px;min-width:0;color:#173852}
+.mfp-dashboard-heading{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px}
+.mfp-dashboard-heading h2{font-size:16px;margin:0}.mfp-dashboard-heading span{font-size:11px;color:#526777}
+.mfp-dashboard-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.mfp-dashboard-tile{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;text-align:left;border:1px solid #b6c8d8;border-radius:7px;background:#fff;color:#173852;min-width:0;padding:8px;gap:3px;box-sizing:border-box;cursor:pointer}
+.mfp-dashboard-label{font-size:11px;color:#526777;font-weight:600}
+.mfp-dashboard-value{font-size:clamp(16px,3vw,25px);line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.mfp-dashboard-detail{font-size:10px;color:#526777;white-space:normal}
+.mfp-dashboard-tile[data-sign=positive] .mfp-dashboard-value{color:#19733c}.mfp-dashboard-tile[data-sign=negative] .mfp-dashboard-value{color:#b42318}
+.mfp-dashboard-panel{background:#fff;border:1px solid #b6c8d8;border-radius:7px;padding:6px 8px;min-width:0}
+.mfp-dashboard-panel h3{margin:2px 0 4px;font-size:14px}
+.mfp-dashboard-panel-link{border:0;background:none;color:#173852;font-weight:700;font-size:14px;display:block;text-align:left;padding:2px 0;cursor:pointer}
+.mfp-dashboard-chart{min-height:70px;width:100%;max-width:960px;margin:auto}.mfp-dashboard-chart svg{display:block;width:100%;max-height:190px}
+.mfp-dashboard-attention{display:flex;width:100%;min-width:0;gap:7px;align-items:center;text-align:left;font-size:12px;color:#173852;background:transparent;border:0;border-top:1px solid #e1e8ef;padding:6px 0;cursor:pointer}.mfp-dashboard-attention span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}
+.mfp-dashboard-tile:focus-visible,.mfp-dashboard-panel-link:focus-visible,.mfp-dashboard-attention:focus-visible,.mfp-dashboard-chart [tabindex]:focus-visible{outline:2px solid #3269a8;outline-offset:-2px}
+@media(max-width:520px){#home>.mfp-home-nav{grid-template-columns:repeat(3,minmax(0,1fr))}.mfp-dashboard-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
 </head>
 <body>
 <div id="mfp-storage-guard" role="status" aria-live="polite" hidden style="display:none;position:fixed;inset:0;z-index:2147483647;background:#0005;align-items:center;justify-content:center;padding:16px;box-sizing:border-box"><div style="background:#fff;color:#173852;border:1px solid #aab8c5;border-radius:10px;padding:16px;max-width:320px;text-align:center;box-shadow:0 4px 16px #0003"><strong>Checking database…</strong><p data-stage-description hidden style="margin:8px 0 0;font-size:0.9em;line-height:1.4"></p></div></div>
-<header class="mfp-app-header" style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><button id="collapseTitleButton" type="button" aria-label="Collapse application header" title="Collapse application header" aria-expanded="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></button><h1 style="white-space:nowrap;flex:1;min-width:0;margin:0"><span class="mfp-app-title">My Financial Project</span><small class="mfp-app-version">v442 · <span id="appBuild">JS pending</span> · <span id="dbBuild">DB —</span></small></h1><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header><div id="integration-save-state" role="status" aria-live="polite" hidden style="display:none;flex:none;padding:6px 10px;font-size:13px;background:#fff0e8;color:#a02828"><span id="integration-save-message"></span> </div><div id="transactionContext"><button id="back" type="button" aria-label="Back to Home" title="Back to Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button><span id="contextAccount"></span><span id="contextBalance"></span><button id="restoreTitleButton" type="button" aria-label="Restore application header" title="Restore application header" aria-expanded="false" hidden><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 15 6-6 6 6"/></svg></button></div>
+<header class="mfp-app-header" style="display:flex;align-items:center;flex-wrap:nowrap;gap:2px"><button id="collapseTitleButton" type="button" aria-label="Collapse application header" title="Collapse application header" aria-expanded="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></button><h1 style="white-space:nowrap;flex:1;min-width:0;margin:0"><span class="mfp-app-title">My Financial Project</span><small class="mfp-app-version">v443 · <span id="appBuild">JS pending</span> · <span id="dbBuild">DB —</span></small></h1><button id="undoMenuButton" type="button" aria-label="Undo and redo history" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">↶</button><button id="navigationMenuButton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Navigation menu" style="background:transparent;color:inherit;border:0;font-size:22px;padding:6px 5px;flex:0 0 auto">☰</button></header><div id="integration-save-state" role="status" aria-live="polite" hidden style="display:none;flex:none;padding:6px 10px;font-size:13px;background:#fff0e8;color:#a02828"><span id="integration-save-message"></span> </div><div id="transactionContext"><button id="back" type="button" aria-label="Back to Home" title="Back to Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button><span id="contextAccount"></span><span id="contextBalance"></span><button id="restoreTitleButton" type="button" aria-label="Restore application header" title="Restore application header" aria-expanded="false" hidden><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 15 6-6 6 6"/></svg></button></div>
 <main>
 <section id="home">
-
-<div class="grid">
-<button class="tile" data-page="Accounts"><span class="symbol">💼</span><strong>Accounts</strong><small>Balances &amp; registers</small></button>
-<button class="tile" data-page="Payees"><span class="symbol">👥</span><strong>Payees</strong><small>Find and group payees</small></button>
-<button class="tile" data-page="Budget"><span class="symbol">📊</span><strong>Budget</strong><small>Categories &amp; balances</small></button>
-<button class="tile" data-page="Import"><span class="symbol">📥</span><strong>Transaction Import</strong><small>Empower CSV preview</small></button>
- <button class="tile" data-page="Reports"><span class="symbol">📅</span><strong>Reports</strong><small>Monthly summaries</small></button>
-<button class="tile" data-page="Settings"><span class="symbol">⚙️</span><strong>Settings</strong><small>Backups &amp; preferences</small></button>
+<div class="grid mfp-home-nav">
+<button class="tile" data-page="Accounts"><span class="symbol">💼</span><strong>Accounts</strong></button>
+<button class="tile" data-page="Budget"><span class="symbol">📊</span><strong>Budget</strong></button>
+<button class="tile" data-page="Import"><span class="symbol">📥</span><strong>Import</strong></button>
+<button class="tile" data-page="Reports"><span class="symbol">📅</span><strong>Reports</strong></button>
+<button class="tile" data-page="Payees"><span class="symbol">👥</span><strong>Payees</strong></button>
+<button class="tile" data-page="Settings"><span class="symbol">⚙️</span><strong>Settings</strong></button>
 </div>
-
+<div id="mfp-dashboard" aria-label="Financial dashboard"><p>Loading financial dashboard…</p></div>
 </section>
 <script>
 document.addEventListener("keydown",function(e){
@@ -406,7 +428,7 @@ document.addEventListener("keydown",function(e){
 <script src="dropdown.js?v=20261208-408" defer></script>
 <script src="transaction-editor.js?v=20261209-442" defer></script>
 <script src="../js/memory-diagnostics.js?v=20261204-278" defer></script>
-<script src="bootstrap.js?v=20261209-442" defer></script>
+<script src="bootstrap.js?v=20261209-443" defer></script>
 <script src="empower-preview-core.js?v=20261209-414" defer></script>
 <script src="transaction-file-readers.js?v=20261206-355" defer></script>
 <script src="empower-import.js?v=20261209-442" defer></script>
@@ -414,13 +436,14 @@ document.addEventListener("keydown",function(e){
 <script src="budget-reconciliation-report.js?v=20261209-438" defer></script>
 <script src="report-filter.js?v=20261209-433" defer></script>
 <script src="report-scrollbars.js?v=20261209-441" defer></script>
-<script src="income-expense-report.js?v=20261209-438" defer></script>
-<script src="net-worth-report.js?v=20261209-438" defer></script>
+<script src="income-expense-report.js?v=20261209-443" defer></script>
+<script src="net-worth-report.js?v=20261209-443" defer></script>
  <script src="payees.js?v=20261209-414" defer></script>
- <script src="app.js?v=20261209-442" defer></script>
+ <script src="dashboard.js?v=20261209-443" defer></script>
+<script src="app.js?v=20261209-443" defer></script>
 <script src="ynab-schema.js?v=20261204-303" defer></script>
 <script src="../js/onedrive-browser.js?v=20261209-414" defer></script>
 <script src="ynab4-import.js?v=20261208-402" defer></script>
-<script src="budget-grid.js?v=20261208-408" defer></script>
+<script src="budget-grid.js?v=20261209-443" defer></script>
 </body>
 </html>

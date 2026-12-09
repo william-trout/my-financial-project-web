@@ -73,7 +73,7 @@ function menu(host,open){const b=button("",open);b.className="mfp-import-source-
 function closeActivity(){if(!activity)return;const a=activity;activity=null;a.internal=true;a.api?.destroy();if(a.dialog.open)a.dialog.close();a.dialog.remove();}
 function restoreActivity(view){if(active?.root.isConnected)active.restore(view);}
 function refreshActivity(view){if(active?.root.isConnected)active.reload(view);}
-function render(host){
+function render(host,preset=null){
  const root=el("section",null,"min-width:0;display:flex;flex-direction:column;gap:5px");root.className="mfp-net-worth";host.append(root);
  const toolbar1=el("div",null,"display:flex;align-items:center;gap:5px;flex-wrap:wrap"),toolbar2=el("div",null,"display:flex;align-items:center;gap:5px;flex-wrap:wrap"),summary=el("div","","font-size:12px;color:#40566a"),status=el("div","Loading net worth…","font-size:13px"),gh=el("div",null,"width:100%;min-height:140px"),chartHost=el("div",null,"width:100%;min-height:140px;overflow:auto");gh.className="ag-theme-quartz mfp-report-grid";status.setAttribute("role","status");
  const style=el("style");style.textContent=".mfp-net-worth [data-chart-mark]:focus{outline:none!important;box-shadow:none!important}.mfp-net-worth [data-chart-mark]:focus-visible{outline:1px dashed #507b9e!important;outline-offset:2px}.mfp-net-worth [data-chart-mark][data-pointer-focus]:focus{outline:none!important;box-shadow:none!important}";
@@ -130,7 +130,7 @@ function render(host){
  }
  const observer=new MutationObserver(()=>{if(!connected()){observer.disconnect();window.removeEventListener("resize",resize);api?.destroy();api=null;}});observer.observe(document.body,{childList:true,subtree:true});window.addEventListener("resize",resize);controls();
  active={root,restore(v){if(model)void openActivity(v,true);else pending=v;},reload(v){pending=v;closeActivity();void load();}};
- (async()=>{try{catalog=await window.MFPInstalledDatabase.loadReportCatalog();if(!connected())return;signature=JSON.stringify(catalog.accounts.map(a=>String(a.id)).sort());if(saved?.signature===signature){filter=window.MFPReportFilter.copy(saved.filter);mode=saved.mode;viewMode=saved.viewMode;expanded=new Set(saved.expanded);origin=saved.origin;}else filter=window.MFPReportFilter.defaults(catalog,options);await load();}catch(e){if(connected())status.textContent="Cannot load net worth: "+e.message;}})();
+ (async()=>{try{catalog=await window.MFPInstalledDatabase.loadReportCatalog();if(!connected())return;signature=JSON.stringify(catalog.accounts.map(a=>String(a.id)).sort());if(preset){filter={...window.MFPReportFilter.defaults(catalog,options),from:preset.from,to:preset.to};viewMode=preset.viewMode||"grid";}else if(saved?.signature===signature){filter=window.MFPReportFilter.copy(saved.filter);mode=saved.mode;viewMode=saved.viewMode;expanded=new Set(saved.expanded);origin=saved.origin;}else filter=window.MFPReportFilter.defaults(catalog,options);await load();}catch(e){if(connected())status.textContent="Cannot load net worth: "+e.message;}})();
 }
 window.MFPNetWorthReport=Object.freeze({menu,render,closeActivity,restoreActivity,refreshActivity,buildNetWorth,activityRange});
 })();
