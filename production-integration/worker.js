@@ -788,6 +788,19 @@ const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];
 const cols=t=>q("PRAGMA table_info("+t+")");
 const insert=(t,d)=>{const keys=Object.keys(d).filter(k=>cols(t).some(c=>c.name===k));db.run("INSERT INTO "+t+" ("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>d[k]));};
 const nextIds=new Map();const id=t=>{if(!/INT/i.test(cols(t).find(c=>c.name==="entity_id")?.type||""))return crypto.randomUUID();const n=nextIds.has(t)?nextIds.get(t):q("SELECT COALESCE(MAX(entity_id),0)+1 AS id FROM "+t)[0].id;nextIds.set(t,Number(n)+1);return n;};
+
+const applyPayeeGroup=payeeId=>{
+ const choice=next?.payeeGroup;if(!choice)return;
+ if(!payeeId||String(choice.payee??"").trim().toLowerCase()!==String(next.payee??"").trim().toLowerCase())throw Error("Payee changed; select its group again.");
+ if(next.type==="transfer"||next.transferTo)throw Error("Payee groups cannot be assigned to transfers.");
+ const matches=q("SELECT entity_id FROM payees WHERE lower(trim(name))=lower(trim(?)) AND COALESCE(deleted,0)=0",[next.payee]);
+ if(matches.length!==1||String(matches[0].entity_id)!==String(payeeId))throw Error("Payee name is ambiguous; use Payees management.");
+ let groupId=choice.groupId?String(choice.groupId):null;
+ if(choice.create===true){const name=String(choice.name??"").trim();if(!name||name.length>200)throw Error("Enter a group name (1–200 characters).");groupId=crypto.randomUUID();db.run("INSERT INTO mfp_payee_groups(id,name,parent_id) VALUES(?,?,NULL)",[groupId,name]);}
+ if(groupId){if(!q("SELECT id FROM mfp_payee_groups WHERE id=?",[groupId]).length)throw Error("Payee group no longer exists.");db.run("INSERT INTO mfp_payee_group_members(payee_id,group_id) VALUES(?,?) ON CONFLICT(payee_id) DO UPDATE SET group_id=excluded.group_id WHERE group_id<>excluded.group_id",[String(payeeId),groupId]);}
+ else db.run("DELETE FROM mfp_payee_group_members WHERE payee_id=?",[String(payeeId)]);
+};
+
 const isClosed=accountId=>q("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_closed_accounts'").length&&q("SELECT 1 FROM mfp_closed_accounts WHERE account_id=?",[accountId]).length;
 if(next&&!remove){const source=q("SELECT entity_id FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[next.account])[0];if(source&&isClosed(source.entity_id))throw Error("Reopen this account before adding or editing transactions.");for(const destination of [next.transferTo,...(next.splits||[]).map(x=>x.transferTo)].filter(Boolean)){const target=q("SELECT entity_id FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[destination])[0];if(target&&isClosed(target.entity_id))throw Error("Reopen the destination account before transferring to it.");}}
 const row=old?q("SELECT * FROM transactions WHERE entity_id=? AND COALESCE(deleted,0)=0",[old.id])[0]:null;
@@ -799,6 +812,7 @@ const linked=row?.transfer_transaction_id?q("SELECT * FROM transactions WHERE en
 if((row?.target_account_id||row?.transfer_transaction_id)&&(!linked||linked.transfer_transaction_id!==row.entity_id||linked.account_id!==row.target_account_id||linked.target_account_id!==row.account_id||Math.round((linked.amount_milliunits+row.amount_milliunits)*100)!==0||q("SELECT 1 FROM transaction_splits WHERE parent_transaction_id=?",[linked.entity_id]).length))throw Error("Split or inconsistent transfer link; no changes saved.");
 
 if(remove){db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[old.id]);if(linked)db.run("UPDATE transactions SET deleted=1 WHERE entity_id=?",[linked.entity_id]);return;}
+if(next?.payeeGroup&&(next.type==="transfer"||next.transferTo))throw Error("Payee groups cannot be assigned to transfers.");
 if(next?.splits?.length){
  
  if(row&&row.account_id!==q("SELECT entity_id FROM accounts WHERE name=?",[next.account])[0]?.entity_id)throw Error("Changing the source account of an existing split is not supported.");
@@ -819,6 +833,7 @@ if(next?.splits?.length){
  if(next.splits.reduce((n,line)=>n+cents(line.amount),0)!==cents(next.amount))throw Error("Split total does not match transaction amount.");
  const payeeName=next.payee.trim();let payee=q("SELECT entity_id FROM payees WHERE name=? COLLATE NOCASE",[payeeName])[0]?.entity_id;
  if(!payee){payee=id("payees");insert("payees",{entity_id:payee,name:payeeName});}
+ applyPayeeGroup(payee);
  const parent=row?.entity_id||id("transactions"),saved=[];
  const cats=q("SELECT * FROM categories WHERE COALESCE(deleted,0)=0");
  const groupNames=new Map(q("SELECT * FROM category_groups").map(g=>[g.entity_id,g.name]));
@@ -892,6 +907,7 @@ const acct=q("SELECT * FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[ne
 if(!Number.isFinite(next.amount)||!next.payee.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(next.date))throw Error("Invalid transaction.");
 if(q("SELECT 1 FROM accounts WHERE lower(name)=lower(?)",[next.payee]).length)throw Error("Transfers are not enabled yet.");
 let p=q("SELECT * FROM payees WHERE lower(name)=lower(?)",[next.payee]).find(p=>!p.deleted);if(!p){p={entity_id:id("payees"),name:next.payee,deleted:0,hidden:0};insert("payees",p);}
+applyPayeeGroup(p.entity_id);
 let category=null,invalidLabel=null;const incomeCode=window.TransactionLookups.incomeCode(next.category);if(incomeCode){category=incomeCode;}else if(next.category){const cats=q("SELECT * FROM categories");const table=["category_groups","master_categories","category_group"].find(t=>q("SELECT name FROM sqlite_master WHERE type='table' AND name=?",[t]).length);const groups=table?q("SELECT * FROM "+table):[];const names=new Map([...cats,...groups].map(c=>[c.entity_id??c.id,c.name]));const matches=cats.filter(c=>{const parent=c.parent_category_id??c.parent_id??c.master_category_id??c.category_group_id??c.group_id;const g=c.group_name??c.master_category_name??c.category_group_name??names.get(parent)??"";const label=g&&g!==c.name?g+" → "+c.name:c.name;const income=window.TransactionLookups.incomeCategory(next.category);return (label===next.category||(income&&window.TransactionLookups.incomeCategory(label)===income))&&!c.deleted;});if(matches.length!==1)invalidLabel=next.category;else category=matches[0].entity_id??matches[0].id;}
 const status=q("SELECT DISTINCT cleared FROM transactions").map(r=>r.cleared).find(v=>String(v).toLowerCase()===(next.cleared?"cleared":"uncleared"));if(status===undefined)throw Error("Unrecognized clearing status.");
 const d={account_id:acct.entity_id,payee_id:p.entity_id,category_id:category,amount_milliunits:Math.round(next.amount*100)/100,txn_date:next.date,cleared:row&&/reconciled/i.test(row.cleared||"")?row.cleared:status,accepted:Number(next.approved)};

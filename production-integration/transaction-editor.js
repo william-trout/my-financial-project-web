@@ -138,6 +138,30 @@ function addAmountCalculator(input){
  const tools=document.createElement("div");tools.className="amount-input-tools";wrap.before(tools);tools.append(wrap);
  const button=document.createElement("button");button.type="button";button.className="amount-calculator-button";button.setAttribute("aria-label","Open calculator for "+(input.getAttribute("aria-label")||"amount"));button.title="Calculator";button.textContent="▦";button.onclick=()=>openAmountCalculator(input);tools.append(button);bindAmountCalculator(input);
 }
+
+function choosePayeeGroup(name,prior,onChoose,returnFocus){
+ const api=window.MFPInstalledDatabase;
+ return api.loadPayeeCatalog().then(data=>{
+  const make=(tag,text)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;return e;};
+  const button=(text,fn)=>{const b=make("button",text);b.type="button";b.onclick=fn;return b;};
+  const dialog=make("dialog");dialog.className="mfp-payee-group-picker";dialog.style.cssText="width:min(92vw,520px);max-height:85dvh;overflow:auto;padding:12px;border:1px solid #9aafc0;border-radius:8px;box-sizing:border-box";
+  dialog.append(make("h3","Payee Group"),make("p",name));
+  const normalized=v=>String(v??"").trim().toLowerCase(),matches=data.payees.filter(p=>normalized(p.name)===normalized(name)),existing=matches.length===1?matches[0]:null;
+  const map=new Map(data.groups.map(g=>[String(g.id),g])),path=id=>{const out=[],seen=new Set();while(id&&map.has(String(id))&&!seen.has(String(id))){id=String(id);seen.add(id);const g=map.get(id);out.unshift(g.name);id=g.parentId;}return out.join(" → ");};
+  const groups=data.groups.map(g=>[String(g.id),path(g.id)]).sort((a,b)=>a[1].localeCompare(b[1]));
+  const target=window.MFPDropdown.create([["__none__","No group"],...groups,["__new__","+ Create a group"]],prior?.create?"__new__":prior?.groupId??existing?.groupId??"__none__",{label:"Payee group",minWidth:250});target.style.width="100%";
+  const create=make("div"),label=make("label","New group name"),input=make("input");input.type="text";input.value=prior?.create?prior.name:name;input.style.width="100%";label.append(input);create.append(label);
+  const note=make("p","This changes the group for all transactions using this exact payee, without changing their original payee name. The assignment is saved with the transaction.");note.style.fontSize="12px";
+  const error=make("div");error.style.color="#a42222";error.setAttribute("role","alert");
+  const update=()=>{create.hidden=target.value!=="__new__";};target.addEventListener("change",update);update();
+  const actions=make("div");actions.style.cssText="display:flex;justify-content:flex-end;gap:8px;margin-top:10px";
+  const apply=button("Select",()=>{const id=target.value;if(id==="__new__"){const groupName=input.value.trim();if(!groupName||groupName.length>200){error.textContent="Enter a group name (1–200 characters).";return;}onChoose({create:true,name:groupName,label:groupName,payee:name});}else if(id==="__none__"){onChoose({groupId:null,label:"No group",payee:name});}else{onChoose({groupId:id,label:path(id),payee:name});}dialog.close();});apply.className="editor-primary";
+  actions.append(button("Cancel",()=>dialog.close()),apply);dialog.append(target,create,note,error,actions);document.body.append(dialog);
+  dialog.addEventListener("close",()=>{dialog.remove();returnFocus?.focus({preventScroll:true});},{once:true});dialog.addEventListener("cancel",e=>{e.preventDefault();e.stopPropagation();dialog.close();});
+  dialog.addEventListener("keydown",e=>{if(e.ctrlKey&&e.key==="Enter"){e.preventDefault();e.stopPropagation();apply.click();}});dialog.showModal();target.focus();
+ });
+}
+
 function open({transaction=null,accounts,transactions,defaultAccount,defaultDate=null,onSave,onCancel,onDelete,onConflict,bulkEdit=null,onFinish=null}){
  const previousFocus=document.activeElement;
  const existing=document.getElementById("transaction-editor-overlay");if(existing)existing.remove();
@@ -157,6 +181,11 @@ function open({transaction=null,accounts,transactions,defaultAccount,defaultDate
  const date=field("Date","date",transaction?.date||defaultDate||new Date().toLocaleDateString("en-CA"),true);
  const firstLine=document.createElement("div");firstLine.className="editor-account-date-line";firstLine.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 36px;align-items:end;gap:6px;grid-column:1/-1";const dateWrap=date.closest("label");form.insertBefore(firstLine,accountWrap);firstLine.append(accountWrap,dateWrap);const notesButton=document.createElement("button");notesButton.type="button";notesButton.innerHTML='<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h6"/></svg>';notesButton.title="Transaction notes";notesButton.setAttribute("aria-label","Show or hide transaction notes");notesButton.style.cssText="height:34px;min-width:34px;font-size:22px;border:1px solid #aab3bf;border-radius:5px;background:transparent;color:inherit;cursor:pointer";firstLine.append(notesButton);const notesWrap=document.createElement("label");notesWrap.textContent="Notes";notesWrap.style.cssText="grid-column:1/-1;display:block";const notesInput=document.createElement("textarea");notesInput.rows=4;notesInput.value=transaction?.notes||transaction?.memo||transaction?.note||"";notesInput.style.cssText="display:block;width:100%;min-height:80px;box-sizing:border-box;resize:vertical;white-space:pre-wrap";notesWrap.append(notesInput);notesWrap.hidden=!notesInput.value.trim();firstLine.after(notesWrap);notesButton.onclick=()=>{notesWrap.hidden=!notesWrap.hidden;notesButton.setAttribute("aria-expanded",String(!notesWrap.hidden));if(!notesWrap.hidden)notesInput.focus();};notesButton.setAttribute("aria-expanded",String(!notesWrap.hidden));
  const payee=field("Payee","text",transaction?.payee||"",false);
+ const payeeLabel=payee.closest("label"),payeeRow=document.createElement("div"),payeeGroupButton=document.createElement("button");payeeRow.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) 36px;align-items:end;gap:6px;grid-column:1/-1";payeeLabel.before(payeeRow);payeeRow.append(payeeLabel,payeeGroupButton);payeeGroupButton.type="button";payeeGroupButton.innerHTML='<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg>';payeeGroupButton.setAttribute("aria-label","Choose payee group");payeeGroupButton.title="Choose payee group";payeeGroupButton.style.cssText="display:flex;align-items:center;justify-content:center;height:34px;width:34px;padding:0;border:1px solid #aab3bf;border-radius:5px;background:transparent;color:inherit;cursor:pointer";
+ let pendingPayeeGroup=null;const groupInfo=document.createElement("small");groupInfo.style.cssText="grid-column:1/-1;color:#345a78;margin-top:-3px";groupInfo.hidden=true;payeeRow.after(groupInfo);
+ function updateGroupButton(){const name=payee.value.trim();if(pendingPayeeGroup&&pendingPayeeGroup.payee.toLowerCase()!==name.toLowerCase())pendingPayeeGroup=null;payeeGroupButton.disabled=!name;groupInfo.hidden=!pendingPayeeGroup;groupInfo.textContent=pendingPayeeGroup?"Payee group: "+pendingPayeeGroup.label+" (on save)":"";payeeGroupButton.title=pendingPayeeGroup?"Payee group: "+pendingPayeeGroup.label:"Choose payee group";}
+ payeeGroupButton.onclick=async()=>{const name=payee.value.trim();if(!name)return;payeeGroupButton.disabled=true;try{await choosePayeeGroup(name,pendingPayeeGroup,choice=>{if(payee.value.trim().toLowerCase()===name.toLowerCase()){pendingPayeeGroup=choice;updateGroupButton();}},payeeGroupButton);}catch(e){alert("Cannot load payee groups: "+e.message);}finally{updateGroupButton();}};
+ payee.addEventListener("input",updateGroupButton);payee.addEventListener("change",updateGroupButton);updateGroupButton();
  attachAutocomplete(payee,"payee");
  const category=field("Category","text",transaction?.splits?"":transaction?.transferTo?"Transfer : "+transaction.transferTo:(window.TransactionLookups.incomeCategory(transaction?.category)||transaction?.category||(transaction?.amount>0&&accounts.find(a=>a.name===transaction.account)?.onBudget?"Income Available This Month":"")),false);
  // Use a non-label container so tapping autocomplete suggestions cannot activate the field label.
@@ -276,6 +305,7 @@ function updateDirection(reset=false){const type=accounts.find(a=>a.name===accou
      if(dest){next.type="transfer";next.transferTo=dest.name;next.transferCategory=transferBudgetWrap.hidden?"":transferBudgetInput.value.trim();next.category="";if(!transferBudgetWrap.hidden&&!next.transferCategory){error.textContent="Choose a budget category for this cross-budget transfer.";return;}}
      
    }
+   if(pendingPayeeGroup){if(next.type==="transfer"){error.textContent="Payee grouping is not available for transfer transactions.";return;}next.payeeGroup={groupId:pendingPayeeGroup.groupId??null,create:!!pendingPayeeGroup.create,name:pendingPayeeGroup.name??"",payee:pendingPayeeGroup.payee};}
    save.disabled=cancel.disabled=true;try{await onSave(next,transaction);window.TransactionLookups.addPayee(next.payee);close("saved");}catch(e){if(e.code==="MFP_OCC"&&onConflict){alert(e.message);close("conflict");await onConflict();}else error.textContent=e.message;}finally{save.disabled=cancel.disabled=false;}
  };
  overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay,()=>{overlay.removeEventListener("keydown",onKey);overlay.removeEventListener("keydown",bulkEscape,true);restoreFocus();onCancel?.();finish("cancelled");});overlay.addEventListener("keydown",onKey);if(bulkEdit)overlay.addEventListener("keydown",bulkEscape,true);
