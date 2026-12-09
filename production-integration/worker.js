@@ -1787,6 +1787,21 @@ async function prepareBudgetFile(bytes){
  }
 }
 
+
+function normalizeReportCategories(categories,groups){
+ const fold=s=>String(s??"").trim().replace(/\s+/g," ").toLowerCase(),strip=s=>String(s??"").replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,"").trim(),hiddenRoot=s=>/^hidden(?:\s+categories)?$/i.test(String(s??"").trim());
+ const preferred=new Map();for(const [i,g] of groups.entries()){if(hiddenRoot(g.name)||g.id==="MasterCategory/__Hidden__")continue;const k=fold(strip(g.name)),prev=preferred.get(k);if(!prev||prev.hidden&&!g.hidden)preferred.set(k,{name:strip(g.name),rank:i,hidden:g.hidden});}
+ const normalized=categories.map(c=>{
+  if(c.income||c.optional)return {...c,logicalGroup:c.groupId,logicalCategory:c.id};
+  const parts=String(c.name??"").split(String.fromCharCode(96)).map(x=>x.trim()),legacy=(c.hidden||hiddenRoot(c.group)||c.groupId==="MasterCategory/__Hidden__")&&parts.length===3&&parts.every(Boolean);
+  const label=strip(legacy?parts[0]:hiddenRoot(c.group)||c.groupId==="MasterCategory/__Hidden__"?"Other categories":c.group)||"Other categories",name=strip(legacy?parts[1]:c.name)||"Uncategorized",key=fold(label),preferredGroup=preferred.get(key);
+  return {...c,group:preferredGroup?.name||label,name,logicalGroup:"group:"+key,logicalCategory:JSON.stringify([key,fold(name)]),groupOrder:preferredGroup?.rank??c.groupOrder};
+ });
+ const rank=new Map();for(const c of normalized){const old=rank.get(c.logicalCategory);if(!old||old.hidden&&!c.hidden||old.hidden===c.hidden&&c.categoryOrder<old.categoryOrder)rank.set(c.logicalCategory,c);}
+ for(const c of normalized){const r=rank.get(c.logicalCategory);c.name=r.name;c.categoryOrder=r.categoryOrder;}
+ return normalized.sort((a,b)=>a.groupOrder-b.groupOrder||a.categoryOrder-b.categoryOrder);
+}
+
 async function loadReportCatalog(){
  if(!native)throw Error("Open a budget first.");
  const metadata=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog();
@@ -1806,7 +1821,7 @@ async function loadReportCatalog(){
  // Keep the report filter grouped in the same order as the Budget screen as well.
  categories.sort((a,b)=>a.groupOrder-b.groupOrder||a.categoryOrder-b.categoryOrder);
  const bounds=no("SELECT MIN(txn_date) AS first,MAX(txn_date) AS last FROM transactions WHERE COALESCE(deleted,0)=0")||{};
- return {accounts:metadata.accounts,categories,first:bounds.first,last:bounds.last};
+ return {accounts:metadata.accounts,categories:normalizeReportCategories(categories,catalog.groups),payeeGroups:nr("SELECT id,name,parent_id AS parentId FROM mfp_payee_groups ORDER BY name COLLATE NOCASE"),first:bounds.first,last:bounds.last};
 }
 function loadReportPostings(filter){
  if(!native)throw Error("Open a budget first.");
@@ -1819,7 +1834,7 @@ function loadReportPostings(filter){
  // On-budget activity uses exactly the same SQL view as the budget. It includes
  // categorized transfers crossing the budget boundary and excludes internal transfers.
  // Explicitly selected off-budget accounts contribute only ordinary non-transfer postings.
- const sql="WITH lines AS (SELECT l.transaction_id id,l.category_id,l.cents FROM mfp_budget_lines l UNION ALL SELECT t.entity_id,t.category_id,CAST(ROUND(t.amount_milliunits*100) AS INTEGER) FROM transactions t JOIN accounts a ON a.entity_id=t.account_id WHERE COALESCE(a.on_budget,0)=0 AND COALESCE(t.deleted,0)=0 AND COALESCE(t.target_account_id,'')='' AND COALESCE(t.transfer_transaction_id,'')='' AND NOT EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers x WHERE x.counterpart_id=t.entity_id) UNION ALL SELECT t.entity_id,s.category_id,CAST(ROUND(s.amount_milliunits*100) AS INTEGER) FROM transactions t JOIN accounts a ON a.entity_id=t.account_id JOIN transaction_splits s ON s.parent_transaction_id=t.entity_id WHERE COALESCE(a.on_budget,0)=0 AND COALESCE(t.deleted,0)=0 AND COALESCE(t.target_account_id,'')='' AND COALESCE(t.transfer_transaction_id,'')='' AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers x WHERE x.split_id=s.entity_id)), selected AS (SELECT CAST(t.entity_id AS TEXT) AS id,t.txn_date AS date,a.name AS account,COALESCE(p.name,'') AS payee,COALESCE(pg.name,p.name,'') AS displayPayee,CASE WHEN pg.id IS NOT NULL THEN 'group:'||pg.id ELSE 'payee:'||COALESCE(CAST(p.entity_id AS TEXT),'') END AS payeeKey,CASE WHEN l.category_id IN ('Category/__ImmediateIncome__','Category/__DeferredIncome__') OR EXISTS(SELECT 1 FROM categories c WHERE c.entity_id=l.category_id) THEN CAST(l.category_id AS TEXT) ELSE '__unassigned__' END AS categoryId,l.cents FROM lines l JOIN transactions t ON t.entity_id=l.id JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN mfp_payee_group_members pm ON pm.payee_id=CAST(t.payee_id AS TEXT) LEFT JOIN mfp_payee_groups pg ON pg.id=pm.group_id WHERE COALESCE(a.deleted,0)=0 AND COALESCE(t.deleted,0)=0 AND t.txn_date>=? AND t.txn_date<=? AND CAST(t.account_id AS TEXT) IN ("+marks(accounts)+")) SELECT * FROM selected WHERE categoryId IN ("+marks(categories)+") ORDER BY date,id,categoryId,cents";
+ const sql="WITH lines AS (SELECT l.transaction_id id,l.category_id,l.cents FROM mfp_budget_lines l UNION ALL SELECT t.entity_id,t.category_id,CAST(ROUND(t.amount_milliunits*100) AS INTEGER) FROM transactions t JOIN accounts a ON a.entity_id=t.account_id WHERE COALESCE(a.on_budget,0)=0 AND COALESCE(t.deleted,0)=0 AND COALESCE(t.target_account_id,'')='' AND COALESCE(t.transfer_transaction_id,'')='' AND NOT EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers x WHERE x.counterpart_id=t.entity_id) UNION ALL SELECT t.entity_id,s.category_id,CAST(ROUND(s.amount_milliunits*100) AS INTEGER) FROM transactions t JOIN accounts a ON a.entity_id=t.account_id JOIN transaction_splits s ON s.parent_transaction_id=t.entity_id WHERE COALESCE(a.on_budget,0)=0 AND COALESCE(t.deleted,0)=0 AND COALESCE(t.target_account_id,'')='' AND COALESCE(t.transfer_transaction_id,'')='' AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers x WHERE x.split_id=s.entity_id)), selected AS (SELECT CAST(t.entity_id AS TEXT) AS id,t.txn_date AS date,a.name AS account,COALESCE(p.name,'') AS payee,COALESCE(pg.name,p.name,'') AS displayPayee,CASE WHEN pg.id IS NOT NULL THEN 'group:'||pg.id ELSE 'payee:'||COALESCE(CAST(p.entity_id AS TEXT),'') END AS payeeKey,COALESCE(CAST(p.entity_id AS TEXT),'') AS payeeId,pg.id AS payeeGroupId,CASE WHEN l.category_id IN ('Category/__ImmediateIncome__','Category/__DeferredIncome__') OR EXISTS(SELECT 1 FROM categories c WHERE c.entity_id=l.category_id) THEN CAST(l.category_id AS TEXT) ELSE '__unassigned__' END AS categoryId,l.cents FROM lines l JOIN transactions t ON t.entity_id=l.id JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN mfp_payee_group_members pm ON pm.payee_id=CAST(t.payee_id AS TEXT) LEFT JOIN mfp_payee_groups pg ON pg.id=pm.group_id WHERE COALESCE(a.deleted,0)=0 AND COALESCE(t.deleted,0)=0 AND t.txn_date>=? AND t.txn_date<=? AND CAST(t.account_id AS TEXT) IN ("+marks(accounts)+")) SELECT * FROM selected WHERE categoryId IN ("+marks(categories)+") ORDER BY date,id,categoryId,cents";
  return nr(sql,[filter.from,filter.to,...accounts,...categories]).map((r,i)=>({...r,lineId:String(i)}));
 }
 

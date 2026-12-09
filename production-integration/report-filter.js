@@ -4,7 +4,7 @@
 const el=(tag,text,style)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(style)e.style.cssText=style;return e;};
 const button=(text,action)=>{const b=el("button",text);b.type="button";b.onclick=action;return b;};
 const dateText=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
-const defaults=(c,{onBudgetOnly=false,includeClosed=false,includeCategories=true}={})=>{const now=new Date();return {from:now.getFullYear()+"-01-01",to:dateText(now),accountIds:c.accounts.filter(a=>(includeClosed||!a.closed)&&(!onBudgetOnly||a.onBudget)).map(a=>String(a.id)),categoryIds:includeCategories?(c.categories||[]).filter(c=>!c.hidden&&!c.deleted).map(c=>String(c.id)):[]};};
+const defaults=(c,{onBudgetOnly=false,includeClosed=false,includeCategories=true,includeAllCategories=false}={})=>{const now=new Date();return {from:now.getFullYear()+"-01-01",to:dateText(now),accountIds:c.accounts.filter(a=>(includeClosed||!a.closed)&&(!onBudgetOnly||a.onBudget)).map(a=>String(a.id)),categoryIds:includeCategories?(c.categories||[]).filter(c=>includeAllCategories||!c.hidden&&!c.deleted).map(c=>String(c.id)):[]};};
 const copy=f=>({from:f.from,to:f.to,accountIds:[...f.accountIds],categoryIds:[...f.categoryIds]});
 const summarize=(f,{includeCategories=true}={})=>f.from+" – "+f.to+" · "+f.accountIds.length+" accounts"+(includeCategories?" · "+f.categoryIds.length+" categories":"");
 // The report uses the same touch-safe option menus as the transaction editor.
