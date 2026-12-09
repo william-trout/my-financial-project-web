@@ -103,12 +103,12 @@ function render(host){
  reportIcon(month,"Monthly",["M4 5h16v16H4zM8 3v4M16 3v4M4 10h16M8 14h2M14 14h2M8 17h2"],true);
  reportIcon(year,"Annual",["M4 5h16v16H4zM8 3v4M16 3v4M4 10h16M8 14h2M12 14h2M16 14h1M8 17h2M12 17h2M16 17h1"],true);
  reportIcon(print,"Print report",["M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6zM18 12h.01"]);
- reportIcon(expandAll,"Expand all",["M4 5h16M4 19h16M8 11l4-4 4 4M8 13l4 4 4-4"]);
- reportIcon(collapse,"Collapse all",["M4 5h16M4 19h16M8 8l4 4 4-4M8 16l4-4 4 4"]);
+ reportIcon(expandAll,"Expand all",["m7 9 5-5 5 5M7 15l5 5 5-5"]);
+ reportIcon(collapse,"Collapse all",["m7 4 5 5 5-5M7 20l5-5 5 5"]);
  reportIcon(viewGrid,"Grid",["M3 4h18v16H3zM3 9h18M3 14h18M10 9v11M16 9v11"]);
  reportIcon(viewChart,"Chart",["M3 3v18h18M7 17v-5M12 17V7M17 17V4"]);
- reportIcon(cashChart,"Cash Flow",["M3 12h18M6 12V5h3v7M11 12v6h3v-6M16 12V3h3v9"]);
- reportIcon(categoryChart,"Category Expenses",["M11 3a9 9 0 1 0 10 10H11zM15 3v6h6a7 7 0 0 0-6-6z"]);
+ reportIcon(cashChart,"Cash Flow",["M3 12h18M6 12V5h3v7M11 12v6h3v-6M16 12V3h3v9"],true);
+ reportIcon(categoryChart,"Categories",["M11 3a9 9 0 1 0 10 10H11zM15 3v6h6a7 7 0 0 0-6-6z"],true);
  toolbar1.append(filterButton,month,year,print,expandAll,collapse);toolbar2.append(viewGrid,viewChart,cashChart,categoryChart);controls.append(toolbar1,toolbar2);const chartStyle=el("style");chartStyle.textContent=".mfp-income-expense [data-chart-mark]:focus{outline:none!important;box-shadow:none!important}.mfp-income-expense [data-chart-mark]:focus-visible{outline:1px dashed #507b9e!important;outline-offset:2px}.mfp-income-expense [data-chart-mark][data-pointer-focus]:focus{outline:none!important;box-shadow:none!important}";root.append(chartStyle,controls,summary,status,gh,chartHost);
  const connected=()=>root.isConnected;
  function save(){if(filter)saved={signature,filter:window.MFPReportFilter.copy(filter),mode,viewMode,chartKind,expanded:[...expanded],origin:lastOrigin};}
