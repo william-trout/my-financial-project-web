@@ -1791,17 +1791,20 @@ async function loadReportCatalog(){
  if(!native)throw Error("Open a budget first.");
  const metadata=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog();
  const groups=new Map(catalog.groups.map(g=>[String(g.id),g]));
- const categories=catalog.categories.map(c=>({...c,id:String(c.id),deleted:false}));
+ const groupRank=new Map(catalog.groups.map((g,i)=>[String(g.id),i]));
+ const categories=catalog.categories.map((c,i)=>({...c,id:String(c.id),deleted:false,groupOrder:groupRank.get(String(c.groupId))??catalog.groups.length,categoryOrder:i}));
  const known=new Set(categories.map(c=>c.id));
  for(const r of nr("SELECT * FROM categories WHERE COALESCE(deleted,0)<>0")){
   const id=String(r.entity_id??r.id),groupId=String(r.group_id??r.parent_category_id??r.parent_id??r.master_category_id??r.category_group_id??"");
-  if(!known.has(id)){categories.push({id,name:String(r.name||id),group:groups.get(groupId)?.name||"Deleted categories",groupId,hidden:true,deleted:true});known.add(id);}
+  if(!known.has(id)){categories.push({id,name:String(r.name||id),group:groups.get(groupId)?.name||"Deleted categories",groupId,hidden:true,deleted:true,groupOrder:groupRank.get(groupId)??catalog.groups.length,categoryOrder:categories.length});known.add(id);}
  }
  for(const [id,name] of [["Category/__ImmediateIncome__","Income this month"],["Category/__DeferredIncome__","Income next month"]]){
-  const existing=categories.find(c=>c.id===id),fields={id,name,group:"Income",groupId:"__income__",hidden:false,deleted:false,income:true};
+  const existing=categories.find(c=>c.id===id),fields={id,name,group:"Income",groupId:"__income__",hidden:false,deleted:false,income:true,groupOrder:-1,categoryOrder:id==="Category/__ImmediateIncome__"?-2:-1};
   if(existing)Object.assign(existing,fields);else categories.unshift(fields);
  }
- categories.push({id:"__unassigned__",name:"Unassigned / invalid categories",group:"Unassigned",groupId:"__unassigned__",hidden:false,deleted:false,optional:true});
+ categories.push({id:"__unassigned__",name:"Unassigned / invalid categories",group:"Unassigned",groupId:"__unassigned__",hidden:false,deleted:false,optional:true,groupOrder:catalog.groups.length+1,categoryOrder:categories.length});
+ // Keep the report filter grouped in the same order as the Budget screen as well.
+ categories.sort((a,b)=>a.groupOrder-b.groupOrder||a.categoryOrder-b.categoryOrder);
  const bounds=no("SELECT MIN(txn_date) AS first,MAX(txn_date) AS last FROM transactions WHERE COALESCE(deleted,0)=0")||{};
  return {accounts:metadata.accounts,categories,first:bounds.first,last:bounds.last};
 }
