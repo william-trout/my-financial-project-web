@@ -1,6 +1,6 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261208-402";
-import {createDispatcher} from "./service-contract.js?v=20261209-413";
-import "./empower-preview-core.js?v=20261209-413";
+import {createDispatcher} from "./service-contract.js?v=20261209-414";
+import "./empower-preview-core.js?v=20261209-414";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
