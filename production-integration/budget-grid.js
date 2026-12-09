@@ -374,9 +374,10 @@ const overspendingDialog=(p,month)=>{
      return;
     }
     const f=api?.getFocusedCell(),data=f&&api.getDisplayedRowAtIndex(f.rowIndex)?.data;
-    if((e.code==="NumpadAdd"||e.code==="NumpadSubtract")&&f?.column.getColId()==="category"&&data?.group){
+    const keypad=window.MFPTreeKey(e);
+    if(keypad!==null&&data?.group){
      e.preventDefault();e.stopImmediatePropagation();
-     const id=String(data.group.id),expand=operator==="+";
+     const id=String(data.group.id),expand=keypad;
      if(!e.repeat&&collapsed.has(id)===expand){
       const groupRow=rows.findIndex(r=>r.id==="group:"+id);
       pendingMonthFocus={id:"group:"+id,index:groupRow>=0?groupRow:f.rowIndex,col:"category",restoreDOMFocus:true};

@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 407";
+document.getElementById("appBuild").textContent="JS 408";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -281,7 +281,7 @@ const container=document.getElementById("accountContent");container.replaceChild
 for(const [title,onBudget] of [["On-Budget Accounts",true],["Off-Budget Accounts",false]]){
 const accounts=orderedAccounts(onBudget).filter(a=>!a.closed);
 const section=document.createElement("section");section.className="account-group";
-const key=onBudget?"budget":"offbudget";const heading=document.createElement("button");heading.type="button";heading.className="account-closed-toggle";heading.setAttribute("aria-expanded",String(accountSectionsOpen[key]));heading.textContent=(accountSectionsOpen[key]?"▾ ":"▸ ")+title+" ("+accounts.length+")";const sectionContent=document.createElement("div");sectionContent.dataset.accountGroup=key;sectionContent.hidden=!accountSectionsOpen[key];heading.onclick=()=>{accountSectionsOpen[key]=!accountSectionsOpen[key];sectionContent.hidden=!accountSectionsOpen[key];heading.setAttribute("aria-expanded",String(accountSectionsOpen[key]));heading.textContent=(accountSectionsOpen[key]?"▾ ":"▸ ")+title+" ("+accounts.length+")";if(accountSectionsOpen[key])requestAnimationFrame(initAccountGrid);};section.append(heading,sectionContent);
+const key=onBudget?"budget":"offbudget";const heading=document.createElement("button");heading.type="button";heading.className="account-closed-toggle";heading.dataset.mfpTreeToggle="1";heading.setAttribute("aria-expanded",String(accountSectionsOpen[key]));heading.textContent=(accountSectionsOpen[key]?"▾ ":"▸ ")+title+" ("+accounts.length+")";const sectionContent=document.createElement("div");sectionContent.dataset.accountGroup=key;sectionContent.hidden=!accountSectionsOpen[key];heading.onclick=()=>{accountSectionsOpen[key]=!accountSectionsOpen[key];sectionContent.hidden=!accountSectionsOpen[key];heading.setAttribute("aria-expanded",String(accountSectionsOpen[key]));heading.textContent=(accountSectionsOpen[key]?"▾ ":"▸ ")+title+" ("+accounts.length+")";if(accountSectionsOpen[key])requestAnimationFrame(initAccountGrid);};section.append(heading,sectionContent);
 let accountGridInitialized=false;function initAccountGrid(){if(accountGridInitialized||!sectionContent.isConnected||sectionContent.hidden)return;accountGridInitialized=true;makeGrid(sectionContent,"accounts",accounts.map(a=>({id:a.id,name:a.name,type:mfpAccountTypeLabel(a.type),balance:a.balance,lastReconciled:a.lastReconciled||""})),[{title:"Order",field:"order",locked:true,width:25},{title:"Reconcile",field:"reconcile",locked:true,width:32,headerSort:false},{title:"Edit",field:"edit",locked:true,width:30,headerSort:false,formatter:c=>gridButton("Edit",()=>editAccountSetup(accounts.find(a=>a.name===c.getRow().getData().name)))},{title:"Balance",field:"balance",width:130,hozAlign:"right",formatter:c=>money(c.getValue())},{title:"Account",field:"name",width:180,formatter:c=>gridButton(c.getValue(),()=>showRegister(accounts.find(a=>a.name===c.getValue())))},{title:"Last Reconciled",field:"lastReconciled",width:125},{title:"Type",field:"type",width:120,hide:true}]);sectionContent.append(subtotal);}
 const subtotal=document.createElement("div");subtotal.className="subtotal";
 const label=document.createElement("span");label.textContent="Subtotal";
@@ -290,7 +290,7 @@ subtotal.append(label,amount);sectionContent.append(subtotal);container.append(s
 }
 const closedAccounts=sampleAccounts.filter(a=>a.closed);
 {const closedSection=document.createElement("section");closedSection.className="account-group";
-const closedToggle=document.createElement("button");closedToggle.type="button";closedToggle.className="account-closed-toggle";
+const closedToggle=document.createElement("button");closedToggle.type="button";closedToggle.className="account-closed-toggle";closedToggle.dataset.mfpTreeToggle="1";
 const closedList=document.createElement("div");closedList.hidden=!accountSectionsOpen.closed;
 const updateClosedLabel=()=>{closedToggle.setAttribute("aria-expanded",String(accountSectionsOpen.closed));closedToggle.textContent=(accountSectionsOpen.closed?"▾ ":"▸ ")+"Closed Accounts ("+closedAccounts.length+")";};
 updateClosedLabel();let closedGridInitialized=false;
@@ -577,7 +577,7 @@ function renderSqlTransactions(key,editFocus=null){
    const group=addText(menu,"div","account-filter-group","");
    let parent=group;
    if(title==="Closed Accounts"){
-    closedHeading=addText(group,"button","custom-category-option","");closedHeading.type="button";closedHeading.style.cssText="display:block;width:100%;text-align:left;font-weight:700;background:#e8eff5;padding:8px";
+    closedHeading=addText(group,"button","custom-category-option","");closedHeading.type="button";closedHeading.dataset.mfpTreeToggle="1";closedHeading.style.cssText="display:block;width:100%;text-align:left;font-weight:700;background:#e8eff5;padding:8px";
     closedItems=addText(group,"div","","");parent=closedItems;collapseClosed();
     closedHeading.onclick=()=>{if(!closedItems.hidden)collapseClosed();else{closedItems.hidden=false;closedHeading.setAttribute("aria-expanded","true");closedHeading.textContent="▾ Closed Accounts ("+items.length+")";}refreshFloatingActions();};
    }else{const heading=addText(group,"div","custom-category-option",title);heading.style.cssText="font-weight:700;background:#e8eff5;padding:8px";}
@@ -696,7 +696,7 @@ function renderAllTransactions(){
  accountTrigger.onclick=()=>{if(floatingSelect?.menu===accountFilter){closeFloatingSelect();return;}openFloatingActions(accountTrigger,accountFilter);};
  document.addEventListener("pointerdown",event=>{if(accountWrap.isConnected&&!accountWrap.contains(event.target))closeAccounts();},true);
  const activeGroup=addText(accountFilter,"div","account-filter-group","");const activeHeading=addText(activeGroup,"div","custom-category-option","Active Accounts");activeHeading.style.cssText="font-weight:700;background:#e8eff5;padding:8px";
- const closedGroup=addText(accountFilter,"div","account-filter-group","");const closedHeading=document.createElement("button");closedHeading.type="button";closedHeading.className="custom-category-option";closedHeading.style.cssText="display:block;width:100%;text-align:left;font-weight:700;background:#e8eff5;padding:8px";const closedItems=document.createElement("div");closedItems.hidden=true;const closedCount=sampleAccounts.filter(a=>a.closed).length;closedHeading.textContent="▸ Closed Accounts ("+closedCount+")";closedHeading.setAttribute("aria-expanded","false");closedHeading.onclick=e=>{e.stopPropagation();closedItems.hidden=!closedItems.hidden;closedHeading.setAttribute("aria-expanded",String(!closedItems.hidden));closedHeading.textContent=(closedItems.hidden?"▸ ":"▾ ")+"Closed Accounts ("+closedCount+")";refreshFloatingActions();};closedGroup.append(closedHeading,closedItems);
+ const closedGroup=addText(accountFilter,"div","account-filter-group","");const closedHeading=document.createElement("button");closedHeading.type="button";closedHeading.className="custom-category-option";closedHeading.dataset.mfpTreeToggle="1";closedHeading.style.cssText="display:block;width:100%;text-align:left;font-weight:700;background:#e8eff5;padding:8px";const closedItems=document.createElement("div");closedItems.hidden=true;const closedCount=sampleAccounts.filter(a=>a.closed).length;closedHeading.textContent="▸ Closed Accounts ("+closedCount+")";closedHeading.setAttribute("aria-expanded","false");closedHeading.onclick=e=>{e.stopPropagation();closedItems.hidden=!closedItems.hidden;closedHeading.setAttribute("aria-expanded",String(!closedItems.hidden));closedHeading.textContent=(closedItems.hidden?"▸ ":"▾ ")+"Closed Accounts ("+closedCount+")";refreshFloatingActions();};closedGroup.append(closedHeading,closedItems);
  for(const account of accountsInDisplayOrder()){const parent=account.closed?closedItems:activeGroup;const label=addText(parent,"label","custom-category-option account-filter-item","");label.style.display="flex";label.style.whiteSpace="normal";label.style.boxSizing="border-box";const checkbox=document.createElement("input");checkbox.type="checkbox";checkbox.checked=selectedAllAccounts().includes(account.name);label.append(checkbox,document.createTextNode(" "+account.name));accountChecks.set(account.name,checkbox);checkbox.onchange=()=>{allAccountFilter=[...accountChecks].filter(([,box])=>box.checked).map(([name])=>name);refreshAccounts();populate();};}
  clearEvery.onclick=()=>{allAccountFilter=[];for(const box of accountChecks.values())box.checked=false;refreshAccounts();populate();};refreshAccounts();
  const selectionPanel=addText(container,"div","selection-panel","");
@@ -754,6 +754,44 @@ function arrangeSettingsAccordions(){
  const configs=[["mfp-database-storage","Database Status"],["local-database-setup","Load Budget"],["ynab4-import-settings","Import YNAB4"],["backup-recovery-settings","Backup & Recovery"],["empower-import-settings","Transaction Import Configuration"],["memory-diagnostics","Memory Diagnostics"]];
  for(const [id,title] of configs){const section=host.querySelector("#"+id);if(!section||section.closest("details.mfp-settings-accordion"))continue;const details=document.createElement("details");details.className="mfp-settings-accordion";details.style.cssText="border:1px solid #b9c7d5;border-radius:9px;margin:8px 0;background:var(--panel-bg,#fff);overflow:hidden";const summary=document.createElement("summary");summary.textContent=title;summary.style.cssText="padding:14px 16px;font-weight:700;cursor:pointer;min-height:20px";details.append(summary);section.before(details);details.append(section);section.style.margin="0";section.querySelector("h3")?.remove();details.addEventListener("toggle",()=>{if(details.open){for(const other of host.querySelectorAll("details.mfp-settings-accordion"))if(other!==details)other.open=false;}});}
 }
+
+// Numeric keypad tree commands: never intercept arithmetic or ordinary text entry.
+function mfpTreeKey(e){
+ if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey)return null;
+ if(e.code==="NumpadAdd"||(e.location===3&&e.key==="+"))return true;
+ if(e.code==="NumpadSubtract"||(e.location===3&&(e.key==="-"||e.key==="−")))return false;
+ return null;
+}
+function mfpTreeTarget(el){
+ if(!el?.closest||el.closest("input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable]:not([contenteditable=false]),.ag-cell-inline-editing,.amount-calculator-overlay"))return null;
+ // A native details node owns its descendants; nested nodes take precedence.
+ const details=el.closest("details");
+ if(details){const summary=details.querySelector(":scope > summary");if(summary)return {open:details.open,focus:summary,set:expand=>{details.open=expand;}};}
+ const heading=el.closest("button[data-mfp-tree-toggle]");
+ const group=el.closest(".account-group,.account-filter-group");
+ const toggle=heading||group?.querySelector("button[data-mfp-tree-toggle]");
+ if(toggle)return {open:toggle.getAttribute("aria-expanded")==="true",focus:toggle,set:expand=>{if((toggle.getAttribute("aria-expanded")==="true")!==expand)toggle.click();}};
+ // Shared account dropdowns keep the closed-account list beside its heading.
+ const closed=el.closest("[data-mfp-closed-account-list]");
+ const preceding=closed?.previousElementSibling;
+ if(preceding?.matches("button[data-mfp-tree-toggle]"))return {open:preceding.getAttribute("aria-expanded")==="true",focus:preceding,set:expand=>{if((preceding.getAttribute("aria-expanded")==="true")!==expand)preceding.click();}};
+ return null;
+}
+window.MFPTreeKey=mfpTreeKey;
+document.addEventListener("keydown",e=>{
+ const expand=mfpTreeKey(e);if(expand===null)return;
+ // Custom grids implement their own tree/amount-cell behavior.
+ if(e.target?.closest?.(".budget-screen-grid,.mfp-report-grid"))return;
+ // Floating action pickers retain focus on their trigger, not the highlighted row.
+ const floating=floatingSelect?.actions?floatingSelect:null;
+ const active=floating?floating.items[floating.index]:e.target;
+ const tree=mfpTreeTarget(active);if(!tree)return;
+ e.preventDefault();e.stopImmediatePropagation();
+ if(tree.open!==expand&&!e.repeat)tree.set(expand);
+ if(floating){refreshFloatingActions();const i=floating.items.indexOf(tree.focus);if(i>=0)highlightFloatingSelect(i);}
+ else if(!expand||active===tree.focus)tree.focus.focus({preventScroll:true});
+},true);
+
 // Settings and Payees keyboard navigation: arrows move through controls, Escape collapses the active accordion.
 document.addEventListener("keydown",e=>{
  const page=document.getElementById("pageTitle")?.textContent;
