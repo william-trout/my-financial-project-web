@@ -7,7 +7,7 @@ window.MFPGridResize=(()=>{
   return Math.max(min,Math.min(max,column.getActualWidth()+delta));
  }
  function createGrid(host,options){
-  const api=window.agGrid.createGrid(host,options);registered.set(host,api);return api;
+  const api=window.agGrid.createGrid(host,options);registered.set(host,api);window.MFPScrollbars?.registerGrid(host,api);return api;
  }
  function onKey(e){
   if(e.defaultPrevented||e.isComposing||!e.ctrlKey||e.shiftKey||e.altKey||e.metaKey||!["ArrowLeft","ArrowRight"].includes(e.key))return;
