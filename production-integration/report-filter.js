@@ -10,7 +10,7 @@ const summarize=(f,{includeCategories=true}={})=>f.from+" – "+f.to+" · "+f.ac
 // The report uses the same touch-safe option menus as the transaction editor.
 function reportDate(label,value,catalog){
  const wrap=el("div",null,"display:flex;align-items:center;gap:2px;flex-wrap:nowrap");
- const now=new Date().getFullYear(),first=Math.min(now-20,Number(catalog.first?.slice(0,4))||now,Number(value.slice(0,4))||now),last=Math.max(now+5,Number(catalog.last?.slice(0,4))||now,Number(value.slice(0,4))||now);
+ const now=new Date().getFullYear(),first=Math.min(2017,now-20,Number(catalog.first?.slice(0,4))||now,Number(value.slice(0,4))||now),last=Math.max(now+5,Number(catalog.last?.slice(0,4))||now,Number(value.slice(0,4))||now);
  const years=Array.from({length:last-first+1},(_,i)=>[String(first+i),String(first+i)]),months=Array.from({length:12},(_,i)=>[String(i+1).padStart(2,"0"),new Date(2000,i,1).toLocaleString("en-US",{month:"short"})]),days=Array.from({length:31},(_,i)=>[String(i+1).padStart(2,"0"),String(i+1)]);
  const [y,m,d]=value.split("-"),month=window.MFPDropdown.create(months,m,{label:label+" month",minWidth:110}),day=window.MFPDropdown.create(days,d,{label:label+" day",minWidth:90}),year=window.MFPDropdown.create(years,y,{label:label+" year",minWidth:110});
  for(const [b,width] of [[month,69],[day,52],[year,76]])b.style.cssText="width:"+width+"px;min-width:0;padding:4px 5px;font-size:12px;height:30px;flex:0 0 auto";
@@ -27,7 +27,7 @@ function open(catalog,current,onApply,options={}){
  const heading=el("div",null,"display:flex;justify-content:space-between;align-items:center");heading.append(el("strong","Report Filter"),button("×",()=>d.close()));layout.append(heading);
  const dates=el("div",null,"display:flex;align-items:end;gap:6px;flex-wrap:wrap;margin:2px 0;flex:none"),from=reportDate("From",draft.from,catalog),to=reportDate("Through",draft.to,catalog);
  for(const [name,input] of [["From",from],["Through",to]]){const l=el("label",null,"display:flex;flex-direction:column;gap:2px");l.append(el("span",name),input);dates.append(l);}
- dates.append(button("This year",()=>{from.value=initial.from;to.value=initial.to;}),button("All dates",()=>{from.value=catalog.first?.slice(0,10)||initial.from;to.value=catalog.last?.slice(0,10)||initial.to;}));layout.append(dates);
+ dates.append(button("This year",()=>{from.value=initial.from;to.value=initial.to;}),button("All dates",()=>{from.value="2017-01-01";to.value=dateText(new Date());}));layout.append(dates);
  const tables=el("div");tables.className="report-filter-accordions";
  function picker(title,items,selected,defaultIds,groupBy){
   const accordion=el("details"),count=el("summary",title),section=el("section"),top=el("div",null,"display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:4px;flex:none"),map=new Map(),checks=[];accordion.className="report-filter-accordion mfp-settings-accordion";section.className="report-filter-picker";accordion.append(count,section);accordion.addEventListener("toggle",()=>{if(accordion.open)for(const other of tables.children)if(other!==accordion)other.open=false;});
