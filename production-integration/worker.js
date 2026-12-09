@@ -1,6 +1,6 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261208-402";
-import {createDispatcher} from "./service-contract.js?v=20261208-402";
-import "./empower-preview-core.js?v=20261209-412";
+import {createDispatcher} from "./service-contract.js?v=20261209-413";
+import "./empower-preview-core.js?v=20261209-413";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
@@ -1770,7 +1770,41 @@ async function prepareBudgetFile(bytes){
   try{candidate?.close();}finally{({native,adapter,revision,auditTables,invalidActivityCache}=saved);for(const path of [check,stage])if(pool.getFileNames().includes(path))pool.unlink(path);}
  }
 }
-const operations={loadPayeeCatalog,assignPayeeGroup,restoreCheckout,loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+
+async function loadReportCatalog(){
+ if(!native)throw Error("Open a budget first.");
+ const metadata=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog();
+ const groups=new Map(catalog.groups.map(g=>[String(g.id),g]));
+ const categories=catalog.categories.map(c=>({...c,id:String(c.id),deleted:false}));
+ const known=new Set(categories.map(c=>c.id));
+ for(const r of nr("SELECT * FROM categories WHERE COALESCE(deleted,0)<>0")){
+  const id=String(r.entity_id??r.id),groupId=String(r.group_id??r.parent_category_id??r.parent_id??r.master_category_id??r.category_group_id??"");
+  if(!known.has(id)){categories.push({id,name:String(r.name||id),group:groups.get(groupId)?.name||"Deleted categories",groupId,hidden:true,deleted:true});known.add(id);}
+ }
+ for(const [id,name] of [["Category/__ImmediateIncome__","Income this month"],["Category/__DeferredIncome__","Income next month"]]){
+  const existing=categories.find(c=>c.id===id),fields={id,name,group:"Income",groupId:"__income__",hidden:false,deleted:false,income:true};
+  if(existing)Object.assign(existing,fields);else categories.unshift(fields);
+ }
+ categories.push({id:"__unassigned__",name:"Unassigned / invalid categories",group:"Unassigned",groupId:"__unassigned__",hidden:false,deleted:false,optional:true});
+ const bounds=no("SELECT MIN(txn_date) AS first,MAX(txn_date) AS last FROM transactions WHERE COALESCE(deleted,0)=0")||{};
+ return {accounts:metadata.accounts,categories,first:bounds.first,last:bounds.last};
+}
+function loadReportPostings(filter){
+ if(!native)throw Error("Open a budget first.");
+ if(!filter||!Array.isArray(filter.accountIds)||!Array.isArray(filter.categoryIds))throw Error("Invalid report filter.");
+ const valid=s=>typeof s==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+ if(!valid(filter.from)||!valid(filter.to)||filter.from>filter.to)throw Error("Invalid date range.");
+ const accounts=[...new Set(filter.accountIds.map(String))],categories=[...new Set(filter.categoryIds.map(String))];
+ if(!accounts.length||!categories.length)return [];
+ const marks=a=>a.map(()=>"?").join(",");
+ // On-budget activity uses exactly the same SQL view as the budget. It includes
+ // categorized transfers crossing the budget boundary and excludes internal transfers.
+ // Explicitly selected off-budget accounts contribute only ordinary non-transfer postings.
+ const sql="WITH lines AS (SELECT l.transaction_id id,l.category_id,l.cents FROM mfp_budget_lines l UNION ALL SELECT t.entity_id,t.category_id,CAST(ROUND(t.amount_milliunits*100) AS INTEGER) FROM transactions t JOIN accounts a ON a.entity_id=t.account_id WHERE COALESCE(a.on_budget,0)=0 AND COALESCE(t.deleted,0)=0 AND COALESCE(t.target_account_id,'')='' AND COALESCE(t.transfer_transaction_id,'')='' AND NOT EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers x WHERE x.counterpart_id=t.entity_id) UNION ALL SELECT t.entity_id,s.category_id,CAST(ROUND(s.amount_milliunits*100) AS INTEGER) FROM transactions t JOIN accounts a ON a.entity_id=t.account_id JOIN transaction_splits s ON s.parent_transaction_id=t.entity_id WHERE COALESCE(a.on_budget,0)=0 AND COALESCE(t.deleted,0)=0 AND COALESCE(t.target_account_id,'')='' AND COALESCE(t.transfer_transaction_id,'')='' AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers x WHERE x.split_id=s.entity_id)), selected AS (SELECT CAST(t.entity_id AS TEXT) AS id,t.txn_date AS date,a.name AS account,COALESCE(p.name,'') AS payee,COALESCE(pg.name,p.name,'') AS displayPayee,CASE WHEN pg.id IS NOT NULL THEN 'group:'||pg.id ELSE 'payee:'||COALESCE(CAST(p.entity_id AS TEXT),'') END AS payeeKey,CASE WHEN l.category_id IN ('Category/__ImmediateIncome__','Category/__DeferredIncome__') OR EXISTS(SELECT 1 FROM categories c WHERE c.entity_id=l.category_id) THEN CAST(l.category_id AS TEXT) ELSE '__unassigned__' END AS categoryId,l.cents FROM lines l JOIN transactions t ON t.entity_id=l.id JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN mfp_payee_group_members pm ON pm.payee_id=CAST(t.payee_id AS TEXT) LEFT JOIN mfp_payee_groups pg ON pg.id=pm.group_id WHERE COALESCE(a.deleted,0)=0 AND COALESCE(t.deleted,0)=0 AND t.txn_date>=? AND t.txn_date<=? AND CAST(t.account_id AS TEXT) IN ("+marks(accounts)+")) SELECT * FROM selected WHERE categoryId IN ("+marks(categories)+") ORDER BY date,id,categoryId,cents";
+ return nr(sql,[filter.from,filter.to,...accounts,...categories]).map((r,i)=>({...r,lineId:String(i)}));
+}
+
+const operations={loadReportCatalog,loadReportPostings,loadPayeeCatalog,assignPayeeGroup,restoreCheckout,loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);
