@@ -62,6 +62,12 @@ function exclusivePayeeAccordions(panels){
   if(panel.open)for(const other of panels)if(other!==panel)other.open=false;
  });
 }
+function nameButton(value,fn){
+ const b=el("button",value+" ✎");b.type="button";b.title="Edit group name";b.setAttribute("aria-label","Edit group name "+value);
+ b.style.cssText="border:0;background:transparent;color:inherit;text-decoration:underline;font:inherit;font-weight:600;padding:2px 4px;cursor:pointer;max-width:100%;overflow-wrap:anywhere";
+ b.onclick=e=>{e.preventDefault();e.stopPropagation();fn();};return b;
+}
+const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
 function render(host){
  const root=el("section",undefined,"mfp-payees");host.replaceChildren(root);
  root.append(el("p","Group original payees for reporting without changing transactions or original payee names."));
@@ -72,7 +78,7 @@ function render(host){
  const search=el("input");search.type="search";search.placeholder="Search original payee or group";search.setAttribute("aria-label","Search payees");
  const mode=el("select");mode.setAttribute("aria-label","Payee view");for(const [v,t] of [["similar","Similar payees"],["ungrouped","All ungrouped payees"],["all","All payees"]])mode.add(new Option(t,v));
  const tools=el("div");tools.style.cssText="display:flex;gap:6px;flex-wrap:wrap;align-items:center";search.style.cssText="flex:1 1 140px;min-width:0";mode.style.cssText="flex:0 1 auto;max-width:100%";tools.append(search,mode);findPanel.append(tools);
- const results=el("div");results.style.cssText="display:grid;gap:8px;margin:8px 0;max-height:46dvh;overflow:auto;overscroll-behavior:contain";findPanel.append(results);
+ const results=el("div");results.style.cssText="display:grid;gap:8px;margin:8px 0;min-width:0";findPanel.append(results);
  const selection=el("p","0 payees selected");selection.style.fontWeight="600";findPanel.append(selection);
  const assign=el("div");assign.style.cssText="display:grid;gap:6px";findPanel.append(assign);
  const group=el("select");group.setAttribute("aria-label","Destination payee group");
@@ -92,10 +98,10 @@ function render(host){
  });
  assign.append(group,name,parent);
  const actions=el("div");actions.style.cssText="display:flex;gap:6px;flex-wrap:wrap";actions.append(clear,save);assign.append(actions);
- let data=null,clusters=[],busy=false,selected=new Set(),limit=80;
- const expanded=new Set();
- function groupPath(id){const map=new Map((data?.groups||[]).map(g=>[g.id,g])),parts=[],seen=new Set();while(id&&map.has(id)&&!seen.has(id)){seen.add(id);const g=map.get(id);parts.unshift(g.name);id=g.parentId;}return parts.join(" → ");}
- function updateSelection(){selection.textContent=selected.size.toLocaleString()+" payee(s) selected";save.disabled=busy||!selected.size||(!group.value&&!name.value.trim());clear.disabled=!selected.size;name.hidden=parent.hidden=!!group.value;}
+ let data=null,clusters=[],busy=false,selected=new Set(),limit=80,groupMap=new Map();
+ const expanded=new Set(),suggestionDrafts=new Map(),suggestionExpanded=new Set();
+ function groupPath(id){const map=groupMap,parts=[],seen=new Set();while(id&&map.has(id)&&!seen.has(id)){seen.add(id);const g=map.get(id);parts.unshift(g.name);id=g.parentId;}return parts.join(" → ");}
+ function updateSelection(){selection.hidden=assign.hidden=mode.value==="similar";selection.textContent=selected.size.toLocaleString()+" payee(s) selected";save.disabled=busy||!selected.size||(!group.value&&!name.value.trim());clear.disabled=!selected.size;name.hidden=parent.hidden=!!group.value;}
  function syncChecks(){for(const check of results.querySelectorAll("input[data-payee-id]"))check.checked=selected.has(check.dataset.payeeId);updateSelection();}
  function row(p){const label=el("label");label.style.cssText="display:flex;gap:8px;align-items:center;padding:5px 3px;border-bottom:1px solid #d9e3eb;cursor:pointer";const check=el("input");check.type="checkbox";check.dataset.payeeId=p.id;check.checked=selected.has(p.id);check.onchange=()=>{if(check.checked)selected.add(p.id);else selected.delete(p.id);updateSelection();};const text=el("span",p.name);text.style.cssText="flex:1;min-width:0;overflow-wrap:anywhere";const meta=el("small",Number(p.count||0).toLocaleString()+" txn"+(Number(p.count)===1?"":"s")+(p.groupId?" · "+groupPath(p.groupId):"")+(p.lastDate?" · "+(p.firstDate&&p.firstDate!==p.lastDate?String(p.firstDate).slice(0,10)+" to ":"")+String(p.lastDate).slice(0,10):""));meta.style.cssText="display:block;opacity:.75";text.append(meta);label.append(check,text);return label;}
  function matches(p,q){return !q||String(p.name).toLowerCase().includes(q)||normalize(p.name).includes(q)||groupPath(p.groupId).toLowerCase().includes(q);}
@@ -106,8 +112,48 @@ function render(host){
    const shown=clusters.filter(c=>c.name.toLowerCase().includes(q)||c.payees.some(p=>matches(p,q)));
    for(const c of shown.slice(0,limit)){
     const section=el("details");section.style.cssText="border:1px solid #b9cbd8;border-radius:7px;padding:6px";
-    const heading=el("summary",c.name+" · "+c.payees.length+" names · "+c.count+" transactions");section.append(heading);
-    section.append(button("Select This Match",()=>{selected.clear();c.payees.forEach(p=>selected.add(p.id));group.value="";name.value=c.name;syncChecks();}));for(const p of c.payees)section.append(row(p));results.append(section);
+    const key=JSON.stringify(c.payees.map(p=>p.id).sort()),draft=suggestionDrafts.get(key)||{name:c.name,ids:new Set(),parentId:""};
+    suggestionDrafts.set(key,draft);
+    const heading=el("summary"),body=el("div");let loaded=false,editName=null;
+    const title=nameButton(draft.name,()=>{section.open=true;populate();editName.focus();editName.select();});
+    heading.append(title,document.createTextNode(" · "+c.payees.length+" names · "+c.count+" transactions"));section.append(heading,body);
+    function populate(){
+     if(loaded)return;loaded=true;
+     const controls=el("div");controls.style.cssText="display:grid;gap:6px;margin:8px 0";
+     editName=el("input");editName.type="text";editName.maxLength=200;editName.value=draft.name;editName.setAttribute("aria-label","Suggested group name");
+     const nameLabel=el("label","Group name");nameLabel.append(editName);
+     const parentPick=el("select");parentPick.setAttribute("aria-label","Parent group (optional)");parentPick.add(new Option("Top-level group (no parent)",""));
+     for(const g of data.groups)parentPick.add(new Option(groupPath(g.id),g.id));
+     parentPick.value=draft.parentId;parentPick.onchange=()=>{draft.parentId=parentPick.value;};
+     const count=el("p"),list=el("div");list.style.cssText="max-height:36dvh;overflow:auto;overscroll-behavior:contain;border:1px solid #d9e3eb;border-radius:6px";
+     const notice=el("p");notice.setAttribute("role","status");
+     const all=button("Select This Match",()=>{c.payees.forEach(p=>draft.ids.add(p.id));sync();});
+     const none=button("Clear Selection",()=>{draft.ids.clear();sync();});
+     const create=button("Create Group",async()=>{
+      if(busy||!draft.ids.size||!draft.name.trim())return;
+      busy=true;sync();
+      try{
+       await api().assignPayeeGroup({payeeIds:[...draft.ids],groupId:null,name:draft.name.trim(),parentId:draft.parentId||null},{revision:data.revision});
+       const label=draft.name.trim();suggestionDrafts.delete(key);suggestionExpanded.delete(key);await refresh();status.textContent="Created "+label+". Find it under Existing Payee Groups."; 
+      }catch(e){if(e.code==="MFP_OCC")await refresh().catch(()=>{});const msg="Could not create group: "+e.message;status.textContent=msg;notice.textContent=msg;if(!notice.isConnected)alert(msg);}
+      finally{busy=false;sync();}
+     });
+     function update(){count.textContent=draft.ids.size.toLocaleString()+" of "+c.payees.length.toLocaleString()+" payees selected";create.disabled=busy||!draft.ids.size||!draft.name.trim();none.disabled=busy||!draft.ids.size;all.disabled=busy||draft.ids.size===c.payees.length;create.textContent="Create Group ("+draft.ids.size+")";}
+     function sync(){for(const check of list.querySelectorAll("input[data-suggestion-id]"))check.checked=draft.ids.has(check.dataset.suggestionId);update();}
+     editName.oninput=()=>{draft.name=editName.value;title.textContent=(draft.name||"Unnamed group")+" ✎";update();};
+     const actions=el("div");actions.style.cssText="display:flex;flex-wrap:wrap;gap:6px";actions.append(all,none,create);
+     controls.append(nameLabel,parentPick,count,actions,notice);
+     for(const payee of c.payees){
+      const label=el("label");label.style.cssText="display:flex;gap:8px;align-items:center;padding:5px 3px;border-bottom:1px solid #d9e3eb;cursor:pointer";
+      const check=el("input");check.type="checkbox";check.dataset.suggestionId=payee.id;check.checked=draft.ids.has(payee.id);check.onchange=()=>{if(check.checked)draft.ids.add(payee.id);else draft.ids.delete(payee.id);update();};
+      const caption=el("span",payee.name);caption.style.cssText="flex:1;min-width:0;overflow-wrap:anywhere";
+      const meta=el("small",Number(payee.count||0).toLocaleString()+" txn"+(Number(payee.count)===1?"":"s"));meta.style.cssText="display:block;opacity:.75";caption.append(meta);label.append(check,caption);list.append(label);
+     }
+     body.append(controls,list);update();
+    }
+    section.open=suggestionExpanded.has(key);if(section.open)populate();
+    section.addEventListener("toggle",()=>{if(section.open){suggestionExpanded.add(key);populate();}else suggestionExpanded.delete(key);});
+    results.append(section);
    }
    if(!shown.length)results.append(el("p","No similar ungrouped payees found. Use All payees to select names manually."));
    if(shown.length>limit)results.append(button("Show More",()=>{limit+=80;draw();}));
@@ -129,11 +175,27 @@ function render(host){
   for(const g of sorted){
    const direct=members.get(g.id)||[],section=el("details");
    section.style.cssText="border:1px solid #b9cbd8;border-radius:7px;padding:6px;margin:6px 0";
-   section.append(el("summary",groupPath(g.id)+" · "+direct.length.toLocaleString()+" direct payee(s)"));
+   let renameInput=null;
+   const heading=el("summary");
+   heading.append(nameButton(groupPath(g.id),()=>{section.open=true;populate();renameInput.focus();renameInput.select();}),document.createTextNode(" · "+direct.length.toLocaleString()+" direct payee(s)"));
+   section.append(heading);
    const body=el("div");section.append(body);groupList.append(section);
    let rendered=false;
    function populate(){
     if(rendered)return;rendered=true;
+    const renameRow=el("div");renameRow.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0";
+    renameInput=el("input");renameInput.type="text";renameInput.maxLength=200;renameInput.value=g.name;renameInput.setAttribute("aria-label","Group name");renameInput.style.cssText="flex:1 1 140px;min-width:0";
+    const renameNotice=el("p");renameNotice.setAttribute("role","status");
+    const renameSave=button("Save Name",async()=>{
+     const next=renameInput.value.trim();if(busy||!next||next===g.name)return;
+     busy=true;renameSave.disabled=true;
+     try{await api().assignPayeeGroup({groupId:g.id,name:next,rename:true},{revision:data.revision});await refresh();status.textContent="Renamed group to "+next+".";}
+     catch(e){if(e.code==="MFP_OCC")await refresh().catch(()=>{});const msg="Could not rename group: "+e.message;status.textContent=msg;renameNotice.textContent=msg;if(!renameNotice.isConnected)alert(msg);}
+     finally{busy=false;renameSave.disabled=!renameInput.value.trim()||renameInput.value.trim()===g.name;drawExisting();}
+    });
+    renameInput.oninput=()=>{renameSave.disabled=busy||!renameInput.value.trim()||renameInput.value.trim()===g.name;};renameSave.disabled=true;
+    renameInput.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();e.stopPropagation();renameSave.click();}});
+    renameRow.append(renameInput,renameSave);body.append(renameRow,renameNotice);
     const unlinkIds=new Set(),linkIds=new Set();
     const memberRows=el("div"),linkRows=el("div");
     for(const box of [memberRows,linkRows])box.style.cssText="max-height:36dvh;overflow:auto;overscroll-behavior:contain;margin:6px 0";
@@ -187,9 +249,16 @@ function render(host){
   finally{busy=false;updateSelection();drawExisting();}
  }
 
- async function refresh(){
+ async function refresh(stage=()=>{}){
+  stage("Reading payees and transaction counts…");
   data=await api().loadPayeeCatalog();if(!root.isConnected)return;
+  groupMap=new Map(data.groups.map(g=>[g.id,g]));
+  stage("Finding similar payees…");await paint();if(!root.isConnected)return;
   clusters=suggestions(data.payees);
+  const validKeys=new Set(clusters.map(c=>JSON.stringify(c.payees.map(p=>p.id).sort())));
+  for(const key of suggestionDrafts.keys())if(!validKeys.has(key))suggestionDrafts.delete(key);
+  for(const key of suggestionExpanded)if(!validKeys.has(key))suggestionExpanded.delete(key);
+  stage("Preparing payee groups…");await paint();if(!root.isConnected)return;
   const previousGroup=group.value,previousParent=parent.value;
   group.replaceChildren(new Option("Create a new group",""));parent.replaceChildren(new Option("Top-level group (no parent)",""));
   for(const g of data.groups){const path=groupPath(g.id);group.add(new Option(path,g.id));parent.add(new Option(path,g.id));}
@@ -199,7 +268,12 @@ function render(host){
   status.textContent=data.payees.length.toLocaleString()+" original payees · "+clusters.length.toLocaleString()+" possible groups";draw();
  }
  search.oninput=()=>{limit=80;draw();};mode.onchange=()=>{limit=80;draw();};group.onchange=updateSelection;name.oninput=updateSelection;
- refresh().catch(e=>{if(root.isConnected)status.textContent="Could not load payees: "+e.message;});
+ const loading=el("dialog");loading.setAttribute("aria-label","Loading payees");loading.style.cssText="width:min(85vw,340px);box-sizing:border-box;padding:18px;border:1px solid #aab8c5;border-radius:10px;background:var(--panel-bg,#fff);color:inherit";
+ const loadMessage=el("p","Reading payees and transaction counts…");loadMessage.setAttribute("role","status");
+ const progress=el("progress");progress.style.width="100%";progress.setAttribute("aria-label","Loading payee information");
+ loading.append(el("h3","Loading Payees…"),loadMessage,progress);root.append(loading);
+ loading.addEventListener("cancel",e=>e.preventDefault());loading.showModal();
+ (async()=>{try{await paint();await refresh(message=>{loadMessage.textContent=message;status.textContent=message;});}catch(e){if(root.isConnected)status.textContent="Could not load payees: "+e.message;}finally{loading.close();loading.remove();if(root.isConnected)existing.querySelector("summary")?.focus({preventScroll:true});}})();
 }
 window.MFPPayees=Object.freeze({render});
 })();

@@ -94,6 +94,14 @@ function loadPayeeCatalog(){
  return {revision,groups:nr("SELECT id,name,parent_id AS parentId FROM mfp_payee_groups ORDER BY name COLLATE NOCASE"),payees:nr("SELECT CAST(p.entity_id AS TEXT) AS id,p.name,m.group_id AS groupId,COUNT(t.entity_id) AS count,MIN(t.txn_date) AS firstDate,MAX(t.txn_date) AS lastDate FROM payees p LEFT JOIN transactions t ON t.payee_id=p.entity_id AND COALESCE(t.deleted,0)=0 LEFT JOIN mfp_payee_group_members m ON m.payee_id=CAST(p.entity_id AS TEXT) WHERE trim(COALESCE(p.name,''))<>'' GROUP BY p.entity_id,p.name,m.group_id ORDER BY p.name COLLATE NOCASE")};
 }
 function assignPayeeGroup(input,baseline){
+ if(input?.rename===true){
+  const groupId=String(input.groupId||""),name=String(input.name??"").trim();
+  if(!groupId||!name||name.length>200)throw Error("Enter a group name (1–200 characters).");
+  return commitWorkingCopy(()=>{
+   if(!no("SELECT id FROM mfp_payee_groups WHERE id=?",[groupId]))throw Error("Group no longer exists.");
+   nx("UPDATE mfp_payee_groups SET name=? WHERE id=? AND name<>?",[name,groupId,name]);
+  },"Rename payee group to "+name,null,false,true,{kind:"catalog",baseline});
+ }
  const ids=[...new Set((Array.isArray(input?.payeeIds)?input.payeeIds:[]).map(String))];
  if(!ids.length||ids.length>20000)throw Error("Select at least one payee.");
  if(input.unlink===true){
