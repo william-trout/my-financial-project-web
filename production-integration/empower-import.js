@@ -817,8 +817,8 @@ function render(host){
  // typed new payee is also allowed; no payee is created until import commits.
  const importTextRenderer=(fieldName,isPayee)=>p=>{
   const x=p.data;if(x.status!=="Ready")return String(x[fieldName]||"");
-  const wrap=el("div"),input=el(isPayee?"input":"textarea");wrap.className="mfp-import-category-autocomplete";wrap.append(input);if(isPayee)input.type="text";else{input.rows=1;input.wrap="off";input.style.resize="none";}input.value=String(x[fieldName]||"");input.title=input.value;input.setAttribute("aria-label",(isPayee?"MFP Payee":"Notes")+" for "+x.description);
-  input.style.cssText="width:100%;min-width:0;box-sizing:border-box;height:28px;padding:1px 5px;font-size:12px;text-overflow:ellipsis;resize:none";wrap.dataset.previewColumn=p.column.getColId();
+  const wrap=el("div"),input=el(isPayee?"input":"textarea");wrap.className="mfp-import-category-autocomplete";wrap.append(input);if(isPayee)input.type="text";else{input.rows=1;input.wrap="off";input.style.resize="none";}input.value=String(x[fieldName]||"");input.title=isPayee&&x.payeeMatch?.kind==="fuzzy"?input.value+" — fuzzy match to "+x.payeeMatch.alias+" (review before importing)":input.value;input.setAttribute("aria-label",(isPayee?"MFP Payee":"Notes")+" for "+x.description+(isPayee&&x.payeeMatch?.kind==="fuzzy"?" (fuzzy match)":""));
+  input.style.cssText="width:100%;min-width:0;box-sizing:border-box;height:28px;padding:1px 5px;font-size:12px;text-overflow:ellipsis;resize:none";wrap.dataset.previewColumn=p.column.getColId();if(isPayee&&x.payeeMatch?.kind==="fuzzy"){input.classList.add("mfp-fuzzy-payee");wrap.title=input.title;}
   let committed=input.value,dirty=false;
   const markPayee=()=>{if(!isPayee)return;const invalid=blankPayee(input.value);input.classList.toggle("mfp-blank-payee",invalid);input.setAttribute("aria-invalid",String(invalid));input.placeholder=invalid?"Required":"";};markPayee();
   const commit=()=>{
@@ -826,8 +826,8 @@ function render(host){
    const live=preview.find(r=>r.id===x.id);if(!live||live.status!=="Ready")return;
    const next=isPayee?input.value.trim():importNotes(live.description,input.value,true);
    if(next===committed){dirty=false;input.value=next;return;}
-   committed=next;dirty=false;input.value=next;input.title=next;markPayee();
-   if(isPayee){manualPayees.set(live.id,next);live.mfpPayee=next;}else{manualNotes.set(live.id,next);live.mfpNotes=next;}
+   committed=next;dirty=false;input.value=next;input.title=next;input.classList.remove("mfp-fuzzy-payee");wrap.title="";markPayee();
+   if(isPayee){manualPayees.set(live.id,next);live.mfpPayee=next;live.payeeMatch={kind:"manual"};live.originalMatchedPayee=null;}else{manualNotes.set(live.id,next);live.mfpNotes=next;}
    saveDraft();
    const rowIndex=p.api.getRowNode(String(live.id))?.rowIndex??p.node.rowIndex;
    if(isPayee)refreshTransfers({rowIndex,rowId:live.id,column:fieldName});else requestAnimationFrame(()=>{if(grid===p.api&&!disposed)grid.refreshCells({rowNodes:[p.node],columns:[fieldName],force:true});});

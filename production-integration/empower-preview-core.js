@@ -1,6 +1,28 @@
 /* Shared pure Empower preview rules: browser and database worker. */
 (function(){
 "use strict";
+const aliases={amzn:"amazon",amazn:"amazon",mkt:"marketplace",mktp:"marketplace",mkpl:"marketplace",mktplace:"marketplace",mkp:"marketplace",marketplace:"marketplace",wm:"walmart",wal:"wal"};
+const noise=new Set(["pos","debit","credit","purchase","payment","checkcard","visa","mastercard","inc","llc","ltd","corp","co","the","www","com","us"]);
+function normalize(name){
+ return String(name??"").normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase()
+ .replace(/['’]/g,"").replace(/\b(?:ref|reference|auth|order|txn|transaction|store|terminal)\s*[:#-]?\s*[a-z0-9-]*\d[a-z0-9-]*/g," ")
+ .replace(/\b[a-z0-9]*\d[a-z0-9]*\b/g,t=>/^\d+$/.test(t)||t.length>=7?" ":t)
+ .split(/[^a-z0-9]+/).filter(Boolean).map(t=>aliases[t]||t).filter(t=>!noise.has(t)).join(" ").trim();
+}
+function distance(a,b){
+ let prev=Array.from({length:b.length+1},(_,i)=>i);
+ for(let i=1;i<=a.length;i++){const row=[i];for(let j=1;j<=b.length;j++)row[j]=Math.min(row[j-1]+1,prev[j]+1,prev[j-1]+Number(a[i-1]!==b[j-1]));prev=row;}
+ return prev[b.length];
+}
+function similarity(a,b){
+ if(!a||!b)return 0;if(a===b)return 1;
+ const aa=a.split(" "),bb=b.split(" "),first=aa[0],other=bb[0];
+ if(first.length>=4&&first===other)return .90;
+ if(Math.min(a.length,b.length)>=5&&(a.startsWith(b+" ")||b.startsWith(a+" ")))return .94;
+ const x=a.replace(/ /g,""),y=b.replace(/ /g,"");
+ if(Math.min(x.length,y.length)<5||Math.abs(x.length-y.length)>Math.max(x.length,y.length)*.3)return 0;
+ return 1-distance(x.slice(0,100),y.slice(0,100))/Math.max(x.length,y.length);
+}
 const UNASSIGNED_MAPPING="__mfp_unassigned__";
 const norm=x=>String(x??"").trim().replace(/\s+/g," ").toLowerCase();
 const key=(a,d,p,c)=>JSON.stringify([String(a),d,norm(p),c]);
@@ -67,7 +89,53 @@ function payeeIndex(payees=[],groups=[]){
  for(const item of payees){if(typeof item==="string"||!item.groupId)continue;const g=groupById.get(String(item.groupId));const key=payeeKey(item.name);if(!g||!key)continue;const prev=aliases.get(key);if(prev&&String(prev.id)!==String(g.id))blocked.add(key);else aliases.set(key,g);}
  for(const g of groups){const key=payeeKey(g.name),linked=aliases.get(key);if(!key||groupCounts.get(key)!==1||blocked.has(key)||(linked&&String(linked.id)!==String(g.id)))continue;canonicalGroups.set(key,String(g.id));result.set(key,String(g.name).trim());}
  for(const [key,g] of aliases){if(!blocked.has(key)&&canonicalGroups.get(payeeKey(g.name))===String(g.id))result.set(key,String(g.name).trim());}
- result.originalIndex=original;result.canonicalGroups=canonicalGroups;return result;
+ result.originalIndex=original;result.canonicalGroups=canonicalGroups;result.fuzzy=buildFuzzyPayeeIndex(result);return result;
+}
+
+function importSimilarity(a,b){
+ if(!a||!b||Math.min(a.length,b.length)<5)return 0;
+ if(a===b)return 1;
+ if(a.length>b.length&&a.startsWith(b+" ")&&b.length>=5)return .94+Math.min(.04,b.length/a.length*.04);
+ // A common first token alone is not enough to justify import substitution.
+ const x=a.replace(/ /g,""),y=b.replace(/ /g,"");
+ if(Math.min(x.length,y.length)<6||Math.max(x.length,y.length)>120||Math.abs(x.length-y.length)>Math.max(x.length,y.length)*.14)return 0;
+ return 1-distance(x,y)/Math.max(x.length,y.length);
+}
+function buildFuzzyPayeeIndex(index){
+ const buckets=new Map(),seen=new Set();
+ for(const [alias,target] of index){
+  const n=normalize(alias),destination=payeeKey(target);
+  if(n.length<5||!destination)continue;
+  const unique=JSON.stringify([n,destination]);if(seen.has(unique))continue;seen.add(unique);
+  const k=n.slice(0,2),row={normalized:n,target,alias};
+  if(!buckets.has(k))buckets.set(k,[]);buckets.get(k).push(row);
+ }
+ return {buckets,cache:new Map()};
+}
+function fuzzyPayee(description,index){
+ const fuzzy=index.fuzzy;if(!fuzzy)return null;
+ const source=String(description??"").trim();if(fuzzy.cache.has(source))return fuzzy.cache.get(source);
+ const star=source.search(/[*#]/),parts=star<0?[source]:[source.slice(star+1),source.slice(0,star),source];
+ const variants=new Set(parts.flatMap(part=>[normalize(part),normalize(part.replace(/\s+\d{2,}\s*$/,""))]));
+ const best=new Map();
+ for(const n of variants){
+  if(n.length<5)continue;
+  for(const row of fuzzy.buckets.get(n.slice(0,2))||[]){
+   const score=importSimilarity(n,row.normalized);if(score<.89)continue;
+   const dest=payeeKey(row.target),prev=best.get(dest);
+   if(!prev||score>prev.score)best.set(dest,{name:row.target,alias:row.alias,score});
+  }
+ }
+ const ranked=[...best.values()].sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name));
+ const first=ranked[0],second=ranked[1];
+ const result=first&&(!second||first.score-second.score>=.025)?first:null;
+ fuzzy.cache.set(source,result);return result;
+}
+function exactPayee(description,index){
+ const original=String(description??""),star=original.search(/[*#]/),full=payeeKey(original);
+ if(index.canonicalGroups&&index.has(full)&&index.canonicalGroups.has(payeeKey(index.get(full))))return index.get(full);
+ if(star>=0){const detail=payeeKey(original.slice(star+1)),prefix=payeeKey(original.slice(0,star));if(detail&&index.has(detail))return index.get(detail);if(prefix&&index.has(prefix))return index.get(prefix);}
+ return index.get(full)??null;
 }
 function proposedPayee(description,index){
  const original=String(description??""),star=original.search(/[*#]/),full=payeeKey(original);
@@ -86,7 +154,21 @@ function importNotes(description,notes,mapped=false){return mapped?String(notes?
 function applyPayeeNotes(rows,index,payeeOverrides=new Map(),noteOverrides=new Map(),config={}){
  const candidates=new Map(index);candidates.canonicalGroups=index.canonicalGroups;
  for(const name of payeeOverrides.values()){const key=payeeKey(name);if(key&&!candidates.has(key))candidates.set(key,String(name).trim());}
- for(const r of rows){const manual=payeeOverrides.get(r.id);r.originalMatchedPayee=manual===undefined?proposedPayee(r.description,index.originalIndex||index):null;r.mfpPayee=manual===undefined?proposedPayee(r.description,candidates):String(manual).trim();const mapped=hasMappedNotes(r,config);r.mfpNotes=importNotes(r.description,noteOverrides.has(r.id)?noteOverrides.get(r.id):r.notes,mapped);}
+ for(const r of rows){
+  const manual=payeeOverrides.get(r.id);r.payeeMatch=null;r.originalMatchedPayee=null;
+  if(manual!==undefined){r.mfpPayee=String(manual).trim();r.payeeMatch={kind:"manual"};}
+  else{
+   const exact=exactPayee(r.description,candidates);
+   if(exact!==null){
+    r.mfpPayee=exact;r.originalMatchedPayee=exactPayee(r.description,index.originalIndex||index);r.payeeMatch={kind:"exact"};
+   }else{
+    const match=fuzzyPayee(r.description,index);
+    if(match){r.mfpPayee=match.name;r.originalMatchedPayee=index.originalIndex?.get(match.alias)||null;r.payeeMatch={kind:"fuzzy",alias:match.alias,score:match.score};}
+    else{r.mfpPayee=proposedPayee(r.description,candidates);}
+   }
+  }
+  const mapped=hasMappedNotes(r,config);r.mfpNotes=importNotes(r.description,noteOverrides.has(r.id)?noteOverrides.get(r.id):r.notes,mapped);
+ }
  return rows;
 }
 function historicalCategories(data,choices){
@@ -276,5 +358,5 @@ function validateEmpowerPlan(core,raw,data,selection){
  }
  return selectedRows;
 }
- globalThis.MFPEmpowerPreviewCore=Object.freeze({UNASSIGNED_MAPPING,mappingScope,payeeKey,blankPayee,payeeIndex,proposedPayee,hasMappedNotes,importNotes,applyPayeeNotes,csv,dateValue,centsValue,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
+ globalThis.MFPEmpowerPreviewCore=Object.freeze({normalize,similarity,importSimilarity,fuzzyPayee,exactPayee,UNASSIGNED_MAPPING,mappingScope,payeeKey,blankPayee,payeeIndex,proposedPayee,hasMappedNotes,importNotes,applyPayeeNotes,csv,dateValue,centsValue,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
 })();

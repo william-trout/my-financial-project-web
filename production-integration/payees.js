@@ -2,28 +2,7 @@
 (function(){
 "use strict";
 const api=()=>window.MFPInstalledDatabase;
-const aliases={amzn:"amazon",amazn:"amazon",mkt:"marketplace",mktp:"marketplace",mkpl:"marketplace",mktplace:"marketplace",mkp:"marketplace",marketplace:"marketplace",wm:"walmart",wal:"wal"};
-const noise=new Set(["pos","debit","credit","purchase","payment","checkcard","visa","mastercard","inc","llc","ltd","corp","co","the","www","com","us"]);
-function normalize(name){
- return String(name??"").normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase()
- .replace(/['’]/g,"").replace(/\b(?:ref|reference|auth|order|txn|transaction|store|terminal)\s*[:#-]?\s*[a-z0-9-]*\d[a-z0-9-]*/g," ")
- .replace(/\b[a-z0-9]*\d[a-z0-9]*\b/g,t=>/^\d+$/.test(t)||t.length>=7?" ":t)
- .split(/[^a-z0-9]+/).filter(Boolean).map(t=>aliases[t]||t).filter(t=>!noise.has(t)).join(" ").trim();
-}
-function distance(a,b){
- let prev=Array.from({length:b.length+1},(_,i)=>i);
- for(let i=1;i<=a.length;i++){const row=[i];for(let j=1;j<=b.length;j++)row[j]=Math.min(row[j-1]+1,prev[j]+1,prev[j-1]+Number(a[i-1]!==b[j-1]));prev=row;}
- return prev[b.length];
-}
-function similarity(a,b){
- if(!a||!b)return 0;if(a===b)return 1;
- const aa=a.split(" "),bb=b.split(" "),first=aa[0],other=bb[0];
- if(first.length>=4&&first===other)return .90;
- if(Math.min(a.length,b.length)>=5&&(a.startsWith(b+" ")||b.startsWith(a+" ")))return .94;
- const x=a.replace(/ /g,""),y=b.replace(/ /g,"");
- if(Math.min(x.length,y.length)<5||Math.abs(x.length-y.length)>Math.max(x.length,y.length)*.3)return 0;
- return 1-distance(x.slice(0,100),y.slice(0,100))/Math.max(x.length,y.length);
-}
+const {normalize,similarity}=globalThis.MFPEmpowerPreviewCore;
 function suggestions(payees){
  const rows=payees.filter(p=>!p.groupId).map(p=>({...p,normalized:normalize(p.name)})).filter(p=>p.normalized.length>=3);
  const buckets=new Map(),used=new Set(),result=[];
