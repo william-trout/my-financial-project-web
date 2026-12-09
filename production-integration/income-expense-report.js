@@ -26,6 +26,18 @@ function chartData(model,keys){
  return {cash,groups,positive:groups.reduce((s,g)=>s+Math.max(0,g.cents),0),netExpenses:expenses.total};
 }
 function svgEl(tag,attrs={},text){const e=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!=null)e.textContent=text;return e;}
+
+// Compact report toolbar icons, with accessible labels and consistent centered SVGs.
+function reportIcon(button,label,paths,withText=false){
+ const svg=svgEl("svg",{viewBox:"0 0 24 24",width:18,height:18,fill:"none",stroke:"currentColor","stroke-width":1.8,"stroke-linecap":"round","stroke-linejoin":"round","aria-hidden":"true",focusable:"false"});
+ for(const path of paths)svg.append(svgEl("path",{d:path}));
+ svg.style.cssText="display:block;flex:0 0 18px;pointer-events:none";
+ button.replaceChildren(svg);if(withText)button.append(document.createTextNode(label));
+ button.title=label;button.setAttribute("aria-label",label);
+ button.style.cssText="display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;height:30px;min-width:32px;box-sizing:border-box;padding:"+(withText?"0 6px":"0")+";"+(withText?"":"width:32px;");
+ return button;
+}
+
 function activateChartMark(e,origin,label,onSelect){
  e.setAttribute("aria-label",label);e.dataset.chartMark=JSON.stringify(origin);
  if(!onSelect)return;e.setAttribute("role","button");e.setAttribute("tabindex","0");e.style.cursor="pointer";
@@ -87,7 +99,17 @@ function render(host){
  let catalog=null,filter=null,model=null,postings=[],api=null,expanded=new Set(["income","expenses"]),mode="month",viewMode="grid",chartKind="cash",serial=0,signature="",pending=null,lastOrigin=null;
  const options={onBudgetOnly:true};
  const filterButton=button("Filter…",()=>{if(!catalog)return;window.MFPReportFilter.open(catalog,filter,next=>{filter=next;expanded=new Set(["income","expenses"]);lastOrigin=null;void load();},options);});filterButton.disabled=true;
- const month=button("Monthly",()=>setMode("month")),year=button("Annual",()=>setMode("year")),expandAll=button("Expand all",()=>{if(!model)return;expanded=new Set([...model.nodes.values()].filter(n=>n.children.length).map(n=>n.id));refresh();}),collapse=button("Collapse all",()=>{expanded=new Set();refresh();}),print=button("",printReport);print.className="grid-icon-button";print.title="Print report";print.setAttribute("aria-label","Print report");print.style.cssText="display:inline-flex;align-items:center;justify-content:center;flex:none;width:34px;height:30px;padding:0";print.append(svgEl("svg",{viewBox:"0 0 24 24",width:19,height:19,fill:"none",stroke:"currentColor","stroke-width":1.8,"stroke-linecap":"round","stroke-linejoin":"round","aria-hidden":"true"},null));print.firstChild.append(svgEl("path",{d:"M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6zM18 12h.01"}));print.disabled=true;const viewGrid=button("Grid",()=>setView("grid")),viewChart=button("Chart",()=>setView("chart")),cashChart=button("Cash Flow",()=>setChart("cash")),categoryChart=button("Category Expenses",()=>setChart("categories"));toolbar1.append(filterButton,month,year,print,expandAll,collapse);toolbar2.append(viewGrid,viewChart,cashChart,categoryChart);controls.append(toolbar1,toolbar2);const chartStyle=el("style");chartStyle.textContent=".mfp-income-expense [data-chart-mark]:focus{outline:none!important;box-shadow:none!important}.mfp-income-expense [data-chart-mark]:focus-visible{outline:1px dashed #507b9e!important;outline-offset:2px}.mfp-income-expense [data-chart-mark][data-pointer-focus]:focus{outline:none!important;box-shadow:none!important}";root.append(chartStyle,controls,summary,status,gh,chartHost);
+ const month=button("Monthly",()=>setMode("month")),year=button("Annual",()=>setMode("year")),expandAll=button("Expand all",()=>{if(!model)return;expanded=new Set([...model.nodes.values()].filter(n=>n.children.length).map(n=>n.id));refresh();}),collapse=button("Collapse all",()=>{expanded=new Set();refresh();}),print=button("",printReport);print.disabled=true;const viewGrid=button("Grid",()=>setView("grid")),viewChart=button("Chart",()=>setView("chart")),cashChart=button("Cash Flow",()=>setChart("cash")),categoryChart=button("Category Expenses",()=>setChart("categories"));reportIcon(filterButton,"Filter",["M3 4h18l-7 8v6l-4 2v-8z"],true);
+ reportIcon(month,"Monthly",["M4 5h16v16H4zM8 3v4M16 3v4M4 10h16M8 14h2M14 14h2M8 17h2"],true);
+ reportIcon(year,"Annual",["M4 5h16v16H4zM8 3v4M16 3v4M4 10h16M8 14h2M12 14h2M16 14h1M8 17h2M12 17h2M16 17h1"],true);
+ reportIcon(print,"Print report",["M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6zM18 12h.01"]);
+ reportIcon(expandAll,"Expand all",["M4 5h16M4 19h16M8 11l4-4 4 4M8 13l4 4 4-4"]);
+ reportIcon(collapse,"Collapse all",["M4 5h16M4 19h16M8 8l4 4 4-4M8 16l4-4 4 4"]);
+ reportIcon(viewGrid,"Grid",["M3 4h18v16H3zM3 9h18M3 14h18M10 9v11M16 9v11"]);
+ reportIcon(viewChart,"Chart",["M3 3v18h18M7 17v-5M12 17V7M17 17V4"]);
+ reportIcon(cashChart,"Cash Flow",["M3 12h18M6 12V5h3v7M11 12v6h3v-6M16 12V3h3v9"]);
+ reportIcon(categoryChart,"Category Expenses",["M11 3a9 9 0 1 0 10 10H11zM15 3v6h6a7 7 0 0 0-6-6z"]);
+ toolbar1.append(filterButton,month,year,print,expandAll,collapse);toolbar2.append(viewGrid,viewChart,cashChart,categoryChart);controls.append(toolbar1,toolbar2);const chartStyle=el("style");chartStyle.textContent=".mfp-income-expense [data-chart-mark]:focus{outline:none!important;box-shadow:none!important}.mfp-income-expense [data-chart-mark]:focus-visible{outline:1px dashed #507b9e!important;outline-offset:2px}.mfp-income-expense [data-chart-mark][data-pointer-focus]:focus{outline:none!important;box-shadow:none!important}";root.append(chartStyle,controls,summary,status,gh,chartHost);
  const connected=()=>root.isConnected;
  function save(){if(filter)saved={signature,filter:window.MFPReportFilter.copy(filter),mode,viewMode,chartKind,expanded:[...expanded],origin:lastOrigin};}
  function setMode(next){if(mode===next||!model)return;mode=next;lastOrigin=null;rebuild();save();}
