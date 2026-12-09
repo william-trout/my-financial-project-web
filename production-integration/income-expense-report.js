@@ -91,6 +91,7 @@ let saved=null,active=null,activity=null;
 function menu(host,open){const b=button("",open);b.className="tile";b.style.cssText="width:100%;min-height:82px";b.append(el("span","$","font-size:26px"),el("strong","Income and Expense"),el("small","Monthly or annual budget activity with drilldown and print"));host.append(b);}
 function closeActivity(){if(!activity)return;const a=activity;activity=null;a.internal=true;a.api?.destroy();if(a.dialog.open)a.dialog.close();a.dialog.remove();}
 function restoreActivity(view){if(active?.root.isConnected)active.restore(view);}
+function refreshActivity(view){if(active?.root.isConnected)active.reload(view);}
 function render(host){
  const root=el("section",null,"min-width:0;display:flex;flex-direction:column;gap:5px");root.className="mfp-income-expense";host.append(root);
  const controls=el("div",null,"display:flex;flex-direction:column;gap:4px"),toolbar1=el("div",null,"display:flex;align-items:center;gap:5px;flex-wrap:wrap"),toolbar2=el("div",null,"display:flex;align-items:center;gap:5px;flex-wrap:wrap"),summary=el("div","","font-size:12px;color:#40566a"),status=el("div","Loading report filter…","font-size:13px");status.setAttribute("role","status");
@@ -150,7 +151,7 @@ function render(host){
  gh.addEventListener("keydown",e=>{const keypad=window.MFPTreeKey?.(e);if(keypad==null)return;const f=api?.getFocusedCell(),n=f&&api.getDisplayedRowAtIndex(f.rowIndex)?.data;if(!n?.children.length)return;e.preventDefault();e.stopImmediatePropagation();if(keypad)expanded.add(n.id);else expanded.delete(n.id);refresh(n.id,f.column.getColId());},true);
  async function load(){const ticket=++serial;status.textContent="Calculating report…";filterButton.disabled=true;print.disabled=true;try{const rows=await window.MFPInstalledDatabase.loadReportPostings(filter);if(!connected()||ticket!==serial)return;postings=rows;save();rebuild();}catch(e){if(connected()&&ticket===serial)status.textContent="Report failed: "+e.message;}finally{if(connected()&&ticket===serial)filterButton.disabled=false;}}
  function openActivity(view,restoring=false){
-  const n=model?.nodes.get(view.nodeId);if(!n)return;const lines=n.lines.filter(p=>!view.period||periodOf(p.date,mode)===view.period);
+  if(!model)return;const n=model.nodes.get(view.nodeId)||(restoring?{name:view.label||"No remaining transactions",lines:[]}:null);if(!n)return;view={...view,label:view.label||n.name};const lines=n.lines.filter(p=>!view.period||periodOf(p.date,mode)===view.period);
   if(!restoring&&!window.MFPBeginBudgetActivity(view))return;closeActivity();lastOrigin=view.origin;save();
   const d=el("dialog",null,"width:min(96vw,1000px);height:min(82dvh,620px);box-sizing:border-box;padding:8px;border:1px solid #9aafc0;border-radius:8px;overflow:hidden");d.className="mfp-income-expense-activity";
   const top=el("div",null,"display:flex;align-items:center;justify-content:space-between;gap:6px");top.append(el("strong",n.name+" · "+(view.period||"All selected dates")),button("Close",()=>window.MFPCloseBudgetActivity()));d.append(top,el("div",lines.length+" postings · "+money(lines.reduce((s,p)=>s+Number(p.cents),0))+" signed total · Enter opens register","font-size:12px;margin:3px 0"));
@@ -161,8 +162,8 @@ function render(host){
   a.api=window.MFPGridResize.createGrid(grid,{theme:"legacy",rowData:lines,columnDefs:cols,getRowId:p=>p.data.lineId,rowHeight:27,headerHeight:28,defaultColDef:{resizable:true,sortable:true,filter:true},getRowStyle:p=>({backgroundColor:p.node.rowIndex%2===0?"#ffffff":"#eff4f8"}),onCellDoubleClicked:visit,onCellKeyDown:p=>{if(p.event.key==="Enter"){p.event.preventDefault();visit(p);}},onFirstDataRendered:p=>{if(lines.length)p.api.setFocusedCell(0,"date");}});
  }
  const observer=new MutationObserver(()=>{if(!connected()){observer.disconnect();window.removeEventListener("resize",resize);api?.destroy();api=null;}});observer.observe(document.body,{childList:true,subtree:true});window.addEventListener("resize",resize);
- active={root,restore(view){if(model)openActivity(view,true);else pending=view;}};
+ active={root,restore(view){if(model)openActivity(view,true);else pending=view;},reload(view){pending=view;closeActivity();void load();}};
  (async()=>{try{catalog=await window.MFPInstalledDatabase.loadReportCatalog();if(!connected())return;signature=JSON.stringify(catalog.accounts.map(a=>String(a.id)).sort());const initial=window.MFPReportFilter.defaults(catalog,options);if(saved?.signature===signature){filter=window.MFPReportFilter.copy(saved.filter);const a=new Set(catalog.accounts.map(a=>String(a.id))),c=new Set(catalog.categories.map(c=>String(c.id)));filter.accountIds=filter.accountIds.filter(x=>a.has(x));filter.categoryIds=filter.categoryIds.filter(x=>c.has(x));mode=saved.mode;viewMode=saved.viewMode||"grid";chartKind=saved.chartKind||"cash";expanded=new Set(saved.expanded);lastOrigin=saved.origin;}else filter=initial;await load();}catch(e){if(connected())status.textContent="Cannot load report: "+e.message;}})();
 }
-window.MFPIncomeExpenseReport=Object.freeze({menu,render,closeActivity,restoreActivity,buildReport,periods,chartData});
+window.MFPIncomeExpenseReport=Object.freeze({menu,render,closeActivity,restoreActivity,refreshActivity,buildReport,periods,chartData});
 })();
