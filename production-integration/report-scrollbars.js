@@ -101,10 +101,10 @@ function globalUpdate(){
   for(const host of [...gridHosts]){if(!host.isConnected){gridHosts.delete(host);removeOverlay(host);}else if(!managed.has(host)||!managed.get(host).grid){removeOverlay(host);createOverlay(host,true);}}
   // Explicit overflow containers include main, settings, import tables, dropdowns,
   // report charts and dialog lists. Skip browser-native form controls and AG internals.
-  for(const host of document.querySelectorAll('main,dialog[open],[popover]:popover-open,.floating-search-panel,.report-filter-scroll,[style*="overflow"],.autocomplete-results')){
+  for(const host of document.querySelectorAll('main,dialog[open],[popover]:popover-open,.floating-search-panel,.report-filter-scroll,.mfp-config-form-scroll,[style*="overflow"],.autocomplete-results')){
    if(host.matches("input,textarea,select,style,script,.mfp-scroll-rail,.mfp-scroll-content")||host.closest(".mfp-global-scroll-rail,#mfp-report-print")||isGridInternal(host)||host.classList.contains("mfp-scroll-frame"))continue;
    if(!host.getClientRects().length)continue;
-   if(!managed.has(host)&&(canScroll(host,"x")&&scrollExtent(host,"x")>1||canScroll(host,"y")&&scrollExtent(host,"y")>1))createOverlay(host,false);
+   if(!managed.has(host)&&(host.matches(".mfp-config-form-scroll")||canScroll(host,"x")&&scrollExtent(host,"x")>1||canScroll(host,"y")&&scrollExtent(host,"y")>1))createOverlay(host,false);
   }
  }
  for(const [host,a] of managed){if(!host.isConnected||a.grid&&!gridHosts.has(host)||!a.grid&&isGridInternal(host)){removeOverlay(host);}}
