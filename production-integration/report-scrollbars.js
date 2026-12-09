@@ -2,10 +2,11 @@
 (function(){
 "use strict";
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
+const VERTICAL=8,HORIZONTAL=6,PAGE=5,GAP=4;
 function thumbGeometry(length,viewport,extent,position){const max=Math.max(0,extent-viewport),size=max?Math.min(length,Math.max(24,length*viewport/extent)):length,travel=Math.max(0,length-size);return {max,size,travel,offset:max?clamp(position,0,max)/max*travel:0};}
 function mount(host,{grid=false}={}){
  const parent=host.parentElement;if(!parent)throw Error("Scroll host must be attached");
- const frame=document.createElement("div");frame.className="mfp-scroll-frame";frame.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) 12px;grid-template-rows:minmax(0,1fr) 10px;min-width:0;min-height:140px;width:100%;height:50vh;flex:none;box-sizing:border-box;gap:1px";
+ const frame=document.createElement("div");frame.className="mfp-scroll-frame";frame.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) 8px;grid-template-rows:minmax(0,1fr) 6px;min-width:0;min-height:140px;width:100%;height:50vh;flex:none;box-sizing:border-box;gap:4px";
  parent.insertBefore(frame,host);frame.append(host);host.classList.add("mfp-scroll-content");host.style.width="100%";host.style.height="100%";host.style.minHeight="0";host.style.minWidth="0";host.style.gridArea="1 / 1";
  const style=document.createElement("style");style.textContent=".mfp-scroll-frame .mfp-scroll-content:not(.ag-theme-quartz),.mfp-scroll-frame .ag-body-viewport,.mfp-scroll-frame .ag-body-horizontal-scroll-viewport,.mfp-scroll-frame .ag-body-vertical-scroll-viewport,.mfp-scroll-frame .ag-center-cols-viewport{scrollbar-width:none!important}.mfp-scroll-frame .mfp-scroll-content:not(.ag-theme-quartz)::-webkit-scrollbar,.mfp-scroll-frame .ag-body-viewport::-webkit-scrollbar,.mfp-scroll-frame .ag-body-horizontal-scroll-viewport::-webkit-scrollbar,.mfp-scroll-frame .ag-body-vertical-scroll-viewport::-webkit-scrollbar,.mfp-scroll-frame .ag-center-cols-viewport::-webkit-scrollbar{display:none!important}.mfp-scroll-frame .ag-body-horizontal-scroll,.mfp-scroll-frame .ag-body-vertical-scroll{opacity:0;pointer-events:none}.mfp-scroll-rail:focus-visible{outline:2px solid #3269a8;outline-offset:-2px}";frame.append(style);
  let stopped=false,raf=0;const rails=[];
@@ -38,6 +39,7 @@ let globalFrame=0,needsScan=true;
 function globalSchedule(scan=false){needsScan=needsScan||scan;if(globalFrame)return;globalFrame=requestAnimationFrame(globalUpdate);}
 function registerGrid(host,api){
  if(host.closest(".mfp-scroll-frame"))return;
+ if(managed.has(host)&&!managed.get(host).grid)removeOverlay(host);
  gridHosts.add(host);globalSchedule(true);
  for(const event of ["bodyScroll","gridSizeChanged","modelUpdated","displayedColumnsChanged","columnResized","firstDataRendered"])api.addEventListener?.(event,()=>globalSchedule());
  api.addEventListener?.("gridPreDestroyed",()=>{gridHosts.delete(host);removeOverlay(host);globalSchedule(true);});
@@ -51,6 +53,9 @@ function clipRect(host){
 function gridTarget(host,axis){if(axis==="y")return host.querySelector(".ag-body-viewport");const fake=host.querySelector(".ag-body-horizontal-scroll-viewport"),center=host.querySelector(".ag-center-cols-viewport");return fake&&fake.scrollWidth>fake.clientWidth?fake:center||fake;}
 function canScroll(host,axis){const s=getComputedStyle(host),v=axis==="y"?s.overflowY:s.overflowX;return /^(auto|scroll|overlay)$/.test(v);}
 function scrollTarget(host,grid,axis){return grid?gridTarget(host,axis):canScroll(host,axis)?host:null;}
+function isGridInternal(host){return !!host.closest(".ag-root-wrapper,.ag-root,.ag-theme-quartz,.mfp-global-scroll-grid")||[...gridHosts].some(g=>g===host||g.contains(host));}
+function railSize(host,axis){return host.matches("main")?PAGE:axis==="y"?VERTICAL:HORIZONTAL;}
+function separatedEdge(edge,parentEdge,parentSize){return Math.min(edge,parentEdge-parentSize-GAP);}
 function scrollExtent(t,axis){return !t?0:axis==="y"?Math.max(0,t.scrollHeight-t.clientHeight):Math.max(0,t.scrollWidth-t.clientWidth);}
 function removeOverlay(host){const a=managed.get(host);if(!a)return;managed.delete(host);resizeObserver?.unobserve(host);host.classList.remove("mfp-global-scroll-host","mfp-global-scroll-grid");a.rails.forEach(r=>r.rail.remove());}
 function createOverlay(host,grid){
@@ -75,12 +80,16 @@ function updateOverlay(a){
  const {host,grid}=a,rect=clipRect(host),portal=portalFor(host),dialogs=[...document.querySelectorAll("dialog[open]")],modal=dialogs.filter(d=>{try{return d.matches(":modal");}catch{return true;}}).at(-1);
  if(a.portal!==portal){a.portal=portal;for(const r of a.rails)portal.append(r.rail);}
  const visible=host.isConnected&&host.getClientRects().length>0&&rect.width>20&&rect.height>20&&!host.closest("[hidden]")&&(!modal||modal===host||modal.contains(host));
- const x=scrollTarget(host,grid,"x"),y=scrollTarget(host,grid,"y"),hasX=scrollExtent(x,"x")>1,hasY=scrollExtent(y,"y")>1;
+ const x=scrollTarget(host,grid,"x"),y=scrollTarget(host,grid,"y"),hasX=scrollExtent(x,"x")>1,hasY=scrollExtent(y,"y")>1,vSize=railSize(host,"y"),hSize=railSize(host,"x");
+ let right=rect.right,bottom=rect.bottom;
+ // A nested rail must never occupy the parent rail or its four-pixel gutter.
+ for(let parent=host.parentElement;parent;parent=parent.parentElement){const outer=managed.get(parent);if(!outer||outer.portal!==portal)continue;const v=outer.rails.find(r=>r.axis==="y"),h=outer.rails.find(r=>r.axis==="x");if(v&&v.rail.style.display==="block"){const rr=v.rail.getBoundingClientRect();if(rect.top<rr.bottom&&rect.bottom>rr.top)right=separatedEdge(right,rr.right,rr.width);}if(h&&h.rail.style.display==="block"){const rr=h.rail.getBoundingClientRect();if(rect.left<rr.right&&rect.right>rr.left)bottom=separatedEdge(bottom,rr.bottom,rr.height);}}
+ const width=Math.max(0,right-rect.left),height=Math.max(0,bottom-rect.top);
  for(const r of a.rails){const vertical=r.axis==="y",t=vertical?y:x,show=visible&&(vertical?hasY:hasX);
   if(!show){r.rail.style.display="none";r.rail.tabIndex=-1;continue;}
-  const length=vertical?Math.max(0,rect.height-(hasX?11:0)):Math.max(0,rect.width-(hasY?13:0)),viewport=vertical?t.clientHeight:t.clientWidth,extent=vertical?t.scrollHeight:t.scrollWidth,position=vertical?t.scrollTop:t.scrollLeft,m=thumbGeometry(length,viewport,extent,position);
+  const length=vertical?Math.max(0,height-(hasX?hSize+GAP:0)):Math.max(0,width-(hasY?vSize+GAP:0));if(length<24){r.rail.style.display="none";r.rail.tabIndex=-1;continue;}const viewport=vertical?t.clientHeight:t.clientWidth,extent=vertical?t.scrollHeight:t.scrollWidth,position=vertical?t.scrollTop:t.scrollLeft,m=thumbGeometry(length,viewport,extent,position);
   // Fixed rails track the clipped viewport without altering scrollTop/scrollLeft.
-  Object.assign(r.rail.style,{display:"block",left:(vertical?rect.right-12:rect.left)+"px",top:(vertical?rect.top:rect.bottom-10)+"px",width:(vertical?12:length)+"px",height:(vertical?length:10)+"px"});
+  Object.assign(r.rail.style,{display:"block",left:(vertical?right-vSize:rect.left)+"px",top:(vertical?rect.top:bottom-hSize)+"px",width:(vertical?vSize:length)+"px",height:(vertical?length:hSize)+"px"});
   r.rail.tabIndex=0;r.rail.setAttribute("aria-valuemax",String(Math.round(m.max)));r.rail.setAttribute("aria-valuenow",String(Math.round(clamp(position,0,m.max))));r.thumb.style[vertical?"height":"width"]=m.size+"px";r.thumb.style.transform=vertical?"translateY("+m.offset+"px)":"translateX("+m.offset+"px)";
  }
 }
@@ -89,25 +98,28 @@ function globalUpdate(){
  globalFrame=0;
  if(needsScan){
   needsScan=false;
-  for(const host of [...gridHosts]){if(!host.isConnected){gridHosts.delete(host);removeOverlay(host);}else if(!managed.has(host))createOverlay(host,true);}
+  for(const host of [...gridHosts]){if(!host.isConnected){gridHosts.delete(host);removeOverlay(host);}else if(!managed.has(host)||!managed.get(host).grid){removeOverlay(host);createOverlay(host,true);}}
   // Explicit overflow containers include main, settings, import tables, dropdowns,
   // report charts and dialog lists. Skip browser-native form controls and AG internals.
   for(const host of document.querySelectorAll('main,dialog[open],[popover]:popover-open,.floating-search-panel,.report-filter-scroll,[style*="overflow"],.autocomplete-results')){
-   if(host.matches("input,textarea,select,style,script,.mfp-scroll-rail,.mfp-scroll-content")||host.closest(".ag-root-wrapper,.mfp-global-scroll-rail,#mfp-report-print")||gridHosts.has(host)||host.classList.contains("mfp-scroll-frame"))continue;
+   if(host.matches("input,textarea,select,style,script,.mfp-scroll-rail,.mfp-scroll-content")||host.closest(".mfp-global-scroll-rail,#mfp-report-print")||isGridInternal(host)||host.classList.contains("mfp-scroll-frame"))continue;
    if(!host.getClientRects().length)continue;
    if(!managed.has(host)&&(canScroll(host,"x")&&scrollExtent(host,"x")>1||canScroll(host,"y")&&scrollExtent(host,"y")>1))createOverlay(host,false);
   }
  }
- for(const [host,a] of managed){if(!host.isConnected||a.grid&&!gridHosts.has(host)){removeOverlay(host);continue;}updateOverlay(a);}
+ for(const [host,a] of managed){if(!host.isConnected||a.grid&&!gridHosts.has(host)||!a.grid&&isGridInternal(host)){removeOverlay(host);}}
+ // Position outer scrollbars first, so nested rails can reserve their gutter.
+ const depth=host=>{let n=0;for(let e=host;e;e=e.parentElement)n++;return n;};
+ for(const a of [...managed.values()].sort((a,b)=>depth(a.host)-depth(b.host)))updateOverlay(a);
 }
 function startGlobal(){
- const css=document.createElement("style");css.textContent=".mfp-global-scroll-host:not(.mfp-global-scroll-grid),.mfp-global-scroll-grid .ag-body-viewport,.mfp-global-scroll-grid .ag-body-horizontal-scroll-viewport,.mfp-global-scroll-grid .ag-body-vertical-scroll-viewport,.mfp-global-scroll-grid .ag-center-cols-viewport{scrollbar-width:none!important}.mfp-global-scroll-host:not(.mfp-global-scroll-grid)::-webkit-scrollbar,.mfp-global-scroll-grid .ag-body-viewport::-webkit-scrollbar,.mfp-global-scroll-grid .ag-body-horizontal-scroll-viewport::-webkit-scrollbar,.mfp-global-scroll-grid .ag-body-vertical-scroll-viewport::-webkit-scrollbar,.mfp-global-scroll-grid .ag-center-cols-viewport::-webkit-scrollbar{display:none!important}.mfp-global-scroll-grid{box-sizing:border-box!important;padding-right:13px!important;padding-bottom:11px!important}.mfp-global-scroll-grid .ag-body-horizontal-scroll,.mfp-global-scroll-grid .ag-body-vertical-scroll{opacity:0;pointer-events:none}.mfp-global-scroll-rail:focus-visible{outline:2px solid #3269a8;outline-offset:-2px}@media print{.mfp-global-scroll-rail{display:none!important}}";document.head.append(css);
+ const css=document.createElement("style");css.textContent=".mfp-global-scroll-host:not(.mfp-global-scroll-grid),.mfp-global-scroll-grid .ag-body-viewport,.mfp-global-scroll-grid .ag-body-horizontal-scroll-viewport,.mfp-global-scroll-grid .ag-body-vertical-scroll-viewport,.mfp-global-scroll-grid .ag-center-cols-viewport{scrollbar-width:none!important}.mfp-global-scroll-host:not(.mfp-global-scroll-grid)::-webkit-scrollbar,.mfp-global-scroll-grid .ag-body-viewport::-webkit-scrollbar,.mfp-global-scroll-grid .ag-body-horizontal-scroll-viewport::-webkit-scrollbar,.mfp-global-scroll-grid .ag-body-vertical-scroll-viewport::-webkit-scrollbar,.mfp-global-scroll-grid .ag-center-cols-viewport::-webkit-scrollbar{display:none!important}.mfp-global-scroll-grid{box-sizing:border-box!important;padding-right:12px!important;padding-bottom:10px!important}.mfp-global-scroll-grid .ag-body-horizontal-scroll,.mfp-global-scroll-grid .ag-body-vertical-scroll{opacity:0!important;pointer-events:none!important}.mfp-global-scroll-grid .ag-body-viewport,.mfp-scroll-frame .ag-body-viewport{scrollbar-gutter:auto!important}.mfp-global-scroll-grid .ag-root-wrapper *:not(input):not(textarea):not(select){scrollbar-width:none!important}.mfp-global-scroll-grid .ag-root-wrapper *:not(input):not(textarea):not(select)::-webkit-scrollbar{display:none!important}body>main.mfp-global-scroll-host{padding-right:max(9px, env(safe-area-inset-right))!important}.mfp-global-scroll-rail:focus-visible{outline:2px solid #3269a8;outline-offset:-2px}@media print{.mfp-global-scroll-rail{display:none!important}}";document.head.append(css);
  resizeObserver=new ResizeObserver(()=>globalSchedule(true));resizeObserver.observe(document.body);const main=document.querySelector("main");if(main)resizeObserver.observe(main);
  const observer=new MutationObserver(records=>{if(records.some(r=>{const e=r.target.nodeType===1?r.target:r.target.parentElement;return e&&!e.closest(".mfp-global-scroll-rail,.mfp-scroll-rail,.ag-root-wrapper")&&!(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].every(n=>n.nodeType===1&&n.classList.contains("mfp-global-scroll-rail")));}))globalSchedule(true);});
  observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:["style","class","hidden","open"]});
  document.addEventListener("scroll",()=>globalSchedule(),true);window.addEventListener("resize",()=>globalSchedule(true));window.visualViewport?.addEventListener("resize",()=>globalSchedule(true));window.visualViewport?.addEventListener("scroll",()=>globalSchedule());document.addEventListener("toggle",()=>globalSchedule(true),true);document.addEventListener("close",()=>globalSchedule(true),true);globalSchedule(true);
 }
 
-window.MFPScrollbars=Object.freeze({mount,thumbGeometry,registerGrid});
+window.MFPScrollbars=Object.freeze({mount,thumbGeometry,registerGrid,separatedEdge});
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",startGlobal,{once:true});else startGlobal();
 })();
