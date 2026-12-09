@@ -876,8 +876,8 @@ function render(host){
    const missing=unmatchedAccounts(raw,data);
    if(missing.length){
     status.textContent=filename+" — "+missing.length+" account"+(missing.length===1?" needs":"s need")+" mapping.";
-    const approved=await resolveAccounts(raw,data,missing,current);if(!current())return;
-    if(!approved){status.textContent="Account mapping cancelled. Draft retained; choose Reprocess to continue.";return;}
+    const resolved=await resolveAccounts(raw,data,missing,current);if(!current())return;
+    if(!resolved){status.textContent="Account mapping cancelled. Draft retained; choose Reprocess to continue.";return;}
     data=await api().readImportPreviewData();if(!current())return;if(draftKey!==draftPrefix+data.draftBudgetId)throw Error("The open budget changed. Reopen Transaction Import.");
     if(unmatchedAccounts(raw,data).length)throw Error("Account mappings changed. Select the file again.");
    }
