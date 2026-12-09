@@ -52,7 +52,7 @@ function payeeAccordion(title){
  const details=el("details",undefined,"mfp-settings-accordion");
  details.setAttribute("name","mfp-payees-accordion");
  details.style.cssText="border:1px solid #b9c7d5;border-radius:9px;margin:8px 0;background:var(--panel-bg,#fff);overflow:hidden";
- const summary=el("summary",title);
+ const summary=el("summary",title);summary.tabIndex=0;
  summary.style.cssText="padding:14px 16px;font-weight:700;cursor:pointer;min-height:20px";
  const content=el("div",undefined,"panel");content.style.margin="0";
  details.append(summary,content);return {details,content};
@@ -64,29 +64,6 @@ function exclusivePayeeAccordions(panels){
 }
 function treeName(value){
  const name=el("span",value,"mfp-payee-tree-name");return name;
-}
-function handleKey(e,host){
- if(e.defaultPrevented||e.isComposing||e.altKey||e.metaKey)return false;
- const active=document.activeElement;
- if(!active||!host.contains(active))return false;
- const node=active.closest("details"),summary=node?.querySelector(":scope > summary");
- const isVertical=e.key==="ArrowUp"||e.key==="ArrowDown";
- const visible=el=>!el.disabled&&el.getClientRects().length>0&&!el.closest("[hidden]");
- if(e.ctrlKey&&isVertical&&node&&summary){
-  const expand=e.key==="ArrowDown";node.open=expand;
-  summary.focus();return true;
- }
- if(e.ctrlKey)return false;
- if(active.matches("summary")&&(e.key==="ArrowLeft"||e.key==="ArrowRight")){
-  node.open=e.key==="ArrowRight";return true;
- }
- if(!isVertical||active.matches("select,textarea"))return false;
- const treeItem=active.matches("summary,input[data-tree-payee]");
- const selector=treeItem?"summary,input[data-tree-payee]":"summary,button,input:not([type=hidden]),select,textarea";
- const items=[...host.querySelectorAll(selector)].filter(visible);
- const i=items.indexOf(active);if(i<0)return false;
- const target=items[Math.max(0,Math.min(items.length-1,i+(e.key==="ArrowDown"?1:-1)))];
- target?.focus();return true;
 }
 const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
 function render(host){
@@ -146,7 +123,7 @@ function render(host){
     const section=el("details");section.style.cssText="border:1px solid #b9cbd8;border-radius:7px;padding:6px";
     const key=JSON.stringify(c.payees.map(p=>p.id).sort()),draft=suggestionDrafts.get(key)||{name:c.name,ids:new Set(),parentId:""};
     suggestionDrafts.set(key,draft);
-    const heading=el("summary"),body=el("div");let loaded=false,editName=null;
+    const heading=el("summary"),body=el("div");heading.tabIndex=0;let loaded=false,editName=null;
     const title=treeName(draft.name);
     heading.append(title,document.createTextNode(" · "+c.payees.length+" names · "+c.count+" transactions"));section.append(heading,body);
     function populate(){
@@ -208,7 +185,7 @@ function render(host){
    const direct=members.get(g.id)||[],section=el("details");
    section.style.cssText="border:1px solid #b9cbd8;border-radius:7px;padding:6px;margin:6px 0";
    let renameInput=null;
-   const heading=el("summary");
+   const heading=el("summary");heading.tabIndex=0;
    heading.append(treeName(groupPath(g.id)),document.createTextNode(" · "+direct.length.toLocaleString()+" direct payee(s)"));
    section.append(heading);
    const body=el("div");section.append(body);groupList.append(section);
@@ -290,7 +267,7 @@ function render(host){
  const progress=el("progress");progress.style.width="100%";progress.setAttribute("aria-label","Loading payee information");
  loading.append(el("h3","Loading Payees…"),loadMessage,progress);root.append(loading);
  loading.addEventListener("cancel",e=>e.preventDefault());loading.showModal();
- (async()=>{try{await paint();await refresh(message=>{loadMessage.textContent=message;status.textContent=message;});}catch(e){if(root.isConnected)status.textContent="Could not load payees: "+e.message;}finally{loading.close();loading.remove();if(root.isConnected)existing.querySelector("summary")?.focus({preventScroll:true});}})();
+ (async()=>{try{await paint();await refresh(message=>{loadMessage.textContent=message;status.textContent=message;});}catch(e){if(root.isConnected)status.textContent="Could not load payees: "+e.message;}finally{loading.close();loading.remove();await paint();if(root.isConnected&&document.getElementById("pageTitle")?.textContent==="Payees"&&!document.querySelector("dialog[open],.editor-overlay,.amount-calculator-overlay")){const heading=existing.querySelector("summary");if(heading){heading.focus({preventScroll:true});heading.scrollIntoView({block:"nearest",inline:"nearest"});}}}})();
 }
-window.MFPPayees=Object.freeze({render,handleKey});
+window.MFPPayees=Object.freeze({render});
 })();

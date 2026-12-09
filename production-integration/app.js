@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 408";
+document.getElementById("appBuild").textContent="JS 409";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -748,11 +748,11 @@ Reports:"Financial reports and diagnostic tools.",
 Settings:"Local data, encrypted backups, and preferences will appear here."
 };
 let pageFocusRequest=0;
-function focusPageFirst(){const request=++pageFocusRequest;requestAnimationFrame(()=>{if(request!==pageFocusRequest||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;const detail=document.getElementById("detail");if(detail.hidden)return;const content=document.getElementById("accountContent");const first=[...content.querySelectorAll("summary,button,input,select,textarea,a[href],[tabindex],.financial-grid")].find(x=>!x.disabled&&x.getClientRects().length&&!x.closest("[hidden]")&&!x.closest("details:not([open])")?.matches("button,input,select,textarea")&&(x.matches(".financial-grid")?!!x._focusVisibleRow:x.tabIndex>=0&&!x.closest(".financial-grid")));if(first?._focusVisibleRow)first._focusVisibleRow();else first?.focus({preventScroll:true});});}
+function focusPageFirst(){const request=++pageFocusRequest;requestAnimationFrame(()=>{if(request!==pageFocusRequest||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;const detail=document.getElementById("detail");if(detail.hidden)return;const content=document.getElementById("accountContent");const page=document.getElementById("pageTitle")?.textContent;if(["Settings","Payees"].includes(page)){const heading=content.querySelector("details.mfp-settings-accordion > summary");if(heading){focusAccordionItem(heading);return;}}const first=[...content.querySelectorAll("summary,button,input,select,textarea,a[href],[tabindex],.financial-grid")].find(x=>!x.disabled&&x.getClientRects().length&&!x.closest("[hidden]")&&!x.closest("details:not([open])")?.matches("button,input,select,textarea")&&(x.matches(".financial-grid")?!!x._focusVisibleRow:x.tabIndex>=0&&!x.closest(".financial-grid")));if(first?._focusVisibleRow)first._focusVisibleRow();else first?.focus({preventScroll:true});});}
 function arrangeSettingsAccordions(){
  const host=document.getElementById("accountContent");if(!host||document.getElementById("pageTitle")?.textContent!=="Settings")return;
  const configs=[["mfp-database-storage","Database Status"],["local-database-setup","Load Budget"],["ynab4-import-settings","Import YNAB4"],["backup-recovery-settings","Backup & Recovery"],["empower-import-settings","Transaction Import Configuration"],["memory-diagnostics","Memory Diagnostics"]];
- for(const [id,title] of configs){const section=host.querySelector("#"+id);if(!section||section.closest("details.mfp-settings-accordion"))continue;const details=document.createElement("details");details.className="mfp-settings-accordion";details.style.cssText="border:1px solid #b9c7d5;border-radius:9px;margin:8px 0;background:var(--panel-bg,#fff);overflow:hidden";const summary=document.createElement("summary");summary.textContent=title;summary.style.cssText="padding:14px 16px;font-weight:700;cursor:pointer;min-height:20px";details.append(summary);section.before(details);details.append(section);section.style.margin="0";section.querySelector("h3")?.remove();details.addEventListener("toggle",()=>{if(details.open){for(const other of host.querySelectorAll("details.mfp-settings-accordion"))if(other!==details)other.open=false;}});}
+ for(const [id,title] of configs){const section=host.querySelector("#"+id);if(!section||section.closest("details.mfp-settings-accordion"))continue;const details=document.createElement("details");details.className="mfp-settings-accordion";details.style.cssText="border:1px solid #b9c7d5;border-radius:9px;margin:8px 0;background:var(--panel-bg,#fff);overflow:hidden";const summary=document.createElement("summary");summary.textContent=title;summary.tabIndex=0;summary.style.cssText="padding:14px 16px;font-weight:700;cursor:pointer;min-height:20px";details.append(summary);section.before(details);details.append(section);section.style.margin="0";section.querySelector("h3")?.remove();details.addEventListener("toggle",()=>{if(details.open){for(const other of host.querySelectorAll("details.mfp-settings-accordion"))if(other!==details)other.open=false;}});}
 }
 
 // Numeric keypad tree commands: never intercept arithmetic or ordinary text entry.
@@ -792,27 +792,60 @@ document.addEventListener("keydown",e=>{
  else if(!expand||active===tree.focus)tree.focus.focus({preventScroll:true});
 },true);
 
-// Settings and Payees keyboard navigation: arrows move through controls, Escape collapses the active accordion.
+// One keyboard navigation model for Settings and Payees.
+function focusAccordionItem(el){
+ if(!el)return;el.focus({preventScroll:true});el.scrollIntoView?.({block:"nearest",inline:"nearest"});
+}
+function accordionVisible(el){
+ if(el.disabled||el.tabIndex<0||!el.getClientRects().length||el.closest("[hidden],[inert]"))return false;
+ for(let node=el.closest("details");node;node=node.parentElement?.closest("details")){
+  if(!node.open&&!node.querySelector(":scope > summary")?.contains(el))return false;
+ }
+ return true;
+}
+function accordionItems(host){
+ return [...host.querySelectorAll("summary,button,input:not([type=hidden]),select,textarea,a[href],[tabindex]")].filter(accordionVisible);
+}
+function handleAccordionKey(e,host,active){
+ const key=e.key,vertical=key==="ArrowUp"||key==="ArrowDown",tab=key==="Tab";
+ if(e.defaultPrevented||e.isComposing||e.altKey||e.metaKey)return false;
+ const inside=active&&host.contains(active);
+ const node=inside?active.closest("details"):null;
+ const summary=node?.querySelector(":scope > summary");
+ const focusedHeading=inside&&active.matches("summary");
+ const ctrlArrow=e.ctrlKey&&!e.shiftKey&&vertical;
+ if(key==="Escape"&&!e.ctrlKey&&!e.shiftKey){
+  if(e.repeat)return false;
+  let open=node;
+  while(open&&!open.open)open=open.parentElement?.closest("details");
+  if(!open)open=host.querySelector("details.mfp-settings-accordion[open]");
+  if(!open)return false;
+  open.open=false;focusAccordionItem(open.querySelector(":scope > summary"));return true;
+ }
+ if(!inside)return false;
+ if(ctrlArrow&&node){
+  if(!e.repeat){node.open=key==="ArrowDown";focusAccordionItem(summary);}
+  return true;
+ }
+ if(e.ctrlKey)return false;
+ if(focusedHeading&&!e.shiftKey&&["Enter","ArrowLeft","ArrowRight"].includes(key)){
+  if(!e.repeat){node.open=key!=="ArrowLeft";focusAccordionItem(active);}
+  return true;
+ }
+ // Do not interfere with multiline editing, caret movement, or native open select controls.
+ if(!tab&&(!vertical||e.shiftKey||active.matches("textarea")||active.getAttribute("aria-expanded")==="true"&&active.matches("input,select")))return false;
+ const items=accordionItems(host),index=items.indexOf(active);
+ if(index<0||!items.length)return false;
+ const delta=key==="ArrowUp"||(tab&&e.shiftKey)?-1:1,next=index+delta;
+ // Allow Tab to leave the screen at its boundaries, just as other app screens do.
+ if(tab&&(next<0||next>=items.length))return false;
+ focusAccordionItem(items[Math.max(0,Math.min(items.length-1,next))]);return true;
+}
 document.addEventListener("keydown",e=>{
  const page=document.getElementById("pageTitle")?.textContent;
- if(!["Settings","Payees"].includes(page)||document.getElementById("detail")?.hidden||e.defaultPrevented||e.isComposing||e.altKey||e.metaKey||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;
+ if(!["Settings","Payees"].includes(page)||document.getElementById("detail")?.hidden||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay")||floatingSelect)return;
  const host=document.getElementById("accountContent");
- if(page==="Payees"&&e.key!=="Escape"){
-  if(window.MFPPayees?.handleKey(e,host)){e.preventDefault();e.stopImmediatePropagation();}
-  return;
- }
- if(e.ctrlKey)return;
- const openSection=document.activeElement?.closest("details.mfp-settings-accordion");
- if(e.key==="Escape"){if(e.repeat)return;const expanded=openSection?.open?openSection:[...host.querySelectorAll("details.mfp-settings-accordion[open]")][0];if(expanded){e.preventDefault();e.stopImmediatePropagation();expanded.open=false;expanded.querySelector("summary")?.focus({preventScroll:true});}return;}
- if(!["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key))return;
- const active=document.activeElement;
- if(active?.matches("input[type=text],input[type=password],input[type=search],textarea")&&["ArrowLeft","ArrowRight"].includes(e.key))return;
- if(active?.matches("summary")&&["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();active.parentElement.open=e.key==="ArrowRight";return;}
- if(!["ArrowUp","ArrowDown"].includes(e.key))return;
- const items=[...host.querySelectorAll("summary,details[open] button,details[open] input:not([type=hidden]),details[open] select,details[open] textarea")].filter(el=>!el.disabled&&el.getClientRects().length&&!el.closest("[hidden]"));
- if(!items.length)return;
- const current=items.indexOf(active);if(current<0)return;
- e.preventDefault();e.stopImmediatePropagation();items[Math.max(0,Math.min(items.length-1,current+(e.key==="ArrowDown"?1:-1)))].focus({preventScroll:true});
+ if(handleAccordionKey(e,host,document.activeElement)){e.preventDefault();e.stopImmediatePropagation();}
 },true);
 const settingsAccordionObserver=new MutationObserver(()=>{arrangeSettingsAccordions();if(document.getElementById("pageTitle")?.textContent==="Settings"&&!document.getElementById("detail")?.hidden&&(!document.activeElement||document.activeElement===document.body||document.activeElement===document.getElementById("back")))focusPageFirst();});
 settingsAccordionObserver.observe(document.getElementById("accountContent"),{childList:true,subtree:false});
