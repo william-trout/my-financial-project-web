@@ -1,6 +1,6 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261208-402";
 import {createDispatcher} from "./service-contract.js?v=20261208-402";
-import "./empower-preview-core.js?v=20261207-374";
+import "./empower-preview-core.js?v=20261208-410";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
@@ -602,12 +602,12 @@ async function queryTransactionBlock(options={}){
  if(options.accountId!=null){where.push("t.account_id=?");args.push(options.accountId);}
  if(options.month&&options.month!=="all"){if(!/^\d{4}-\d{2}$/.test(options.month))throw Error("Invalid month");where.push("substr(t.txn_date,1,7)=?");args.push(options.month);}
  if(options.id!=null){where.push("t.entity_id=?");args.push(options.id);}
- const orders={"date-asc":"t.txn_date ASC","date-desc":"t.txn_date DESC","amount-asc":"t.amount_milliunits ASC","amount-desc":"t.amount_milliunits DESC","payee-asc":"p.name COLLATE NOCASE ASC","payee-desc":"p.name COLLATE NOCASE DESC"};
+ const orders={"date-asc":"t.txn_date ASC","date-desc":"t.txn_date DESC","amount-asc":"t.amount_milliunits ASC","amount-desc":"t.amount_milliunits DESC","payee-asc":"COALESCE(pg.name,p.name,'') COLLATE NOCASE ASC","payee-desc":"COALESCE(pg.name,p.name,'') COLLATE NOCASE DESC"};
  const order=orders[options.sort]||orders["date-desc"];
- const from=" FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id WHERE "+where.join(" AND ");
+ const from=" FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN mfp_payee_group_members pm ON pm.payee_id=CAST(t.payee_id AS TEXT) LEFT JOIN mfp_payee_groups pg ON pg.id=pm.group_id WHERE "+where.join(" AND ");
  const total=q("SELECT COUNT(*) AS n"+from,args)[0].n;
  const limit=Math.max(1,Math.min(100,Math.trunc(Number(options.limit)||100))),offset=Math.max(0,Math.trunc(Number(options.offset)||0));
- const rows=q("SELECT t.entity_id AS id,t.account_id,t.category_id,t.txn_date,t.amount_milliunits,t.cleared,t.accepted,t.target_account_id,t.transfer_transaction_id,a.name AS account,p.name AS payee"+from+" ORDER BY "+order+",t.entity_id LIMIT ? OFFSET ?",[...args,limit,offset]);
+ const rows=q("SELECT t.entity_id AS id,t.account_id,t.category_id,t.txn_date,t.amount_milliunits,t.cleared,t.accepted,t.target_account_id,t.transfer_transaction_id,a.name AS account,p.name AS payee,COALESCE(pg.name,p.name,'') AS displayPayee"+from+" ORDER BY "+order+",t.entity_id LIMIT ? OFFSET ?",[...args,limit,offset]);
  window.MFPMemoryDiagnostics?.record("SQLite block",{rows:rows.length,total,offset,ms:Math.round(performance.now()-started)});
  return {rows,total};
  }
@@ -643,7 +643,7 @@ async function queryGridBlock(options={}){
  if(options.accountIds?.length){where.push("t.account_id IN ("+options.accountIds.map(()=>"?").join(",")+")");args.push(...options.accountIds);}
  if(options.month&&options.month!=="all"){where.push("substr(t.txn_date,1,7)=?");args.push(options.month);}
  if(options.id!=null){where.push("t.entity_id=?");args.push(options.id);}
- if(options.search){where.push("(LOWER(COALESCE(p.name,'')) LIKE ? OR LOWER(COALESCE(a.name,'')) LIKE ? OR LOWER(COALESCE(c.name,'')) LIKE ? OR LOWER(CASE t.category_id WHEN 'Category/__ImmediateIncome__' THEN 'Income Available This Month' WHEN 'Category/__DeferredIncome__' THEN 'Income Available Next Month' ELSE '' END) LIKE ?)");const v="%"+String(options.search).toLowerCase()+"%";args.push(v,v,v,v);}
+ if(options.search){where.push("(LOWER(COALESCE(p.name,'')) LIKE ? OR LOWER(COALESCE(pg.name,'')) LIKE ? OR LOWER(COALESCE(a.name,'')) LIKE ? OR LOWER(COALESCE(c.name,'')) LIKE ? OR LOWER(CASE t.category_id WHEN 'Category/__ImmediateIncome__' THEN 'Income Available This Month' WHEN 'Category/__DeferredIncome__' THEN 'Income Available Next Month' ELSE '' END) LIKE ?)");const v="%"+String(options.search).toLowerCase()+"%";args.push(v,v,v,v,v);}
  if(options.category&&options.category!=="all"&&options.category!=="__invalid_categories__"){const incomeCode=window.TransactionLookups.incomeCode(options.category);if(incomeCode){where.push("t.category_id=?");args.push(incomeCode);}else{where.push("(CASE WHEN cg.name IS NOT NULL AND cg.name<>c.name THEN cg.name || ' → ' || c.name ELSE c.name END)=?");args.push(options.category);}}
  if(options.category==="__invalid_categories__")where.push("EXISTS(SELECT 1 FROM mfp_budget_lines l WHERE l.transaction_id=t.entity_id AND "+invalidBudgetLineCondition()+")");
  if(options.approval==="approved")where.push("COALESCE(t.accepted,0)=1");
@@ -655,13 +655,13 @@ async function queryGridBlock(options={}){
  if(options.status==="reconciled")where.push(cleared+"='reconciled'");
  if(options.status==="cleared-or-reconciled")where.push(cleared+" IN ('cleared','reconciled')");
  }
- const order=({"date-asc":"t.txn_date ASC","date-desc":"t.txn_date DESC","amount-asc":"t.amount_milliunits ASC","amount-desc":"t.amount_milliunits DESC","payee-asc":"p.name COLLATE NOCASE ASC","payee-desc":"p.name COLLATE NOCASE DESC"})[options.sort]||"t.txn_date DESC";
- const from=" FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=t.category_id LEFT JOIN category_groups cg ON cg.entity_id=c.group_id WHERE "+where.join(" AND ");
+ const order=({"date-asc":"t.txn_date ASC","date-desc":"t.txn_date DESC","amount-asc":"t.amount_milliunits ASC","amount-desc":"t.amount_milliunits DESC","payee-asc":"COALESCE(pg.name,p.name,'') COLLATE NOCASE ASC","payee-desc":"COALESCE(pg.name,p.name,'') COLLATE NOCASE DESC"})[options.sort]||"t.txn_date DESC";
+ const from=" FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN mfp_payee_group_members pm ON pm.payee_id=CAST(t.payee_id AS TEXT) LEFT JOIN mfp_payee_groups pg ON pg.id=pm.group_id LEFT JOIN categories c ON c.entity_id=t.category_id LEFT JOIN category_groups cg ON cg.entity_id=c.group_id WHERE "+where.join(" AND ");
  const total=q("SELECT COUNT(*) AS n"+from,args)[0]?.n||0;
  if(options.idsOnly)return {_occ:readerImages.get(db),ids:q("SELECT t.entity_id AS id"+from+" ORDER BY "+order+",t.entity_id",args).map(x=>String(x.id)),total};
  const limit=Math.max(1,Math.min(100,Number(options.limit)||100)),offset=Math.max(0,Number(options.offset)||0);
  const notesTable=tables.has("mfp_transaction_notes");
- const raw=q("SELECT t.entity_id AS id,t.account_id,t.category_id,t.txn_date AS date,t.amount_milliunits AS amount,t.cleared,t.accepted,t.target_account_id,t.transfer_transaction_id AS transferId,a.name AS account,a.on_budget AS onBudget,p.name AS payee,"+(notesTable?"(SELECT n.notes FROM mfp_transaction_notes n WHERE n.transaction_id=t.entity_id)":"NULL")+" AS notes,c.name AS category,CASE WHEN cg.name IS NOT NULL AND cg.name<>c.name THEN cg.name || ' → ' || c.name ELSE c.name END AS fullCategory"+from+" ORDER BY "+order+",t.entity_id LIMIT ? OFFSET ?",[...args,limit,offset]);
+ const raw=q("SELECT t.entity_id AS id,t.account_id,t.category_id,t.txn_date AS date,t.amount_milliunits AS amount,t.cleared,t.accepted,t.target_account_id,t.transfer_transaction_id AS transferId,a.name AS account,a.on_budget AS onBudget,p.name AS payee,COALESCE(pg.name,p.name,'') AS displayPayee,"+(notesTable?"(SELECT n.notes FROM mfp_transaction_notes n WHERE n.transaction_id=t.entity_id)":"NULL")+" AS notes,c.name AS category,CASE WHEN cg.name IS NOT NULL AND cg.name<>c.name THEN cg.name || ' → ' || c.name ELSE c.name END AS fullCategory"+from+" ORDER BY "+order+",t.entity_id LIMIT ? OFFSET ?",[...args,limit,offset]);
  const accountNames=new Map(q("SELECT entity_id,name FROM accounts").map(x=>[x.entity_id,x.name]));
  const ids=raw.map(x=>x.id),splitMap=new Map();
  if(ids.length&&tables.has("transaction_splits")){
@@ -672,7 +672,7 @@ async function queryGridBlock(options={}){
  }
  const invalid=tables.has("mfp_invalid_categories")&&ids.length?new Map(q("SELECT transaction_id,label FROM mfp_invalid_categories WHERE transaction_id IN ("+ids.map(()=>"?").join(",")+")",ids).map(x=>[x.transaction_id,x.label])):new Map();
  const counterpartParents=tables.has("mfp_split_transfers")&&ids.length?new Map(q("SELECT m.counterpart_id AS id,s.parent_transaction_id AS parentId FROM mfp_split_transfers m JOIN transaction_splits s ON s.entity_id=m.split_id WHERE m.counterpart_id IN ("+ids.map(()=>"?").join(",")+")",ids).map(x=>[String(x.id),x.parentId])):new Map();
- const rows=raw.map(x=>({_occ:readerImages.get(db),splitCounterpart:counterpartParents.has(String(x.id)),splitParentId:counterpartParents.get(String(x.id))||null,id:x.id,account_id:x.account_id,account:x.account,date:x.date,notes:x.notes||"",payee:x.payee||"",category:invalid.get(x.id)||window.TransactionLookups.incomeCategory(x.category_id)||x.fullCategory||"",amount:Number(x.amount)||0,approved:Number(x.accepted)===1,cleared:/^(cleared|reconciled)$/i.test(String(x.cleared||"")),reconciled:/reconciled/i.test(String(x.cleared||"")),transferId:x.transferId,transferTo:accountNames.get(x.target_account_id)||null,type:x.target_account_id?"transfer":undefined,splits:splitMap.get(x.id)||undefined}));
+ const rows=raw.map(x=>({_occ:readerImages.get(db),splitCounterpart:counterpartParents.has(String(x.id)),splitParentId:counterpartParents.get(String(x.id))||null,id:x.id,account_id:x.account_id,account:x.account,date:x.date,notes:x.notes||"",payee:x.payee||"",displayPayee:x.displayPayee||x.payee||"",category:invalid.get(x.id)||window.TransactionLookups.incomeCategory(x.category_id)||x.fullCategory||"",amount:Number(x.amount)||0,approved:Number(x.accepted)===1,cleared:/^(cleared|reconciled)$/i.test(String(x.cleared||"")),reconciled:/reconciled/i.test(String(x.cleared||"")),transferId:x.transferId,transferTo:accountNames.get(x.target_account_id)||null,type:x.target_account_id?"transfer":undefined,splits:splitMap.get(x.id)||undefined}));
  return {rows,total,_occ:readerImages.get(db)};
 }
 async function locateTransaction(id,options={}){
@@ -685,8 +685,8 @@ async function locateTransaction(id,options={}){
  const row=rows[0];
  const sort=options.sort||"date-asc",asc=!sort.endsWith("-desc");
  const parts=sort.split("-"),field=parts[0];
- const col={date:"t.txn_date",amount:"t.amount_milliunits",payee:"COALESCE(p.name,'')"}[field]||"t.txn_date";
- const joined=field==="payee"?" LEFT JOIN payees p ON p.entity_id=t.payee_id":"";
+ const col={date:"t.txn_date",amount:"t.amount_milliunits",payee:"COALESCE(pg.name,p.name,'') COLLATE NOCASE"}[field]||"t.txn_date";
+ const joined=field==="payee"?" LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN mfp_payee_group_members pm ON pm.payee_id=CAST(t.payee_id AS TEXT) LEFT JOIN mfp_payee_groups pg ON pg.id=pm.group_id":"";
  const current=q("SELECT "+col+" AS v FROM transactions t"+joined+" WHERE t.entity_id=?",[id])[0].v;
  const month=options.month&&options.month!=="all"?options.month:null;
  const args=[row.account_id,...(month?[month]:[]),current,current,id];
@@ -1663,9 +1663,10 @@ async function readImportConfiguration(){if(!native)throw Error("Load a budget f
 async function readImportPreviewData(){
  const data=await readImportConfiguration();
  const tx=nr("SELECT t.entity_id id,t.account_id account,t.txn_date date,t.amount_milliunits amount,t.import_id,p.name payee,t.category_id,t.target_account_id,t.transfer_transaction_id,EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AS is_split,EXISTS(SELECT 1 FROM mfp_split_transfers s WHERE s.counterpart_id=t.entity_id) AS is_split_counterpart FROM transactions t LEFT JOIN payees p ON p.entity_id=t.payee_id WHERE COALESCE(t.deleted,0)=0");
- const payeeHistory=nr("SELECT t.entity_id id,t.txn_date date,t.amount_milliunits amount,t.category_id,p.name payee FROM transactions t JOIN payees p ON p.entity_id=t.payee_id JOIN accounts a ON a.entity_id=t.account_id WHERE COALESCE(t.deleted,0)=0 AND COALESCE(p.deleted,0)=0 AND COALESCE(t.accepted,0)=1 AND a.on_budget=1 AND t.category_id IS NOT NULL AND COALESCE(t.target_account_id,\'\')=\'\' AND COALESCE(t.transfer_transaction_id,\'\')=\'\' AND NOT EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers s WHERE s.counterpart_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_invalid_categories c WHERE c.transaction_id=t.entity_id)");
- const payees=nr("SELECT name FROM payees WHERE COALESCE(deleted,0)=0 ORDER BY rowid");
- return {...data,tx,payeeHistory,payees};
+ const payeeHistory=nr("SELECT t.entity_id id,t.txn_date date,t.amount_milliunits amount,t.category_id,p.name payee,pg.name AS groupPayee FROM transactions t JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN mfp_payee_group_members pm ON pm.payee_id=CAST(t.payee_id AS TEXT) LEFT JOIN mfp_payee_groups pg ON pg.id=pm.group_id JOIN accounts a ON a.entity_id=t.account_id WHERE COALESCE(t.deleted,0)=0 AND COALESCE(p.deleted,0)=0 AND COALESCE(t.accepted,0)=1 AND a.on_budget=1 AND t.category_id IS NOT NULL AND COALESCE(t.target_account_id,\'\')=\'\' AND COALESCE(t.transfer_transaction_id,\'\')=\'\' AND NOT EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers s WHERE s.counterpart_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_invalid_categories c WHERE c.transaction_id=t.entity_id)");
+ const payees=nr("SELECT p.name,pm.group_id AS groupId FROM payees p LEFT JOIN mfp_payee_group_members pm ON pm.payee_id=CAST(p.entity_id AS TEXT) WHERE COALESCE(p.deleted,0)=0 ORDER BY p.rowid");
+ const payeeGroups=nr("SELECT id,name,parent_id AS parentId FROM mfp_payee_groups ORDER BY name COLLATE NOCASE");
+ return {...data,tx,payeeHistory,payees,payeeGroups};
 }
 function importHistoryLabel(rows,config){
  const sources=new Set(rows.map(r=>{const type=String(r.sourceType||"");if(!type)return "Empower";if(type.startsWith("ofx:"))return "QFX/OFX";if(type.startsWith("csv:")){const id=type.split(":")[1],format=(config.customFormats||[]).find(f=>String(f.id)===id),name=String(format?.name||"").trim();return name?"CSV ("+name+")":"Custom CSV";}return "Transaction";}));
@@ -1692,7 +1693,8 @@ function commitEmpowerImport(raw,selection,baseline,draftId=null){
    const txId=idFactory("transactions"),payeeId=idFactory("payees");
    const newIds=new Map(selected.map(r=>[r.id,txId()])),existingIds=new Map(data.tx.map(t=>[String(t.id),t.id])),generatedIds=new Map(selected.filter(r=>r.createTransferCounterpart).map(r=>[r.id,txId()])),accountById=new Map(data.accounts.map(a=>[String(a.id),a]));
    const payees=new Map();for(const p of nr("SELECT entity_id,name FROM payees WHERE COALESCE(deleted,0)=0 ORDER BY rowid")){const key=core.payeeKey(p.name);if(key&&!payees.has(key))payees.set(key,p.entity_id);}
-   const payeeFor=name=>{name=String(name??"").trim();const key=core.payeeKey(name);if(!key)return null;if(!payees.has(key)){const id=payeeId();nx("INSERT INTO payees(entity_id,name,deleted,hidden) VALUES(?,?,0,0)",[id,name]);payees.set(key,id);}return payees.get(key);};
+   const groupIndex=core.payeeIndex(data.payees,data.payeeGroups);
+   const payeeFor=name=>{name=String(name??"").trim();const key=core.payeeKey(name);if(!key)return null;if(!payees.has(key)){const id=payeeId();nx("INSERT INTO payees(entity_id,name,deleted,hidden) VALUES(?,?,0,0)",[id,name]);payees.set(key,id);}const id=payees.get(key),groupId=groupIndex.canonicalGroups.get(key);if(groupId)nx("INSERT INTO mfp_payee_group_members(payee_id,group_id) VALUES(?,?) ON CONFLICT(payee_id) DO NOTHING",[String(id),groupId]);return id;};
    for(const r of selected){
     const id=newIds.get(r.id);
     nx("INSERT INTO transactions(entity_id,account_id,payee_id,category_id,amount_milliunits,txn_date,cleared,accepted,deleted,target_account_id,transfer_transaction_id,import_id) VALUES(?,?,?,?,?,?,'Cleared',0,0,NULL,NULL,?)",[id,accountIds.get(String(r.accountId)),payeeFor(r.mfpPayee),r.categoryId?categoryIds.get(String(r.categoryId)):null,r.cents/100,r.date,r.importId]);
