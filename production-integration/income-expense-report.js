@@ -88,7 +88,7 @@ function chartView(model,keys,kind,onSelect=null,printing=false){
 }
 
 let saved=null,active=null,activity=null;
-function menu(host,open){const b=button("",open);b.className="tile";b.style.cssText="width:100%;min-height:82px";b.append(el("span","$","font-size:26px"),el("strong","Income and Expense"),el("small","Monthly or annual budget activity with drilldown and print"));host.append(b);}
+function menu(host,open){const b=button("",open);b.className="tile";b.style.cssText="width:100%;min-height:82px";const icon=el("span",null,"display:flex;align-items:center;justify-content:center;min-height:28px");icon.innerHTML="<svg viewBox=\"0 0 24 24\" width=\"28\" height=\"28\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\" style=\"display:block;margin:auto\"><path d=\"M7 17V3m-4 4 4-4 4 4\"/><path d=\"M17 7v14m-4-4 4 4 4-4\"/></svg>";b.append(icon,el("strong","Income and Expense"),el("small","Monthly or annual budget activity with drilldown and print"));host.append(b);}
 function closeActivity(){if(!activity)return;const a=activity;activity=null;a.internal=true;a.api?.destroy();if(a.dialog.open)a.dialog.close();a.dialog.remove();}
 function restoreActivity(view){if(active?.root.isConnected)active.restore(view);}
 function refreshActivity(view){if(active?.root.isConnected)active.reload(view);}

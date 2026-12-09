@@ -69,7 +69,7 @@ function chartView(model,keys,onSelect,printing=false){
  if(onSelect)host.append(el("small","Select a bar or a net worth point to see all transactions contributing to that ending balance."));return host;
 }
 let saved=null,active=null,activity=null;
-function menu(host,open){const b=button("",open);b.className="tile";b.style.cssText="width:100%;min-height:82px";b.append(el("span","$","font-size:26px"),el("strong",SOURCE),el("small","Debit and credit account balances with net worth trend"));host.append(b);}
+function menu(host,open){const b=button("",open);b.className="tile";b.style.cssText="width:100%;min-height:82px";const icon=el("span",null,"display:flex;align-items:center;justify-content:center;min-height:28px");icon.innerHTML="<svg viewBox=\"0 0 24 24\" width=\"28\" height=\"28\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\" style=\"display:block;margin:auto\"><path d=\"M3 3v18h18\"/><path d=\"m6 15 5-5 4 4 6-7\"/><path d=\"M16 7h5v5\"/></svg>";b.append(icon,el("strong",SOURCE),el("small","Debit and credit account balances with net worth trend"));host.append(b);}
 function closeActivity(){if(!activity)return;const a=activity;activity=null;a.internal=true;a.api?.destroy();if(a.dialog.open)a.dialog.close();a.dialog.remove();}
 function restoreActivity(view){if(active?.root.isConnected)active.restore(view);}
 function refreshActivity(view){if(active?.root.isConnected)active.reload(view);}

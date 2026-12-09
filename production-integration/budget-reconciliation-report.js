@@ -34,7 +34,7 @@ window.MFPReportCategoryLabel=categoryLabel;
 const key="mfp-budget-reconciliation-report-v1";
 let view={};try{view=JSON.parse(localStorage.getItem(key)||"{}")||{};}catch{}
 function save(){try{localStorage.setItem(key,JSON.stringify(view));}catch{}}
-function menu(host,open){const b=button("",open);b.className="tile";b.style.cssText="width:100%;min-height:82px";b.append(el("span","✓","font-size:26px"),el("strong","Budget Reconciliation"),el("small","Compare account balances with the budget and investigate differences"));host.append(b);}
+function menu(host,open){const b=button("",open);b.className="tile";b.style.cssText="width:100%;min-height:82px";const icon=el("span",null,"display:flex;align-items:center;justify-content:center;min-height:28px");icon.innerHTML="<svg viewBox=\"0 0 24 24\" width=\"28\" height=\"28\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\" style=\"display:block;margin:auto\"><path d=\"M9 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3\"/><path d=\"M9 2h6v4H9z\"/><path d=\"m8 14 3 3 5-6\"/></svg>";b.append(icon,el("strong","Budget Reconciliation"),el("small","Compare account balances with the budget and investigate differences"));host.append(b);}
 let restoreActivity=null;
 function render(host){
  const root=el("section");root.className="mfp-budget-reconciliation";host.append(root);let history=[],revision=null,selected=null,detailSerial=0,loadSerial=0;
