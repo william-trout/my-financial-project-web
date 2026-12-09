@@ -139,7 +139,7 @@ export class LocalCheckout{
   const r=this.record;this.identity=await this.rpc("checkoutIdentity");
   if(!r||!this.identity.connected||r.id!==this.identity.id)throw Error("Checkout identity mismatch. Export working copy for separate recovery.");
   const result=await this.rpc("checkoutExport",r.id,this.identity.revision);
-  const fingerprintValue=await fingerprint(result.bytes),name="MFP-OPFS-schema7-recovered-"+crypto.randomUUID().slice(0,8)+".sqlite";
+  const fingerprintValue=await fingerprint(result.bytes),name="MFP-OPFS-schema8-recovered-"+crypto.randomUUID().slice(0,8)+".sqlite";
   await this.save({...r,recovery:{fingerprint:fingerprintValue,revision:result.revision,name}});
   this.log("Verified recovery export prepared · "+name+" · "+fingerprintValue.size+" bytes");
   return {bytes:result.bytes,name};
