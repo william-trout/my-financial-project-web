@@ -17,6 +17,64 @@ function buildReport(postings,categories,mode,selectedIds){
  const byOrder=(a,b)=>a.order-b.order||a.name.localeCompare(b.name);
  for(const section of [income,expenses]){section.children.sort(byOrder);for(const g of section.children){g.children.sort(byOrder);for(const c of g.children)c.children.sort((a,b)=>a.name.localeCompare(b.name));}}return {roots:[income,expenses,net],nodes};
 }
+
+const chartColors=["#3269a8","#e38c37","#488b66","#9467bd","#ce5777","#168e9e","#9c803d","#7181b9","#a65d3d","#5a9e9c","#b26b9f","#687a48","#416e84","#cb8068","#7a78a6","#858585"];
+const shortMoney=c=>{const v=c/100,a=Math.abs(v);return (v<0?"−":"")+"$"+(a>=1000000?(a/1000000).toLocaleString("en-US",{maximumFractionDigits:1})+"m":a>=1000?(a/1000).toLocaleString("en-US",{maximumFractionDigits:1})+"k":a.toLocaleString("en-US",{maximumFractionDigits:0}));};
+function chartData(model,keys){
+ const net=model.nodes.get("net"),expenses=model.nodes.get("expenses"),cash=keys.map(key=>({key,cents:Number(net.values[key]||0),count:net.lines.filter(p=>p.date.startsWith(key)).length}));
+ const groups=expenses.children.filter(n=>n.total!==0||n.lines.length).map((n,i)=>({id:n.id,name:n.name,cents:n.total,count:n.lines.length,color:chartColors[i%chartColors.length]}));
+ return {cash,groups,positive:groups.reduce((s,g)=>s+Math.max(0,g.cents),0),netExpenses:expenses.total};
+}
+function svgEl(tag,attrs={},text){const e=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!=null)e.textContent=text;return e;}
+function activateChartMark(e,origin,label,onSelect){
+ e.setAttribute("aria-label",label);e.dataset.chartMark=JSON.stringify(origin);
+ if(!onSelect)return;e.setAttribute("role","button");e.setAttribute("tabindex","0");e.style.cursor="pointer";
+ e.addEventListener("click",()=>onSelect(origin));
+ e.addEventListener("keydown",ev=>{if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();ev.stopPropagation();onSelect(origin);}});
+}
+function chartView(model,keys,kind,onSelect=null,printing=false){
+ const data=chartData(model,keys),host=el("div",null,"min-width:0;color:#173a59;background:#fff;box-sizing:border-box");
+ const title=kind==="cash"?"Cash Flow":"Category Expenses";
+ host.append(el("strong",title,"display:block;font-size:17px;padding:4px 6px"));
+ if(kind==="cash"){
+  const W=Math.max(560,data.cash.length*52+94),H=252,L=69,R=16,T=20,B=40,iw=W-L-R,ih=H-T-B;
+  const maxAbs=Math.max(100,...data.cash.map(p=>Math.abs(p.cents))),rough=maxAbs/3,pow=10**Math.floor(Math.log10(rough)),step=[1,2,2.5,5,10].map(x=>x*pow).find(x=>x>=rough)||10*pow,limit=Math.ceil(maxAbs/step)*step;
+  const y=v=>T+(limit-v)/(2*limit)*ih,zero=y(0),slot=iw/Math.max(1,data.cash.length);
+  const svg=svgEl("svg",{viewBox:"0 0 "+W+" "+H,width:"100%",role:"group","aria-label":"Cash Flow by period"});svg.style.cssText="display:block;max-width:100%;"+(printing?"":"min-width:"+W+"px;");
+  svg.append(svgEl("rect",{x:L,y:T,width:iw,height:zero-T,fill:"#eef8f1"}),svgEl("rect",{x:L,y:zero,width:iw,height:T+ih-zero,fill:"#fff1f1"}));
+  for(let v=-limit;v<=limit+step/100;v+=step){const yy=y(v);svg.append(svgEl("line",{x1:L,x2:W-R,y1:yy,y2:yy,stroke:v===0?"#173a59":"#d4dce3","stroke-width":v===0?2:1}),svgEl("text",{x:L-7,y:yy+4,"text-anchor":"end","font-size":11,fill:"#40566a"},shortMoney(v)));}
+  for(const [i,p] of data.cash.entries()){
+   const x=L+i*slot+slot/2,barWidth=Math.min(36,slot*.64),yy=y(p.cents),h=Math.max(2,Math.abs(yy-zero)),color=p.cents>0?"#237e50":p.cents<0?"#c74444":"#728394";
+   const g=svgEl("g");const bar=svgEl("rect",{x:x-barWidth/2,y:p.cents===0?zero-1:Math.min(yy,zero),width:barWidth,height:h,rx:1,fill:color});
+   g.append(svgEl("title",{},p.key+": $"+money(p.cents)+" · "+p.count+" postings"),bar);
+   if(onSelect&&p.count){g.insertBefore(svgEl("rect",{x:x-slot/2,y:T,width:slot,height:ih,fill:"transparent"}),bar);activateChartMark(g,{chart:"cash",id:"net",period:p.key},p.key+": $"+money(p.cents)+", view "+p.count+" postings",onSelect);}
+   svg.append(g,svgEl("text",{x,y:H-20,"text-anchor":"middle","font-size":10,fill:"#40566a"},p.key.length===7?p.key.slice(2):p.key));
+  }
+  const scroll=el("div",null,"overflow-x:auto;max-width:100%");scroll.append(svg);host.append(scroll);
+  const legend=el("div",null,"display:flex;gap:12px;flex-wrap:wrap;padding:4px 6px;font-size:12px");for(const [color,label] of [["#237e50","Positive cash flow"],["#c74444","Negative cash flow"]]){const item=el("span");const sw=el("span",null,"display:inline-block;width:12px;height:12px;margin-right:5px;vertical-align:-1px;background:"+color);item.append(sw,document.createTextNode(label));legend.append(item);}host.append(legend,el("div","Total cash flow: $"+money(model.nodes.get("net").total),"font-weight:700;padding:3px 6px"));
+  if(onSelect)host.append(el("small","Select a period to see all income and expense postings that produced its cash flow.","display:block;padding:3px 6px"));
+ }else{
+  const body=el("div",null,"display:flex;align-items:flex-start;justify-content:center;gap:12px;flex-wrap:wrap;padding:6px;min-width:0");
+  const svg=svgEl("svg",{viewBox:"0 0 260 260",width:"250",height:"250",role:"group","aria-label":"Positive net expenses by category group"});svg.style.cssText="display:block;max-width:100%;height:auto;flex:0 1 250px";
+  const center=130,r=101,inner=58,point=(radius,angle)=>[center+radius*Math.cos(angle),center+radius*Math.sin(angle)],positive=data.groups.filter(g=>g.cents>0);let angle=-Math.PI/2;
+  for(const g of positive){const fraction=g.cents/data.positive,end=angle+fraction*Math.PI*2;let shape;
+   if(positive.length===1){shape=svgEl("circle",{cx:center,cy:center,r:(r+inner)/2,fill:"none",stroke:g.color,"stroke-width":r-inner});}
+   else{const [ax,ay]=point(r,angle),[bx,by]=point(r,end),[cx,cy]=point(inner,end),[dx,dy]=point(inner,angle),large=fraction>.5?1:0;shape=svgEl("path",{d:"M"+ax+","+ay+" A"+r+","+r+" 0 "+large+" 1 "+bx+","+by+" L"+cx+","+cy+" A"+inner+","+inner+" 0 "+large+" 0 "+dx+","+dy+" Z",fill:g.color,stroke:"#fff","stroke-width":.8});}
+   shape.append(svgEl("title",{},g.name+": $"+money(g.cents)));if(onSelect)activateChartMark(shape,{chart:"categories",id:g.id,period:null},g.name+": $"+money(g.cents)+", view transactions",onSelect);svg.append(shape);angle=end;
+  }
+  if(!positive.length)svg.append(svgEl("circle",{cx:center,cy:center,r:(r+inner)/2,fill:"none",stroke:"#e3e8ec","stroke-width":r-inner}));
+  svg.append(svgEl("text",{x:center,y:center-6,"text-anchor":"middle","font-size":12,fill:"#40566a","pointer-events":"none"},"Net expenses"),svgEl("text",{x:center,y:center+15,"text-anchor":"middle","font-size":17,"font-weight":"bold",fill:"#173a59","pointer-events":"none"},shortMoney(data.netExpenses)));
+  body.append(svg);
+  const legend=el("div",null,"flex:1 1 250px;min-width:0;max-width:530px");
+  for(const g of data.groups){const line=el(onSelect?"button":"div",null,"display:flex;align-items:center;width:100%;gap:7px;padding:5px 4px;text-align:left;box-sizing:border-box;border:0;border-bottom:1px solid #dde5eb;background:transparent;color:#173a59;font-size:12px;break-inside:avoid");if(onSelect){line.type="button";activateChartMark(line,{chart:"categories",id:g.id,period:null},g.name+", $"+money(g.cents)+", view transactions",onSelect);}
+   const sw=el("span",null,"width:13px;height:13px;flex:0 0 13px;background:"+(g.cents>0?g.color:"transparent")+";border:1px solid "+g.color);line.append(sw,el("span",g.name,"flex:1;min-width:0;overflow-wrap:anywhere"),el("span","$"+money(g.cents),"white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:600"));if(g.cents>0)line.append(el("small",(g.cents/data.positive*100).toFixed(1)+"%","width:43px;text-align:right;flex:none"));else line.append(el("small",g.cents<0?"Credit":"Net zero","width:43px;text-align:right;flex:none"));legend.append(line);}
+  if(!data.groups.length)legend.append(el("p","No expense postings for the selected filters."));
+  body.append(legend);host.append(body,el("small","Slices represent positive net category-group expenses. Refund-only and net-zero groups appear in the legend, and all groups are included in the net total.","display:block;padding:4px 6px"));
+  if(onSelect)host.append(el("small","Select a slice or category group to see its contributing transactions.","display:block;padding:3px 6px"));
+ }
+ return host;
+}
+
 let saved=null,active=null,activity=null;
 function menu(host,open){const b=button("",open);b.className="tile";b.style.cssText="width:100%;min-height:82px";b.append(el("span","$","font-size:26px"),el("strong","Income and Expense"),el("small","Monthly or annual budget activity with drilldown and print"));host.append(b);}
 function closeActivity(){if(!activity)return;const a=activity;activity=null;a.internal=true;a.api?.destroy();if(a.dialog.open)a.dialog.close();a.dialog.remove();}
@@ -25,31 +83,39 @@ function render(host){
  const root=el("section",null,"min-width:0;display:flex;flex-direction:column;gap:5px");root.className="mfp-income-expense";host.append(root);
  const controls=el("div",null,"display:flex;align-items:center;gap:5px;flex-wrap:wrap"),summary=el("div","","font-size:12px;color:#40566a"),status=el("div","Loading report filter…","font-size:13px");status.setAttribute("role","status");
  const gh=el("div",null,"width:100%;height:50vh;min-height:140px");gh.className="ag-theme-quartz mfp-report-grid";
- let catalog=null,filter=null,model=null,postings=[],api=null,expanded=new Set(["income","expenses"]),mode="month",serial=0,signature="",pending=null,lastOrigin=null;
+ const chartHost=el("div",null,"width:100%;min-height:140px;overflow:auto");chartHost.hidden=true;
+ let catalog=null,filter=null,model=null,postings=[],api=null,expanded=new Set(["income","expenses"]),mode="month",viewMode="grid",chartKind="cash",serial=0,signature="",pending=null,lastOrigin=null;
  const options={onBudgetOnly:true};
  const filterButton=button("Filter…",()=>{if(!catalog)return;window.MFPReportFilter.open(catalog,filter,next=>{filter=next;expanded=new Set(["income","expenses"]);lastOrigin=null;void load();},options);});filterButton.disabled=true;
- const month=button("Monthly",()=>setMode("month")),year=button("Annual",()=>setMode("year")),expandAll=button("Expand all",()=>{if(!model)return;expanded=new Set([...model.nodes.values()].filter(n=>n.children.length).map(n=>n.id));refresh();}),collapse=button("Collapse all",()=>{expanded=new Set();refresh();}),print=button("Print",printReport);print.disabled=true;controls.append(filterButton,month,year,expandAll,collapse,print);root.append(controls,summary,status,gh);
+ const month=button("Monthly",()=>setMode("month")),year=button("Annual",()=>setMode("year")),expandAll=button("Expand all",()=>{if(!model)return;expanded=new Set([...model.nodes.values()].filter(n=>n.children.length).map(n=>n.id));refresh();}),collapse=button("Collapse all",()=>{expanded=new Set();refresh();}),print=button("Print",printReport);print.disabled=true;const viewGrid=button("Grid",()=>setView("grid")),viewChart=button("Chart",()=>setView("chart")),cashChart=button("Cash Flow",()=>setChart("cash")),categoryChart=button("Category Expenses",()=>setChart("categories"));controls.append(filterButton,month,year,viewGrid,viewChart,expandAll,collapse,cashChart,categoryChart,print);root.append(controls,summary,status,gh,chartHost);
  const connected=()=>root.isConnected;
- function save(){if(filter)saved={signature,filter:window.MFPReportFilter.copy(filter),mode,expanded:[...expanded],origin:lastOrigin};}
+ function save(){if(filter)saved={signature,filter:window.MFPReportFilter.copy(filter),mode,viewMode,chartKind,expanded:[...expanded],origin:lastOrigin};}
  function setMode(next){if(mode===next||!model)return;mode=next;lastOrigin=null;rebuild();save();}
+ function setView(next){if(viewMode===next||!model)return;viewMode=next;lastOrigin=null;rebuild();save();}
+ function setChart(next){if(chartKind===next||!model)return;chartKind=next;viewMode="chart";lastOrigin=null;rebuild();save();}
+ function updateControls(){for(const [b,selected] of [[viewGrid,viewMode==="grid"],[viewChart,viewMode==="chart"],[cashChart,chartKind==="cash"],[categoryChart,chartKind==="categories"]]){b.setAttribute("aria-pressed",String(selected));b.style.fontWeight=selected?"700":"400";b.style.backgroundColor=selected?"#dce9f4":"";}expandAll.hidden=collapse.hidden=viewMode!=="grid";cashChart.hidden=categoryChart.hidden=viewMode!=="chart";gh.hidden=viewMode!=="grid";chartHost.hidden=viewMode!=="chart";for(const b of [expandAll,collapse,cashChart,categoryChart])b.style.display=b.hidden?"none":"";gh.style.display=gh.hidden?"none":"";chartHost.style.display=chartHost.hidden?"none":"";}
+ updateControls();
+ function restoreOrigin(origin){if(!origin)return;if(origin.chart){const marker=[...chartHost.querySelectorAll("[data-chart-mark]")].find(e=>e.dataset.chartMark===JSON.stringify(origin));marker?.focus({preventScroll:true});}else focus(origin.id,origin.col);}
  function flatten(){const rows=[];const walk=n=>{rows.push(n);if(expanded.has(n.id))n.children.forEach(walk);};model.roots.forEach(walk);return rows;}
  function focus(id,col="name"){if(!api||!id)return;for(let i=0;i<api.getDisplayedRowCount();i++){if(api.getDisplayedRowAtIndex(i)?.data?.id===id){api.ensureIndexVisible(i);api.setFocusedCell(i,api.getColumn(col)?col:"name");break;}}}
  function refresh(id,col="name"){if(!api||!model)return;api.setGridOption("rowData",flatten());api.refreshCells({force:true});save();if(id)focus(id,col);}
- function resize(){if(!connected())return;const main=document.querySelector("main"),rect=gh.getBoundingClientRect(),bottom=Math.min(window.innerHeight,main?.getBoundingClientRect().bottom||window.innerHeight);gh.style.height=Math.max(140,bottom-rect.top-8)+"px";}
+ function resize(){if(!connected())return;const main=document.querySelector("main"),target=viewMode==="chart"?chartHost:gh,rect=target.getBoundingClientRect(),bottom=Math.min(window.innerHeight,main?.getBoundingClientRect().bottom||window.innerHeight);target.style.height=Math.max(140,bottom-rect.top-8)+"px";}
  function printReport(){
   if(!model)return;document.getElementById("mfp-report-print")?.remove();document.getElementById("mfp-report-print-style")?.remove();
   const doc=document,printRoot=doc.createElement("section");printRoot.id="mfp-report-print";const style=doc.createElement("style");style.id="mfp-report-print-style";
   style.textContent="#mfp-report-print{display:none!important}@media print{@page{size:landscape;margin:9mm}html,body:has(>#mfp-report-print){display:block!important;height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;margin:0!important;padding:0!important;background:white!important}body:has(>#mfp-report-print)>:not(#mfp-report-print){display:none!important}body>#mfp-report-print{display:block!important;width:100%!important;height:auto!important;overflow:visible!important;margin:0!important;padding:0!important;background:white!important;color:#172b3c;font:10px Arial;print-color-adjust:exact;-webkit-print-color-adjust:exact}#mfp-report-print h1{font-size:20px;margin:0 0 5px;color:#172b3c}#mfp-report-print p{margin:4px 0 8px;color:#172b3c}#mfp-report-print table{border-collapse:collapse;width:100%;font-size:9px;table-layout:auto}#mfp-report-print th,#mfp-report-print td{padding:4px 5px;border-bottom:1px solid #bdc8d2;text-align:right;white-space:nowrap}#mfp-report-print th:first-child,#mfp-report-print td:first-child{text-align:left;white-space:normal}#mfp-report-print thead{display:table-header-group}#mfp-report-print tr{break-inside:avoid}#mfp-report-print tbody tr:nth-child(even){background:#f0f4f8}#mfp-report-print tbody tr:nth-child(odd){background:#fff}#mfp-report-print tr.major{font-weight:bold;background:#dce8f2!important}#mfp-report-print tr.group{font-weight:bold}#mfp-report-print th:last-child,#mfp-report-print td:last-child{font-weight:bold;border-left:1px solid #9aafc0}}";doc.head.append(style);
   const heading=doc.createElement("h1");heading.textContent="My Financial Project — Income and Expense";const details=doc.createElement("p");details.textContent=window.MFPReportFilter.summarize(filter)+" · "+(mode==="year"?"Annual":"Monthly");printRoot.append(heading,details);
   const keys=periods(filter.from,filter.to,mode),rows=flatten();
+  if(viewMode==="chart"){const parts=chartKind==="cash"?Array.from({length:Math.max(1,Math.ceil(keys.length/12))},(_,i)=>keys.slice(i*12,i*12+12)):[keys];for(const [i,part] of parts.entries()){const chart=chartView(model,part,chartKind,null,true);if(i<parts.length-1)chart.style.breakAfter="page";printRoot.append(chart);}}else{
   // Keep all dates and the overall total, with repeated headings on wide reports.
   const chunks=[];for(let i=0;i<keys.length;i+=12)chunks.push(keys.slice(i,i+12));
-  for(const chunk of chunks){const table=doc.createElement("table"),thead=doc.createElement("thead"),tr=doc.createElement("tr");for(const v of ["Category / Payee",...chunk,"Total"]){const th=doc.createElement("th");th.textContent=v;tr.append(th);}thead.append(tr);table.append(thead);const body=doc.createElement("tbody");for(const n of rows){const tr=doc.createElement("tr");tr.className=n.depth===0?"major":n.depth===1?"group":"";for(const [i,v] of [n.name,...chunk.map(k=>money(n.values[k])),money(n.total)].entries()){const td=doc.createElement("td");td.textContent=v;if(i===0)td.style.paddingLeft=(5+n.depth*10)+"px";tr.append(td);}body.append(tr);}table.append(body);printRoot.append(table);if(chunk!==chunks.at(-1))table.style.breakAfter="page";}
+  for(const chunk of chunks){const table=doc.createElement("table"),thead=doc.createElement("thead"),tr=doc.createElement("tr");for(const v of ["Category / Payee",...chunk,"Total"]){const th=doc.createElement("th");th.textContent=v;tr.append(th);}thead.append(tr);table.append(thead);const body=doc.createElement("tbody");for(const n of rows){const tr=doc.createElement("tr");tr.className=n.depth===0?"major":n.depth===1?"group":"";for(const [i,v] of [n.name,...chunk.map(k=>money(n.values[k])),money(n.total)].entries()){const td=doc.createElement("td");td.textContent=v;if(i===0)td.style.paddingLeft=(5+n.depth*10)+"px";tr.append(td);}body.append(tr);}table.append(body);printRoot.append(table);if(chunk!==chunks.at(-1))table.style.breakAfter="page";}}
   const note=doc.createElement("p");note.textContent="Budget activity basis; income is shown by transaction date. Expenses shown as positive outflows; refunds reduce expenses.";printRoot.append(note);doc.body.append(printRoot);const cleanup=()=>{printRoot.remove();style.remove();};window.addEventListener("afterprint",cleanup,{once:true});try{window.print();}catch(e){window.removeEventListener("afterprint",cleanup);cleanup();alert("Print failed: "+e.message);}
  }
  function rebuild(){
   if(!connected())return;model=buildReport(postings,catalog.categories,mode,filter.categoryIds);summary.textContent=window.MFPReportFilter.summarize(filter);for(const [b,m] of [[month,"month"],[year,"year"]]){b.setAttribute("aria-pressed",String(mode===m));b.style.fontWeight=mode===m?"700":"400";b.style.backgroundColor=mode===m?"#dce9f4":"";}
-  const keys=periods(filter.from,filter.to,mode),columnKey="mfp-income-expense-columns:"+mode;
+  updateControls();const keys=periods(filter.from,filter.to,mode),columnKey="mfp-income-expense-columns:"+mode;
+  if(api){api.destroy();api=null;}if(viewMode==="chart"){chartHost.replaceChildren(chartView(model,keys,chartKind,origin=>{lastOrigin=origin;openActivity({source:"Income and Expense",nodeId:origin.id,period:origin.period,origin});}));resize();restoreOrigin(lastOrigin);status.textContent=postings.length.toLocaleString()+" report postings · Budget activity · Refunds reduce expenses";print.disabled=false;save();if(pending){const v=pending;pending=null;openActivity(v,true);}return;}chartHost.replaceChildren();
   const amount=(key,headerName)=>({colId:key,headerName,width:110,minWidth:55,valueGetter:p=>key==="total"?p.data?.total:p.data?.values[key]||0,valueFormatter:p=>money(p.value),cellStyle:{textAlign:"right",fontVariantNumeric:"tabular-nums",fontWeight:key==="total"?"bold":undefined}});
   const defs=[{field:"name",headerName:"Category / Payee",width:200,minWidth:85,pinned:"left",cellRenderer:p=>{const n=p.data;if(!n)return "";const marker=n.children.length?(expanded.has(n.id)?"▾ ":"▸ "):n.depth===3?"↳ ":"";const span=el("span",marker+n.name,"white-space:nowrap;display:inline-block;padding-left:"+(n.depth*13)+"px");span.title=n.name;return span;}},...keys.map(k=>amount(k,k)),amount("total","Total")];
   if(api){api.destroy();api=null;}if(!window.MFPGridResize||!window.agGrid?.createGrid){status.textContent="Report grid unavailable. Refresh MFP.";return;}
@@ -67,14 +133,14 @@ function render(host){
   const d=el("dialog",null,"width:min(96vw,1000px);height:min(82dvh,620px);box-sizing:border-box;padding:8px;border:1px solid #9aafc0;border-radius:8px;overflow:hidden");d.className="mfp-income-expense-activity";
   const top=el("div",null,"display:flex;align-items:center;justify-content:space-between;gap:6px");top.append(el("strong",n.name+" · "+(view.period||"All selected dates")),button("Close",()=>window.MFPCloseBudgetActivity()));d.append(top,el("div",lines.length+" postings · "+money(lines.reduce((s,p)=>s+Number(p.cents),0))+" signed total · Enter opens register","font-size:12px;margin:3px 0"));
   const grid=el("div",null,"height:calc(100% - 57px);min-height:90px;width:100%");grid.className="ag-theme-quartz mfp-report-grid";d.append(grid);document.body.append(d);const a={dialog:d,api:null,internal:false};activity=a;
-  d.addEventListener("cancel",e=>{e.preventDefault();window.MFPCloseBudgetActivity();});d.addEventListener("close",()=>{if(!a.internal){if(!window.MFPCloseBudgetActivity())closeActivity();}if(connected()&&view.origin)focus(view.origin.id,view.origin.col);});d.showModal();
+  d.addEventListener("cancel",e=>{e.preventDefault();window.MFPCloseBudgetActivity();});d.addEventListener("close",()=>{if(!a.internal){if(!window.MFPCloseBudgetActivity())closeActivity();}if(connected()&&view.origin)restoreOrigin(view.origin);});d.showModal();
   let opening=false;const visit=async p=>{if(!p.data||opening)return;opening=true;try{await window.MFPJumpToBudgetTransaction(p.data.id,()=>{closeActivity();return true;},view);}catch(e){alert(e.message);}finally{opening=false;}};
   const categoryMap=new Map(catalog.categories.map(c=>[String(c.id),c.name])),cols=[{field:"date",headerName:"Date",width:104},{field:"account",headerName:"Account",width:150},{field:"payee",headerName:"Original Payee",width:175},{field:"categoryId",headerName:"Category",width:140,valueGetter:p=>categoryMap.get(String(p.data.categoryId))||p.data.categoryId},{field:"cents",headerName:"Amount",width:105,valueFormatter:p=>money(p.value),cellStyle:{textAlign:"right"}}];
   a.api=window.MFPGridResize.createGrid(grid,{theme:"legacy",rowData:lines,columnDefs:cols,getRowId:p=>p.data.lineId,rowHeight:27,headerHeight:28,defaultColDef:{resizable:true,sortable:true,filter:true},getRowStyle:p=>({backgroundColor:p.node.rowIndex%2===0?"#ffffff":"#eff4f8"}),onCellDoubleClicked:visit,onCellKeyDown:p=>{if(p.event.key==="Enter"){p.event.preventDefault();visit(p);}},onFirstDataRendered:p=>{if(lines.length)p.api.setFocusedCell(0,"date");}});
  }
  const observer=new MutationObserver(()=>{if(!connected()){observer.disconnect();window.removeEventListener("resize",resize);api?.destroy();api=null;}});observer.observe(document.body,{childList:true,subtree:true});window.addEventListener("resize",resize);
  active={root,restore(view){if(model)openActivity(view,true);else pending=view;}};
- (async()=>{try{catalog=await window.MFPInstalledDatabase.loadReportCatalog();if(!connected())return;signature=JSON.stringify(catalog.accounts.map(a=>String(a.id)).sort());const initial=window.MFPReportFilter.defaults(catalog,options);if(saved?.signature===signature){filter=window.MFPReportFilter.copy(saved.filter);const a=new Set(catalog.accounts.map(a=>String(a.id))),c=new Set(catalog.categories.map(c=>String(c.id)));filter.accountIds=filter.accountIds.filter(x=>a.has(x));filter.categoryIds=filter.categoryIds.filter(x=>c.has(x));mode=saved.mode;expanded=new Set(saved.expanded);lastOrigin=saved.origin;}else filter=initial;await load();}catch(e){if(connected())status.textContent="Cannot load report: "+e.message;}})();
+ (async()=>{try{catalog=await window.MFPInstalledDatabase.loadReportCatalog();if(!connected())return;signature=JSON.stringify(catalog.accounts.map(a=>String(a.id)).sort());const initial=window.MFPReportFilter.defaults(catalog,options);if(saved?.signature===signature){filter=window.MFPReportFilter.copy(saved.filter);const a=new Set(catalog.accounts.map(a=>String(a.id))),c=new Set(catalog.categories.map(c=>String(c.id)));filter.accountIds=filter.accountIds.filter(x=>a.has(x));filter.categoryIds=filter.categoryIds.filter(x=>c.has(x));mode=saved.mode;viewMode=saved.viewMode||"grid";chartKind=saved.chartKind||"cash";expanded=new Set(saved.expanded);lastOrigin=saved.origin;}else filter=initial;await load();}catch(e){if(connected())status.textContent="Cannot load report: "+e.message;}})();
 }
-window.MFPIncomeExpenseReport=Object.freeze({menu,render,closeActivity,restoreActivity,buildReport,periods});
+window.MFPIncomeExpenseReport=Object.freeze({menu,render,closeActivity,restoreActivity,buildReport,periods,chartData});
 })();
