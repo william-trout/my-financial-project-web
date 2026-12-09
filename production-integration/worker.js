@@ -91,7 +91,7 @@ function installSchema7(){
 }
 function loadPayeeCatalog(){
  if(!native)throw Error("Open a budget first.");
- return {revision,groups:nr("SELECT id,name,parent_id AS parentId FROM mfp_payee_groups ORDER BY name COLLATE NOCASE"),payees:nr("SELECT CAST(p.entity_id AS TEXT) AS id,p.name,m.group_id AS groupId,COUNT(t.entity_id) AS count,MIN(t.txn_date) AS firstDate,MAX(t.txn_date) AS lastDate FROM payees p LEFT JOIN transactions t ON t.payee_id=p.entity_id AND COALESCE(t.deleted,0)=0 LEFT JOIN mfp_payee_group_members m ON m.payee_id=CAST(p.entity_id AS TEXT) WHERE trim(COALESCE(p.name,''))<>'' GROUP BY p.entity_id,p.name,m.group_id ORDER BY p.name COLLATE NOCASE")};
+ return {revision,groups:nr("SELECT id,name,parent_id AS parentId FROM mfp_payee_groups ORDER BY name COLLATE NOCASE"),payees:nr("SELECT CAST(p.entity_id AS TEXT) AS id,p.name,m.group_id AS groupId,COALESCE(t.count,0) AS count,t.firstDate,t.lastDate FROM payees p LEFT JOIN (SELECT payee_id,COUNT(entity_id) AS count,MIN(txn_date) AS firstDate,MAX(txn_date) AS lastDate FROM transactions WHERE COALESCE(deleted,0)=0 GROUP BY payee_id) t ON t.payee_id=p.entity_id LEFT JOIN mfp_payee_group_members m ON m.payee_id=CAST(p.entity_id AS TEXT) WHERE trim(COALESCE(p.name,''))<>'' ORDER BY p.name COLLATE NOCASE")};
 }
 function assignPayeeGroup(input,baseline){
  if(input?.rename===true){

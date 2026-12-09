@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 406";
+document.getElementById("appBuild").textContent="JS 407";
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
 function statusFilterLabel(status){return ({"unapproved":"Needs approval","invalid":"Invalid category","cleared-or-reconciled":"Cleared or reconciled","uncleared":"Uncleared","cleared":"Cleared","reconciled":"Reconciled"})[status]||status;}
 
@@ -756,8 +756,15 @@ function arrangeSettingsAccordions(){
 }
 // Settings and Payees keyboard navigation: arrows move through controls, Escape collapses the active accordion.
 document.addEventListener("keydown",e=>{
- if(!["Settings","Payees"].includes(document.getElementById("pageTitle")?.textContent)||document.getElementById("detail")?.hidden||e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;
- const host=document.getElementById("accountContent"),openSection=document.activeElement?.closest("details.mfp-settings-accordion");
+ const page=document.getElementById("pageTitle")?.textContent;
+ if(!["Settings","Payees"].includes(page)||document.getElementById("detail")?.hidden||e.defaultPrevented||e.isComposing||e.altKey||e.metaKey||document.querySelector(".editor-overlay,dialog[open],.amount-calculator-overlay"))return;
+ const host=document.getElementById("accountContent");
+ if(page==="Payees"&&e.key!=="Escape"){
+  if(window.MFPPayees?.handleKey(e,host)){e.preventDefault();e.stopImmediatePropagation();}
+  return;
+ }
+ if(e.ctrlKey)return;
+ const openSection=document.activeElement?.closest("details.mfp-settings-accordion");
  if(e.key==="Escape"){if(e.repeat)return;const expanded=openSection?.open?openSection:[...host.querySelectorAll("details.mfp-settings-accordion[open]")][0];if(expanded){e.preventDefault();e.stopImmediatePropagation();expanded.open=false;expanded.querySelector("summary")?.focus({preventScroll:true});}return;}
  if(!["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key))return;
  const active=document.activeElement;
