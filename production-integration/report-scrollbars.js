@@ -1,0 +1,33 @@
+/* Pointer-operated scrollbars over native scroll positions. Opt-in, no change to AG Grid's row model. */
+(function(){
+"use strict";
+const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
+function thumbGeometry(length,viewport,extent,position){const max=Math.max(0,extent-viewport),size=max?Math.min(length,Math.max(24,length*viewport/extent)):length,travel=Math.max(0,length-size);return {max,size,travel,offset:max?clamp(position,0,max)/max*travel:0};}
+function mount(host,{grid=false}={}){
+ const parent=host.parentElement;if(!parent)throw Error("Scroll host must be attached");
+ const frame=document.createElement("div");frame.className="mfp-scroll-frame";frame.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) 12px;grid-template-rows:minmax(0,1fr) 10px;min-width:0;min-height:140px;width:100%;height:50vh;flex:none;box-sizing:border-box;gap:1px";
+ parent.insertBefore(frame,host);frame.append(host);host.classList.add("mfp-scroll-content");host.style.width="100%";host.style.height="100%";host.style.minHeight="0";host.style.minWidth="0";host.style.gridArea="1 / 1";
+ const style=document.createElement("style");style.textContent=".mfp-scroll-frame .mfp-scroll-content:not(.ag-theme-quartz),.mfp-scroll-frame .ag-body-viewport,.mfp-scroll-frame .ag-body-horizontal-scroll-viewport,.mfp-scroll-frame .ag-body-vertical-scroll-viewport,.mfp-scroll-frame .ag-center-cols-viewport{scrollbar-width:none!important}.mfp-scroll-frame .mfp-scroll-content:not(.ag-theme-quartz)::-webkit-scrollbar,.mfp-scroll-frame .ag-body-viewport::-webkit-scrollbar,.mfp-scroll-frame .ag-body-horizontal-scroll-viewport::-webkit-scrollbar,.mfp-scroll-frame .ag-body-vertical-scroll-viewport::-webkit-scrollbar,.mfp-scroll-frame .ag-center-cols-viewport::-webkit-scrollbar{display:none!important}.mfp-scroll-frame .ag-body-horizontal-scroll,.mfp-scroll-frame .ag-body-vertical-scroll{opacity:0;pointer-events:none}.mfp-scroll-rail:focus-visible{outline:2px solid #3269a8;outline-offset:-2px}";frame.append(style);
+ let stopped=false,raf=0;const rails=[];
+ function target(axis){if(!grid)return host;if(axis==="y")return host.querySelector(".ag-body-viewport");const fake=host.querySelector(".ag-body-horizontal-scroll-viewport"),center=host.querySelector(".ag-center-cols-viewport");return fake&&fake.scrollWidth>fake.clientWidth?fake:center||fake;}
+ function metrics(axis,rail){const t=target(axis);if(!t)return {t:null,length:0,max:0,size:0,travel:0,offset:0,position:0,viewport:0};const y=axis==="y",length=y?rail.clientHeight:rail.clientWidth,viewport=y?t.clientHeight:t.clientWidth,extent=y?t.scrollHeight:t.scrollWidth,position=y?t.scrollTop:t.scrollLeft;return {t,length,position,viewport,...thumbGeometry(length,viewport,extent,position)};}
+ function write(axis,t,v){if(!t)return;if(axis==="y")t.scrollTop=v;else t.scrollLeft=v;schedule();}
+ function schedule(){if(stopped||raf)return;raf=requestAnimationFrame(()=>{raf=0;update();});}
+ function update(){if(stopped)return;if(!frame.isConnected){dispose();return;}for(const r of rails){const m=metrics(r.axis,r.rail),y=r.axis==="y";r.rail.style.visibility=m.max>0&&m.length>0?"visible":"hidden";r.rail.setAttribute("aria-valuemax",String(Math.round(m.max)));r.rail.setAttribute("aria-valuenow",String(Math.round(clamp(m.position,0,m.max))));r.rail.tabIndex=m.max>0?0:-1;r.thumb.style[y?"height":"width"]=m.size+"px";r.thumb.style.transform=y?"translateY("+m.offset+"px)":"translateX("+m.offset+"px)";}}
+ function make(axis){const y=axis==="y",rail=document.createElement("div"),thumb=document.createElement("div");rail.className="mfp-scroll-rail";rail.style.cssText="position:relative;overflow:hidden;background:#dce5ed;border-radius:3px;touch-action:none;user-select:none;cursor:pointer;grid-area:"+(y?"1 / 2":"2 / 1");rail.setAttribute("role","scrollbar");rail.setAttribute("aria-orientation",y?"vertical":"horizontal");rail.setAttribute("aria-label",y?"Vertical scrolling":"Horizontal scrolling");rail.setAttribute("aria-valuemin","0");rail.tabIndex=-1;thumb.style.cssText="position:absolute;top:0;left:0;background:#67839b;border-radius:3px;cursor:grab;"+(y?"width:100%;":"height:100%;");rail.append(thumb);frame.append(rail);let drag=null;
+  const coord=e=>y?e.clientY:e.clientX;
+  rail.addEventListener("pointerdown",e=>{if(e.button!==0)return;const m=metrics(axis,rail);if(!m.max||!m.travel)return;e.preventDefault();e.stopPropagation();const rect=rail.getBoundingClientRect(),at=coord(e)-(y?rect.top:rect.left);if(e.target===thumb){drag={id:e.pointerId,start:coord(e),position:m.position};rail.setPointerCapture(e.pointerId);thumb.style.cursor="grabbing";}else{write(axis,m.t,clamp(m.position+(at<m.offset?-1:1)*m.viewport,0,m.max));}});
+  rail.addEventListener("pointermove",e=>{if(!drag||e.pointerId!==drag.id)return;e.preventDefault();const m=metrics(axis,rail);if(m.travel)write(axis,m.t,clamp(drag.position+(coord(e)-drag.start)*m.max/m.travel,0,m.max));});
+  const release=e=>{if(drag&&e.pointerId===drag.id){drag=null;thumb.style.cursor="grab";if(rail.hasPointerCapture(e.pointerId))rail.releasePointerCapture(e.pointerId);}};for(const name of ["pointerup","pointercancel","lostpointercapture"])rail.addEventListener(name,release);
+  rail.addEventListener("keydown",e=>{if(e.ctrlKey||e.altKey||e.metaKey)return;const m=metrics(axis,rail);let value=m.position;if(e.key===(y?"ArrowUp":"ArrowLeft"))value-=40;else if(e.key===(y?"ArrowDown":"ArrowRight"))value+=40;else if(e.key==="PageUp")value-=m.viewport;else if(e.key==="PageDown")value+=m.viewport;else if(e.key==="Home")value=0;else if(e.key==="End")value=m.max;else return;e.preventDefault();e.stopPropagation();write(axis,m.t,clamp(value,0,m.max));});
+  rails.push({axis,rail,thumb});
+ }
+ make("y");make("x");host.addEventListener("scroll",schedule,true);window.addEventListener("resize",schedule);
+ const ro=new ResizeObserver(schedule);ro.observe(host);ro.observe(frame);
+ const mo=new MutationObserver(schedule);mo.observe(host,{childList:true,subtree:true,attributes:true,attributeFilter:["style","class"]});
+ const removal=new MutationObserver(()=>{if(!frame.isConnected)dispose();});removal.observe(parent,{childList:true});removal.observe(document.body,{childList:true,subtree:true});
+ function dispose(){if(stopped)return;stopped=true;cancelAnimationFrame(raf);ro.disconnect();mo.disconnect();removal.disconnect();host.removeEventListener("scroll",schedule,true);window.removeEventListener("resize",schedule);}
+ schedule();return {frame,refresh:schedule,dispose};
+}
+window.MFPScrollbars=Object.freeze({mount,thumbGeometry});
+})();
