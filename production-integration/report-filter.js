@@ -4,9 +4,9 @@
 const el=(tag,text,style)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(style)e.style.cssText=style;return e;};
 const button=(text,action)=>{const b=el("button",text);b.type="button";b.onclick=action;return b;};
 const dateText=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
-const defaults=(c,{onBudgetOnly=false}={})=>{const now=new Date();return {from:now.getFullYear()+"-01-01",to:dateText(now),accountIds:c.accounts.filter(a=>!a.closed&&(!onBudgetOnly||a.onBudget)).map(a=>String(a.id)),categoryIds:c.categories.filter(c=>!c.hidden&&!c.deleted).map(c=>String(c.id))};};
+const defaults=(c,{onBudgetOnly=false,includeClosed=false,includeCategories=true}={})=>{const now=new Date();return {from:now.getFullYear()+"-01-01",to:dateText(now),accountIds:c.accounts.filter(a=>(includeClosed||!a.closed)&&(!onBudgetOnly||a.onBudget)).map(a=>String(a.id)),categoryIds:includeCategories?(c.categories||[]).filter(c=>!c.hidden&&!c.deleted).map(c=>String(c.id)):[]};};
 const copy=f=>({from:f.from,to:f.to,accountIds:[...f.accountIds],categoryIds:[...f.categoryIds]});
-const summarize=f=>f.from+" – "+f.to+" · "+f.accountIds.length+" accounts · "+f.categoryIds.length+" categories";
+const summarize=(f,{includeCategories=true}={})=>f.from+" – "+f.to+" · "+f.accountIds.length+" accounts"+(includeCategories?" · "+f.categoryIds.length+" categories":"");
 // The report uses the same touch-safe option menus as the transaction editor.
 function reportDate(label,value,catalog){
  const wrap=el("div",null,"display:flex;align-items:center;gap:2px;flex-wrap:nowrap");
@@ -46,10 +46,10 @@ function open(catalog,current,onApply,options={}){
   return {select,values:()=>[...map].filter(([,b])=>b.checked).map(([id])=>id)};
  }
  const accounts=picker("Accounts",window.MFPAccountsInDisplayOrder?.(catalog.accounts)||catalog.accounts,draft.accountIds,initial.accountIds,a=>a.closed?"Closed accounts":a.onBudget?"On-budget accounts":"Off-budget accounts");
- const categories=picker("Categories",catalog.categories,draft.categoryIds,initial.categoryIds,c=>c.group||"Other categories");
+ const categories=options.includeCategories===false?null:picker("Categories",catalog.categories,draft.categoryIds,initial.categoryIds,c=>c.group||"Other categories");
  layout.append(tables);tables.firstElementChild.open=true;const error=el("div","","color:#a42222;flex:none");error.setAttribute("role","alert");layout.append(error);
- const actions=el("div",null,"display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:2px;flex:none"),apply=button("Apply",()=>{if(!from.value||!to.value||from.value>to.value){error.textContent="Enter a valid date range.";return;}const result={from:from.value,to:to.value,accountIds:accounts.values(),categoryIds:categories.values()};d.close();onApply(result);});apply.className="editor-primary";
- actions.append(button("Reset defaults",()=>{from.value=initial.from;to.value=initial.to;accounts.select(initial.accountIds);categories.select(initial.categoryIds);error.textContent="";}),button("Cancel",()=>d.close()),apply);layout.append(actions);document.body.append(d);d.addEventListener("close",()=>d.remove(),{once:true});d.addEventListener("keydown",e=>{if(e.ctrlKey&&e.key==="Enter"){e.preventDefault();apply.click();}});d.showModal();from.querySelector("button")?.focus();
+ const actions=el("div",null,"display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:2px;flex:none"),apply=button("Apply",()=>{if(!from.value||!to.value||from.value>to.value){error.textContent="Enter a valid date range.";return;}const result={from:from.value,to:to.value,accountIds:accounts.values(),categoryIds:categories?.values()||[]};d.close();onApply(result);});apply.className="editor-primary";
+ actions.append(button("Reset defaults",()=>{from.value=initial.from;to.value=initial.to;accounts.select(initial.accountIds);categories?.select(initial.categoryIds);error.textContent="";}),button("Cancel",()=>d.close()),apply);layout.append(actions);document.body.append(d);d.addEventListener("close",()=>d.remove(),{once:true});d.addEventListener("keydown",e=>{if(e.ctrlKey&&e.key==="Enter"){e.preventDefault();apply.click();}});d.showModal();from.querySelector("button")?.focus();
 }
 window.MFPReportFilter=Object.freeze({defaults,copy,summarize,open});
 })();
