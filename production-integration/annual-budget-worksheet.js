@@ -4,6 +4,11 @@
 const db=()=>window.MFPInstalledDatabase;
 const el=(tag,text,style)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(style)n.style.cssText=style;return n;};
 const button=(label,fn)=>{const n=el("button",label);n.type="button";n.onclick=fn;return n;};
+function reportIcon(b,label,path){
+ const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg"),p=document.createElementNS(ns,"path");
+ for(const [k,v] of Object.entries({viewBox:"0 0 24 24",width:18,height:18,fill:"none",stroke:"currentColor","stroke-width":1.8,"stroke-linecap":"round","stroke-linejoin":"round","aria-hidden":"true",focusable:"false"}))svg.setAttribute(k,v);
+ p.setAttribute("d",path);svg.append(p);svg.style.cssText="display:block;pointer-events:none";b.replaceChildren(svg);b.title=label;b.setAttribute("aria-label",label);b.style.cssText="display:inline-flex;align-items:center;justify-content:center;flex:none;height:30px;width:32px;min-width:32px;box-sizing:border-box;padding:0";return b;
+}
 const monthNames=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const yearMonths=y=>monthNames.map((_,i)=>y+"-"+String(i+1).padStart(2,"0"));
 const shift=(m,delta)=>{const [y,n]=m.split("-").map(Number);return new Date(Date.UTC(y,n-1+delta,1)).toISOString().slice(0,7);};
@@ -47,11 +52,13 @@ function render(host){
  const yearSelect=el("select"),historySelect=el("select");yearSelect.setAttribute("aria-label","Planning year");historySelect.setAttribute("aria-label","Expense history");yearSelect.disabled=true;
  for(const n of [3,6,12,24,36]){const o=el("option",n+" months");o.value=n;historySelect.append(o);}historySelect.value=count;
  yearSelect.onchange=()=>{year=Number(yearSelect.value);save();void load();};historySelect.onchange=()=>{count=Number(historySelect.value);save();void load();};
- const expand=button("Expand all",()=>{collapsed.clear();refresh();}),collapse=button("Collapse all",()=>{if(model)collapsed=new Set(model.groups.map(g=>g.id));refresh();}),print=button("Print",printReport);print.disabled=true;toolbar.append(el("span","Budget year:"),yearSelect,el("span","Expense history:"),historySelect,expand,collapse,print);
+ const expand=button("Expand all",()=>{collapsed.clear();refresh();}),collapse=button("Collapse all",()=>{if(model)collapsed=new Set(model.groups.map(g=>g.id));refresh();}),print=button("Print",printReport);reportIcon(expand,"Expand all","m7 9 5-5 5 5M7 15l5 5 5-5");reportIcon(collapse,"Collapse all","m7 4 5 5 5-5M7 20l5-5 5 5");reportIcon(print,"Print report","M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6zM18 12h.01");print.disabled=true;toolbar.append(el("span","Budget year:"),yearSelect,el("span","Expense history:"),historySelect,expand,collapse,print);
  const rows=()=>model?model.groups.flatMap(g=>[g,...(collapsed.has(g.id)?[]:g.children)]):[];
- function refresh(id){if(!api||!model)return;api.setGridOption("rowData",rows());api.refreshCells({force:true});save();if(id){const n=api.getRowNode(id);if(n?.rowIndex!=null){api.ensureIndexVisible(n.rowIndex);api.setFocusedCell(n.rowIndex,"name");}}}
+ function refresh(id,col="name"){if(!api||!model)return;api.setGridOption("rowData",rows());api.refreshCells({force:true});save();if(id){const n=api.getRowNode(id);if(n?.rowIndex!=null){api.ensureIndexVisible(n.rowIndex);api.setFocusedCell(n.rowIndex,col);}}}
  function resize(){if(!root.isConnected)return;const bottom=Math.min(window.innerHeight,document.querySelector("main")?.getBoundingClientRect().bottom||window.innerHeight);grid.style.height=Math.max(140,bottom-grid.getBoundingClientRect().top-footer.getBoundingClientRect().height-12)+"px";}
- function toggle(p){if(p.column.getColId()!=="name"||p.data?.kind!=="group")return;collapsed.has(p.data.id)?collapsed.delete(p.data.id):collapsed.add(p.data.id);refresh(p.data.id);}
+ function setGroup(row,expand,col="name"){if(row?.kind!=="group")return;const next=expand??collapsed.has(row.id);if(next)collapsed.delete(row.id);else collapsed.add(row.id);refresh(row.id,col);}
+ function toggle(p){if(p.column.getColId()==="name"&&p.data?.kind==="group")setGroup(p.data);}
+ grid.addEventListener("keydown",e=>{const keypad=window.MFPTreeKey?.(e);if(keypad==null||!api||e.target?.closest?.(".ag-header"))return;const f=api.getFocusedCell(),r=f&&!f.rowPinned&&api.getDisplayedRowAtIndex(f.rowIndex)?.data;if(r?.kind!=="group")return;e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)setGroup(r,keypad,f.column.getColId());},true);
  function draw(){
   if(api){api.destroy();api=null;}let ready=false;
   const persist=()=>{if(ready&&api&&!api.isDestroyed?.())try{localStorage.setItem(columnKey,JSON.stringify(api.getColumnState().map(c=>({colId:c.colId,width:c.width}))));}catch{}};
@@ -63,7 +70,7 @@ function render(host){
    ...monthNames.map((m,i)=>amount("month"+i,m,r=>available.has(budgetMonths[i])?r.allocations[i]:null)),
    amount("avgBudget","Avg. Budget",r=>budgetMonths.every(m=>available.has(m))?r.avgBudget:null,116),
    {colId:"next",headerName:year+" Monthly",width:130,minWidth:90,valueGetter:()=>"",cellStyle:{backgroundColor:"rgba(128,128,128,.07)"},headerTooltip:"Blank space for your proposed monthly budget"}];
-  api=window.MFPGridResize.createGrid(grid,{theme:"legacy",rowData:rows(),pinnedBottomRowData:[model.total],columnDefs:defs,getRowId:p=>p.data.id,rowHeight:27,headerHeight:30,animateRows:false,suppressDragLeaveHidesColumns:true,defaultColDef:{resizable:true,sortable:false},getRowStyle:p=>p.data?.kind!=="category"?{backgroundColor:"#dce8f2",fontWeight:"700"}:p.node.rowIndex%2?{backgroundColor:"#eff4f8"}:undefined,onCellClicked:toggle,onCellKeyDown:p=>{if(p.event.key==="Enter"&&!p.event.repeat){p.event.preventDefault();toggle(p);}},onColumnMoved:p=>{if(p.finished!==false)persist();},onColumnResized:p=>{if(p.finished)persist();}});
+  api=window.MFPGridResize.createGrid(grid,{theme:"legacy",rowData:rows(),pinnedBottomRowData:[model.total],columnDefs:defs,getRowId:p=>p.data.id,rowHeight:27,headerHeight:30,animateRows:false,suppressDragLeaveHidesColumns:true,defaultColDef:{resizable:true,sortable:false},getRowStyle:p=>p.data?.kind!=="category"?{backgroundColor:"#dce8f2",fontWeight:"700"}:p.node.rowIndex%2?{backgroundColor:"#eff4f8"}:undefined,onCellClicked:toggle,onCellKeyDown:p=>{const e=p.event;if((e.key==="Enter"||e.key===" ")&&!e.repeat&&!e.isComposing&&!e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.metaKey&&p.column.getColId()==="name"&&p.data?.kind==="group"){e.preventDefault();toggle(p);}},onColumnMoved:p=>{if(p.finished!==false)persist();},onColumnResized:p=>{if(p.finished)persist();}});
   try{const s=JSON.parse(localStorage.getItem(columnKey)||"null");if(Array.isArray(s))api.applyColumnState({state:s.filter(c=>api.getColumn(c.colId)&&Number.isFinite(c.width)&&c.width>0),applyOrder:true});}catch{}ready=true;resize();
  }
  async function load(){
@@ -80,7 +87,7 @@ function render(host){
    footer.textContent="Expense history: "+hm[0]+" through "+hm.at(-1)+" ("+count+" complete months)."+(missing?" "+missing+" missing history month(s) counted as zero.":"")+(missingBudget?" "+missingBudget+" unavailable budget month(s) shown as —; annual average unavailable.":"")+"\nOnly categories with positive net expenses during the selected history are included, matching Budget Reserve. Group and grand totals include displayed categories only. Blank "+year+" column is for handwritten monthly allocations.";
    draw();print.disabled=expand.disabled=collapse.disabled=false;
   }catch(e){if(root.isConnected&&ticket===serial)status.textContent="Worksheet failed: "+e.message;}
-  finally{if(root.isConnected&&ticket===serial){yearSelect.disabled=false;historySelect.disabled=false;}}
+  finally{if(root.isConnected&&ticket===serial){yearSelect.disabled=false;historySelect.disabled=false;if(document.activeElement===document.body)yearSelect.focus({preventScroll:true});}}
  }
  function printReport(){
   if(!model)return;document.getElementById("mfp-report-print")?.remove();document.getElementById("mfp-report-print-style")?.remove();
