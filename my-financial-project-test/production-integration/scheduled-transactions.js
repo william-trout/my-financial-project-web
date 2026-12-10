@@ -21,7 +21,7 @@ function render(host,openAllTransactions){
  const selection=()=>data.find(r=>r.entity_id===selected),refresh=()=>{if(current())load();};
  async function change(action,r,extra={}){if(busy)return;busy=true;try{await db().maintainScheduled({action,id:r.entity_id,date:r.txn_date,...extra},{revision:r._revision});await load();}catch(e){alert(e.message);await load();}finally{busy=false;}}
  function edit(r){if(r)editSchedule(r,null,refresh);}
- function post(r){if(!r||r.paused)return;const t={...r.template,id:undefined,date:r.txn_date,cleared:false,reconciled:false};window.TransactionEditor.open({transaction:t,accounts:accounts().filter(a=>!a.closed),transactions:[],scheduledPosting:true,onSave:async next=>{if(next.date>core.today())throw Error("Use the schedule for a future transaction; post only when it has occurred.");await db().ordinaryTransaction({...next,scheduleLink:{id:r.entity_id,date:r.txn_date}},null,false,{revision:r._revision});},onFinish:reason=>{if(reason==="saved")refresh();}});}
+ function post(r){if(!r||r.paused)return;const t={...r.template,id:undefined,date:r.txn_date,cleared:false,reconciled:false};window.TransactionEditor.open({transaction:t,accounts:accounts().filter(a=>!a.closed),transactions:[],scheduledPosting:true,onSave:async next=>{await db().ordinaryTransaction({...next,scheduleLink:{id:r.entity_id,date:r.txn_date}},null,false,{revision:r._revision});},onFinish:reason=>{if(reason==="saved")refresh();}});}
  function reschedule(r){
   if(!r||busy)return;
   const d=el("dialog",null,"width:min(92vw,420px);max-height:85dvh;box-sizing:border-box;border:1px solid #aab8c5;border-radius:12px;padding:18px;background:white;color:#173852;box-shadow:0 8px 28px #0003");
