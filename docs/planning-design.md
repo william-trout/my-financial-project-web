@@ -1,0 +1,14 @@
+# Planning module — initial design
+
+Production baseline: v484 / DS8. Initial branch: planning (v485 navigation preview).
+
+- Planning menu: General Settings, Scenarios.
+- Scenario sections: Income, Expense, Economic Assumptions, Strategies.
+- General Settings: one household record per budget, persisted locally in SQLite; birth dates, marital status, filing status, residence, retirement ages.
+- Income: manually maintained list of income sources, recurring amounts or events, monthly/annual frequency, dates, retirement contributions and distributions, Retirement classifications.
+- Expense: selected budget month or average of selected historical months. No double counting scheduled expenses. Category/group classifications for medical, ordinary, donations and engine-calculated taxes; additional expense events.
+- Account balances mapped from MFP account types to taxable, traditional and Roth pools.
+- Public defaults, government tables and strategies obtained from Troutfin; government tables read-only, economic assumptions overridable per scenario. Cache reference data locally and preserve overrides on refresh.
+- Planning worker runs on-device. Do not transmit household information, balances, transactions, scenarios or results to Troutfin. Only fetch public reference data. Explicit external storage/backup choices remain under user control.
+- Keep Retirement project and production main unchanged in this phase.
+- This commit adds navigation only. SQLite storage, form maintenance, downloads, worker and engine port are not yet implemented.
