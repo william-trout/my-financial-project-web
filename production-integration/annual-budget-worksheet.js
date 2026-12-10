@@ -27,10 +27,10 @@ function buildModel(categories, maps, budgetMonths, historyMonths){
   budgetMonths.forEach((m,i)=>r.allocations[i]+=val(m,id,"budgeted"));
  }
  for(const g of groups.values()){
-  g.children=[...g.children.values()];
+  g.children=[...g.children.values()].filter(r=>r.expense>0);
   for(const r of g.children){if(r.expense>0){r.eligibleExpense=r.expense;r.eligibleReserve=r.dec;}finish(r);add(g,r);add(total,r);}finish(g);
  }
- return {groups:[...groups.values()],total:finish(total)};
+ return {groups:[...groups.values()].filter(g=>g.children.length),total:finish(total)};
 }
 function menu(host,open){
  const b=button("",open);b.className="mfp-import-source-card";
@@ -76,8 +76,8 @@ function render(host){
    budgetMonths=bm;historyMonths=hm;available=new Set(result.summaries.keys());
    model=buildModel(catalog.categories,new Map(requested.map((m,i)=>[m,result.monthMaps[i]])),bm,hm);
    const missing=hm.filter(m=>!available.has(m)).length,missingBudget=bm.filter(m=>!available.has(m)).length;
-   status.textContent=prior+" allocations · December "+prior+" recorded ending balance"+(prior===now.getFullYear()?" (may change before year-end)":"");
-   footer.textContent="Expense history: "+hm[0]+" through "+hm.at(-1)+" ("+count+" complete months)."+(missing?" "+missing+" missing history month(s) counted as zero.":"")+(missingBudget?" "+missingBudget+" unavailable budget month(s) shown as —; annual average unavailable.":"")+"\nMonths uses Budget Reserve coverage (group/total coverage excludes categories with no positive net expense). N/A = no positive net expense. Blank "+year+" column is for handwritten monthly allocations.";
+   status.textContent=prior+" allocations · December "+prior+" recorded ending balance"+(prior===now.getFullYear()?" (may change before year-end)":"")+(model.groups.length?"":" · No categories with positive net expenses in the selected history.");
+   footer.textContent="Expense history: "+hm[0]+" through "+hm.at(-1)+" ("+count+" complete months)."+(missing?" "+missing+" missing history month(s) counted as zero.":"")+(missingBudget?" "+missingBudget+" unavailable budget month(s) shown as —; annual average unavailable.":"")+"\nOnly categories with positive net expenses during the selected history are included, matching Budget Reserve. Group and grand totals include displayed categories only. Blank "+year+" column is for handwritten monthly allocations.";
    draw();print.disabled=expand.disabled=collapse.disabled=false;
   }catch(e){if(root.isConnected&&ticket===serial)status.textContent="Worksheet failed: "+e.message;}
   finally{if(root.isConnected&&ticket===serial){yearSelect.disabled=false;historySelect.disabled=false;}}
