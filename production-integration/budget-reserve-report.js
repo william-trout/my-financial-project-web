@@ -40,7 +40,7 @@ function coverageLegend(){
 function chartScale(rows){const values=rows.map(r=>r.months).filter(Number.isFinite),min=Math.min(0,...values),max=Math.max(6,...values);return {min,max,position:n=>(n-min)/(max-min)*100};}
 function coverageBar(r,{position}){
  const zero=position(0);
-  const plot=el("div",null,"position:relative;height:20px;min-width:0;background:#f4f6f8;overflow:hidden"),end=position(r.months),color=coverageColor(r.months);
+  const plot=el("div",null,"position:relative;height:20px;min-width:0;background:transparent;overflow:hidden"),end=position(r.months),color=coverageColor(r.months);
   plot.setAttribute("role","img");plot.setAttribute("aria-label",r.name+": "+monthsText(r.months)+" months; monthly average $"+money(r.average)+"; reserve $"+money(r.reserve));plot.title=plot.getAttribute("aria-label");
   for(const t of [0,3,6]){const guide=el("span",null,"position:absolute;left:"+position(t)+"%;top:0;bottom:0;border-left:1px "+(t===0?"solid #64748b":"dashed #aab8c5")+";pointer-events:none");plot.append(guide);}
   const bar=el("span",null,"position:absolute;left:"+Math.min(zero,end)+"%;width:"+Math.abs(end-zero)+"%;"+(r.months===0?"min-width:2px;":"")+"top:3px;height:14px;background:"+color+";border-radius:2px;"+(r.months>6?"box-shadow:inset 0 0 0 1px #075b28;":""));plot.append(bar);
