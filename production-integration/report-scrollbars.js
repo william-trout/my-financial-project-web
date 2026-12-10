@@ -44,7 +44,7 @@ function registerGrid(host,api){
  for(const event of ["bodyScroll","gridSizeChanged","modelUpdated","displayedColumnsChanged","columnResized","firstDataRendered"])api.addEventListener?.(event,()=>globalSchedule());
  api.addEventListener?.("gridPreDestroyed",()=>{gridHosts.delete(host);removeOverlay(host);globalSchedule(true);});
 }
-function portalFor(host){return host.closest("dialog[open], [popover]:popover-open")||document.body;}
+function portalFor(host){return host.closest("dialog[open], [popover]:popover-open,.editor-overlay,.amount-calculator-overlay")||document.body;}
 function clipRect(host){
  const r=host.getBoundingClientRect();let l=Math.max(0,r.left),t=Math.max(0,r.top),right=Math.min(innerWidth,r.right),bottom=Math.min(innerHeight,r.bottom);
  for(let a=host.parentElement;a&&a!==document.body;a=a.parentElement){const s=getComputedStyle(a),ar=a.getBoundingClientRect();if(/auto|scroll|hidden|clip/.test(s.overflowX)){l=Math.max(l,ar.left+a.clientLeft);right=Math.min(right,ar.left+a.clientLeft+a.clientWidth);}if(/auto|scroll|hidden|clip/.test(s.overflowY)){t=Math.max(t,ar.top+a.clientTop);bottom=Math.min(bottom,ar.top+a.clientTop+a.clientHeight);}}
@@ -79,7 +79,8 @@ function createOverlay(host,grid){
 function updateOverlay(a){
  const {host,grid}=a,rect=clipRect(host),portal=portalFor(host),dialogs=[...document.querySelectorAll("dialog[open]")],modal=dialogs.filter(d=>{try{return d.matches(":modal");}catch{return true;}}).at(-1);
  if(a.portal!==portal){a.portal=portal;for(const r of a.rails)portal.append(r.rail);}
- const visible=host.isConnected&&host.getClientRects().length>0&&rect.width>20&&rect.height>20&&!host.closest("[hidden]")&&(!modal||modal===host||modal.contains(host));
+ const overlay=[...document.querySelectorAll(".editor-overlay,.amount-calculator-overlay")].filter(e=>e.getClientRects().length&&!e.hidden).at(-1);
+ const visible=(!overlay||overlay===host||overlay.contains(host)||modal&&modal.contains(host))&&host.isConnected&&host.getClientRects().length>0&&rect.width>20&&rect.height>20&&!host.closest("[hidden]")&&(!modal||modal===host||modal.contains(host));
  const x=scrollTarget(host,grid,"x"),y=scrollTarget(host,grid,"y"),hasX=scrollExtent(x,"x")>1,hasY=scrollExtent(y,"y")>1,vSize=railSize(host,"y"),hSize=railSize(host,"x");
  let right=rect.right,bottom=rect.bottom;
  // A nested rail must never occupy the parent rail or its four-pixel gutter.
@@ -101,7 +102,7 @@ function globalUpdate(){
   for(const host of [...gridHosts]){if(!host.isConnected){gridHosts.delete(host);removeOverlay(host);}else if(!managed.has(host)||!managed.get(host).grid){removeOverlay(host);createOverlay(host,true);}}
   // Explicit overflow containers include main, settings, import tables, dropdowns,
   // report charts and dialog lists. Skip browser-native form controls and AG internals.
-  for(const host of document.querySelectorAll('main,dialog[open],[popover]:popover-open,.floating-search-panel,.report-filter-scroll,.mfp-config-form-scroll,[style*="overflow"],.autocomplete-results')){
+  for(const host of document.querySelectorAll('main,dialog[open],[popover]:popover-open,.editor-overlay,.editor-dialog,.floating-search-panel,.report-filter-scroll,.mfp-config-form-scroll,[style*="overflow"],.autocomplete-results')){
    if(host.matches("input,textarea,select,style,script,.mfp-scroll-rail,.mfp-scroll-content")||host.closest(".mfp-global-scroll-rail,#mfp-report-print")||isGridInternal(host)||host.classList.contains("mfp-scroll-frame"))continue;
    if(!host.getClientRects().length)continue;
    if(!managed.has(host)&&(host.matches(".mfp-config-form-scroll")||canScroll(host,"x")&&scrollExtent(host,"x")>1||canScroll(host,"y")&&scrollExtent(host,"y")>1))createOverlay(host,false);
