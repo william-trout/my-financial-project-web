@@ -28,7 +28,7 @@ function buildModel(categories,maps,count){
  const result=[...groups.values()].map(g=>{g.children=[...g.children.values()].map(finish).filter(r=>r.months!=null);for(const r of g.children){add(g,r);add(total,r);}return finish(g);}).filter(g=>g.children.length);return {groups:result,total:finish(total)};
 }
 function coverageColor(n){return n<3?"#b91c1c":n<6?"#946200":"#16703c";}
-function rankedChartRows(model){const ranked=model.groups.flatMap(g=>[g,...g.children.map(r=>({...r,name:g.name+" · "+r.name}))]);if(model.total.months!=null)ranked.push(model.total);return ranked.sort((a,b)=>b.months-a.months);}
+function rankedChartRows(model){const ranked=model.groups.flatMap(g=>[g,...g.children.map(r=>({...r,groupName:g.name}))]);if(model.total.months!=null)ranked.push(model.total);return ranked.sort((a,b)=>b.months-a.months);}
 function coverageLegend(){
  const legend=el("small",null,"display:flex;gap:4px 12px;flex-wrap:wrap;flex:none");
  for(const [label,color] of [["< 3","#b91c1c"],["3–5","#946200"],["6+","#16703c"]]){
@@ -100,12 +100,12 @@ function render(host){
   const persist=()=>{if(ready&&api&&!api.isDestroyed?.())try{localStorage.setItem(key,JSON.stringify(api.getColumnState().map(c=>({colId:c.colId,width:c.width,flex:c.flex??null}))));}catch{}};
   const monthsWidth=Math.max(96,...ranked.map(r=>monthsText(r.months).length*9+36));
   const defs=[
-   {field:"name",headerName:"Category",width:210,minWidth:65,cellStyle:p=>({fontWeight:p.data?.kind!=="category"?"700":"400"}),tooltipField:"name"},
+   {field:"name",headerName:"Category",width:150,minWidth:65,cellStyle:p=>({fontWeight:p.data?.kind!=="category"?"700":"400"}),tooltipValueGetter:p=>p.data?.groupName?p.data.groupName+" · "+p.data.name:p.data?.name},
    {colId:"bar",headerName:"Coverage",headerTooltip:"Months of reserves; reference lines at 0, 3 and 6 months. Scale: "+monthsText(scale.min)+" to "+monthsText(scale.max),flex:1,minWidth:60,cellStyle:{display:"flex",alignItems:"center",paddingLeft:"4px",paddingRight:"4px"},cellRenderer:p=>{const bar=coverageBar(p.data,scale);bar.style.width="100%";bar.style.flex="1 1 auto";return bar;}},
    {...num("months","Months",monthsWidth,monthsText),minWidth:60,cellStyle:p=>({textAlign:"right",whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums",color:fmtColor(p),fontWeight:p.value>6||p.data?.kind!=="category"?"700":"400"})}
   ];
   api=window.MFPGridResize.createGrid(chartHost,{theme:"legacy",rowData:ranked,columnDefs:defs,getRowId:p=>p.data.id,rowHeight:27,headerHeight:28,animateRows:false,defaultColDef:{resizable:true,sortable:false,suppressMovable:true},getRowStyle:p=>p.data?.kind!=="category"?{backgroundColor:"#dce8f2",fontWeight:"700"}:p.node.rowIndex%2?{backgroundColor:"#eff4f8"}:undefined,onColumnResized:p=>{if(p.finished)persist();}});
-  try{const saved=JSON.parse(localStorage.getItem(key)||"null");if(Array.isArray(saved))api.applyColumnState({state:saved.filter(c=>api.getColumn(c.colId)&&Number.isFinite(c.width)&&c.width>0),applyOrder:false});}catch{}ready=true;resize();
+  try{const saved=JSON.parse(localStorage.getItem(key)||"null");if(Array.isArray(saved)){const migrate=!localStorage.getItem(key+":compact");const state=saved.filter(c=>api.getColumn(c.colId)&&Number.isFinite(c.width)&&c.width>0).map(c=>migrate&&c.colId==="name"&&c.width===210?{...c,width:150}:c);api.applyColumnState({state,applyOrder:false});if(migrate)localStorage.setItem(key,JSON.stringify(state));}localStorage.setItem(key+":compact","1");}catch{}ready=true;resize();
  }
  function draw(){if(api){api.destroy();api=null;}controls();if(viewMode==="chart")renderChart();else createGrid();}
  async function load(){
