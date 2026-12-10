@@ -48,17 +48,17 @@ function coverageBar(r,{position}){
 }
 function chartView(rows,scaleRows){
  const chart=el("div",null,"min-width:0;width:100%;font-size:12px;box-sizing:border-box");
- const {min,max,position}=chartScale(scaleRows),zero=position(0),valueWidth=Math.max(64,...rows.map(r=>monthsText(r.months).length*8+12)),columns="minmax(0, min(36%, 210px)) minmax(0,1fr) "+valueWidth+"px";
+ const {min,max,position}=chartScale(scaleRows),zero=position(0),valueWidth=Math.max(64,...rows.map(r=>monthsText(r.months).length*8+12)),columns="minmax(0, min(28%, 180px)) minmax(50px,1fr) "+valueWidth+"px minmax(88px,auto) minmax(88px,auto)";
  const axis=el("div",null,"display:grid;grid-template-columns:"+columns+";gap:5px;align-items:center;margin-bottom:3px;font-weight:600"),ticks=el("div",null,"position:relative;height:20px;color:#526575;font-size:10px;font-weight:400");
  ticks.append(el("span",monthsText(min),"position:absolute;left:0;top:0"),el("span",monthsText(max),"position:absolute;right:0;top:0"));if(zero>12&&zero<88)ticks.append(el("span","0","position:absolute;left:"+zero+"%;transform:translateX(-50%);top:0"));
- axis.append(el("span","Category"),ticks,el("span","Months","text-align:right"));chart.append(axis);
+ axis.append(el("span","Category"),ticks,el("span","Months","text-align:right"),el("span","Recommended","text-align:right"),el("span","Maximum","text-align:right"));chart.append(axis);
  for(const r of rows){
   if(!Number.isFinite(r.months))continue;
   const line=el("div",null,"display:grid;grid-template-columns:"+columns+";gap:5px;align-items:center;min-height:26px;border-bottom:1px solid #e4ebf0;break-inside:avoid;"+(r.kind!=="category"?"background:#edf2f7;":""));
   const label=el("span",r.name);
   label.style.cssText="font:inherit;text-align:left;min-width:0;overflow-wrap:anywhere;padding:2px 0;color:#173852;"+(r.kind!=="category"?"font-weight:700;":"");
   const plot=coverageBar(r,{position}),color=coverageColor(r.months);
-  const value=el("span",monthsText(r.months),"text-align:right;white-space:nowrap;min-width:0;padding-right:4px;font-variant-numeric:tabular-nums;color:"+color+";font-weight:"+(r.months>12?"700":"400"));line.append(label,plot,value);chart.append(line);
+  const value=el("span",monthsText(r.months),"text-align:right;white-space:nowrap;min-width:0;padding-right:4px;font-variant-numeric:tabular-nums;color:"+color+";font-weight:"+(r.months>12?"700":"400"));const amountStyle="text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;"+(r.kind!=="category"?"font-weight:700;":"");line.append(label,plot,value,el("span",money(r.recommended),amountStyle),el("span",money(r.maximum),amountStyle));chart.append(line);
  }
  return chart;
 }
@@ -107,7 +107,9 @@ function render(host,returnView=null){
   const defs=[
    {field:"name",headerName:"Category",width:150,minWidth:65,cellStyle:p=>({fontWeight:p.data?.kind!=="category"?"700":"400"}),tooltipValueGetter:p=>p.data?.groupName?p.data.groupName+" · "+p.data.name:p.data?.name},
    {colId:"bar",headerName:"Coverage",headerTooltip:"Months of reserves; reference lines at 0, 3 and 6 months. Scale: "+monthsText(scale.min)+" to "+monthsText(scale.max),flex:1,minWidth:60,cellStyle:{display:"flex",alignItems:"center",paddingLeft:"4px",paddingRight:"4px"},cellRenderer:p=>{const bar=coverageBar(p.data,scale);bar.style.width="100%";bar.style.flex="1 1 auto";return bar;}},
-   {...num("months","Months",monthsWidth,monthsText),minWidth:60,cellStyle:p=>({textAlign:"right",whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums",color:fmtColor(p),fontWeight:p.value>12?"700":"400"})}
+   {...num("months","Months",monthsWidth,monthsText),minWidth:60,cellStyle:p=>({textAlign:"right",whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums",color:fmtColor(p),fontWeight:p.value>12?"700":"400"})},
+    {...num("recommended","Recommended",125,money),headerTooltip:"Three months of average net expenses over the selected history period"},
+    {...num("maximum","Maximum",108,money),headerTooltip:"Six months of average net expenses over the selected history period"}
   ];
   api=window.MFPGridResize.createGrid(chartHost,{theme:"legacy",rowData:ranked,columnDefs:defs,getRowId:p=>p.data.id,rowHeight:27,headerHeight:28,animateRows:false,defaultColDef:{resizable:true,sortable:false,suppressMovable:true},getRowStyle:p=>p.data?.kind!=="category"?{backgroundColor:"#dce8f2",fontWeight:"700"}:p.node.rowIndex%2?{backgroundColor:"#eff4f8"}:undefined,onCellClicked:activate,onCellKeyDown:keyActivate,onColumnResized:p=>{if(p.finished)persist();}});
   try{const saved=JSON.parse(localStorage.getItem(key)||"null");if(Array.isArray(saved)){const migrate=!localStorage.getItem(key+":compact");const state=saved.filter(c=>api.getColumn(c.colId)&&Number.isFinite(c.width)&&c.width>0).map(c=>migrate&&c.colId==="name"&&c.width===210?{...c,width:150}:c);api.applyColumnState({state,applyOrder:false});if(migrate)localStorage.setItem(key,JSON.stringify(state));}localStorage.setItem(key+":compact","1");}catch{}ready=true;resize();
