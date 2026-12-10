@@ -1601,7 +1601,7 @@ async function validateCheckoutFile(bytes){
  finally{candidate?.close();if(pool.getFileNames().includes(stage))pool.unlink(stage);}
 }
 
-function checkoutIdentity(){checkoutOnly();return {connected:!!native,id:native?no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null:null,revision};}
+function checkoutIdentity(){checkoutOnly();return {schema:native?no("PRAGMA user_version").user_version:null,connected:!!native,id:native?no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null:null,revision};}
 async function checkoutImport(bytes,id){
  checkoutOnly();if(typeof id!=="string"||!/^[0-9a-f-]{36}$/i.test(id))throw Error("Invalid checkout session.");
  const result=await importCopy(bytes,true);

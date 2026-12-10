@@ -1,4 +1,4 @@
-import {store,fingerprint,matches} from "./checkout.js?v=20261209-447";
+import {store,fingerprint,matches} from "./checkout.js?v=20261209-448";
 const MAGIC="MFPBACKUP1",enc=new TextEncoder(),dec=new TextDecoder();
 async function keyFor(password,salt){const material=typeof password==="string"?await crypto.subtle.importKey("raw",enc.encode(password),"PBKDF2",false,["deriveKey"]):password;return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:600000,hash:"SHA-256"},material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);}
 export async function encryptBackup(password,{bytes,filename}){const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),key=await keyFor(password,salt),name=enc.encode(filename||"Budget.sqlite"),header=new Uint8Array(4);new DataView(header.buffer).setUint32(0,name.length);const payload=await new Blob([header,name,bytes]).arrayBuffer();return new Blob([MAGIC,salt,iv,await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:enc.encode(MAGIC)},key,payload)],{type:"application/octet-stream"});}

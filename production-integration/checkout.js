@@ -36,25 +36,25 @@ export class LocalCheckout{
  async load(){this.record=await store(null,true);this.identity=await this.rpc("checkoutIdentity");if(this.record?.phase==="switching"){const r=this.record;if(this.identity.connected&&this.identity.id===r.next?.id)await this.save({...r.next,lastCheckedRevision:r.next.upgradePending?null:this.identity.revision,phase:"active"});else if(this.identity.connected&&this.identity.id===r.id)await this.save(r.previous??null);else throw Error("Interrupted budget switch requires recovery; working database retained.");}if(this.record&&!this.identity.connected&&this.record.phase==="releasing"){await store(null);this.record=null;}return this.status();}
  status(currentRevision){
   const r=this.record,i=this.identity,valid=!!(i.connected&&r&&r.id===i.id);
-  return {available:this.available||!!window.MFPOneDrive,restoreHold:!!r?.restoreHold,source:isCloud(r?.handle)?"OneDrive":"Local File",connected:i.connected,bound:valid,name:r?.name??"",pending:!!r?.pending,recovery:!!r?.recovery,recoveryName:r?.recovery?.name??"",simulation:!!r?.simulation,conflict:!!r?.conflict,phase:r?.phase??"",hasJournal:!!r,clean:valid&&!r.pending&&!r.simulation&&!r.conflict&&r.lastCheckedRevision!=null&&r.lastCheckedRevision===(currentRevision??i.revision)};
+  return {available:this.available||!!window.MFPOneDrive,restoreHold:!!r?.restoreHold,upgradePending:!!r?.upgradePending,source:isCloud(r?.handle)?"OneDrive":"Local File",connected:i.connected,bound:valid,name:r?.name??"",pending:!!r?.pending,recovery:!!r?.recovery,recoveryName:r?.recovery?.name??"",simulation:!!r?.simulation,conflict:!!r?.conflict,phase:r?.phase??"",hasJournal:!!r,clean:valid&&!r.upgradePending&&!r.pending&&!r.simulation&&!r.conflict&&r.lastCheckedRevision!=null&&r.lastCheckedRevision===(currentRevision??i.revision)};
  }
  async save(record){await store(record);this.record=record;}
  // Start picker directly in a user click; no prior asynchronous storage work.
  pick(){if(!this.available)throw Error("This browser cannot select a writable local file. Exporting a copy remains available.");return window.showOpenFilePicker({multiple:false,types:[{description:"SQLite budget file",accept:{"application/vnd.sqlite3":[".sqlite",".db",".sqlite3"]}}]});}
- async begin(handle,{confirmed=false}={}){
+ async begin(handle,{confirmed=false,source=null}={}){
   if(this.identity.connected||this.record)throw Error("A checkout or recovery journal already exists.");
-  const source=await snapshot(handle),id=crypto.randomUUID();
+  source??=await snapshot(handle);const id=crypto.randomUUID();
   this.log("Selected external budget file: "+handle.name);
   await this.rpc("validateCheckoutFile",source.bytes);
   this.log("Validated budget schema and database marker.");
   if(!confirmed&&!window.confirm("Open this budget?\n\n"+handle.name+"\n\nEdits are saved to the local working database. Check In Now updates this selected file; automatic check-in runs only when permission is already available. Keep a backup of your original database."))return null;
-  const record={id,name:handle.name,handle,etag:source.etag??null,baseline:source.fingerprint,lastCheckedRevision:null,pending:null,phase:"checking-out"};
+  const record={id,name:handle.name,handle,etag:source.etag??null,baseline:source.fingerprint,lastCheckedRevision:null,upgradePending:new DataView(source.bytes.buffer,source.bytes.byteOffset,source.bytes.byteLength).getUint32(60)!==8,pending:null,phase:"checking-out"};
   // Persist before importing. If interrupted, never silently attach a different file.
   await this.save(record);this.log("Checkout source SHA-256 "+source.fingerprint.hash.slice(0,16)+"… · "+source.fingerprint.size+" bytes");
   try{
    const result=await this.rpc("checkoutImport",source.bytes,id);
    this.identity=await this.rpc("checkoutIdentity");if(this.identity.id!==id)throw Error("Checkout identity verification failed.");
-   await this.save({...record,phase:"active",lastCheckedRevision:new DataView(source.bytes.buffer,source.bytes.byteOffset,source.bytes.byteLength).getUint32(60)===7?this.identity.revision:null});return result;
+   await this.save({...record,phase:"active",lastCheckedRevision:new DataView(source.bytes.buffer,source.bytes.byteOffset,source.bytes.byteLength).getUint32(60)===8?this.identity.revision:null});return result;
   }catch(e){
    // Keep the journal and any installed copy, even if recovery is necessary.
    try{this.identity=await this.rpc("checkoutIdentity");}catch{}
@@ -74,7 +74,7 @@ export class LocalCheckout{
   if(disposition==="conflict"){if(!r.conflict)await this.save({...r,conflict:true});throw externalConflict();}
   if(r.simulation)throw Error("An interrupted legacy recovery requires attention. Export the working copy before proceeding.");
   if(disposition==="completed"){
-   await this.save({...r,baseline:r.pending.fingerprint,etag:external.etag??r.etag,lastCheckedRevision:r.pending.revision,pending:null,phase:"active",conflict:false});
+   await this.save({...r,baseline:r.pending.fingerprint,etag:external.etag??r.etag,lastCheckedRevision:r.pending.revision,pending:null,phase:"active",conflict:false,upgradePending:false});
    this.log("Recovered previously completed check-in by matching its SHA-256.");
   }else if(r.conflict)await this.save({...r,conflict:false});
   return external.fingerprint;
@@ -99,7 +99,7 @@ export class LocalCheckout{
    r={...r,pending:{fingerprint:finger,revision:result.revision},phase:"writing"};await this.save(r);
    const written=await this.background.write(r.handle,prepared.token,r.baseline,finger);
    if(!matches(written,finger))throw Error("External read-back verification failed. Working copy retained.");
-   await this.save({...r,baseline:finger,lastCheckedRevision:result.revision,pending:null,phase:"active",conflict:false});
+   await this.save({...r,baseline:finger,lastCheckedRevision:result.revision,pending:null,phase:"active",conflict:false,upgradePending:false});
    this.log("Check-in verified by SHA-256 · "+finger.size+" bytes · "+finger.hash.slice(0,16)+"… · revision "+result.revision);
   }catch(e){
    if(e.code==="MFP_EXTERNAL_CONFLICT"&&this.record&&!this.record.conflict)await this.save({...this.record,conflict:true});
@@ -114,14 +114,14 @@ export class LocalCheckout{
   if(r.lastCheckedRevision===this.identity.revision&&!r.pending)return;
   const result=await this.rpc("checkoutSnapshot",r.id),finger=await fingerprint(result.bytes);
   r={...r,pending:{fingerprint:finger,revision:result.revision},phase:"writing"};await this.save(r);
-  try{await window.MFPOneDrive.writeDatabase(r.handle,result.bytes,r.etag);const external=await snapshot(r.handle);if(!matches(external.fingerprint,finger))throw Error("OneDrive read-back verification failed. Local changes retained.");await this.save({...r,etag:external.etag,baseline:finger,lastCheckedRevision:result.revision,pending:null,phase:"active",conflict:false});this.log("OneDrive check-in verified by SHA-256.");}catch(e){if(e.code==="MFP_EXTERNAL_CONFLICT")await this.save({...this.record,conflict:true});throw e;}
+  try{await window.MFPOneDrive.writeDatabase(r.handle,result.bytes,r.etag);const external=await snapshot(r.handle);if(!matches(external.fingerprint,finger))throw Error("OneDrive read-back verification failed. Local changes retained.");await this.save({...r,etag:external.etag,baseline:finger,lastCheckedRevision:result.revision,pending:null,phase:"active",conflict:false,upgradePending:false});this.log("OneDrive check-in verified by SHA-256.");}catch(e){if(e.code==="MFP_EXTERNAL_CONFLICT")await this.save({...this.record,conflict:true});throw e;}
  }
  async switchBudget(handle,source){
   const previous=this.record;this.identity=await this.rpc("checkoutIdentity");
   if(!this.identity.connected)throw Error("The working database is not open. Reopen the application before switching.");
   const oldId=this.identity.id,oldRevision=this.identity.revision;
   // A stale or absent external-file journal cannot authorize a write. It also must not prevent a confirmed, rollback-protected load.
-  const id=crypto.randomUUID(),next={id,name:handle.name,handle,etag:source.etag??null,baseline:source.fingerprint,lastCheckedRevision:null,upgradePending:new DataView(source.bytes.buffer,source.bytes.byteOffset,source.bytes.byteLength).getUint32(60)!==7,pending:null,phase:"active"};
+  const id=crypto.randomUUID(),next={id,name:handle.name,handle,etag:source.etag??null,baseline:source.fingerprint,lastCheckedRevision:null,upgradePending:new DataView(source.bytes.buffer,source.bytes.byteOffset,source.bytes.byteLength).getUint32(60)!==8,pending:null,phase:"active"};
   await this.save({...previous,id:oldId,phase:"switching",previous,next});
   try{
    const out=await this.rpc("restoreCheckout",source.bytes,oldId,oldRevision,id);
