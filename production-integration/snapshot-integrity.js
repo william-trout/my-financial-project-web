@@ -1,13 +1,14 @@
 /* Shared database integrity checks, identical for live database and immutable snapshots. */
-const SCHEMA=7;
+const SCHEMA=8;
 function bindArgs(args=[]){return args.map(v=>v===undefined?null:v);}
 function execOptions(sql,args=[],extra={}){const bind=bindArgs(args);return bind.length?{sql,...extra,bind}:{sql,...extra};}
 function rows(db,sql,bind=[]){return db.exec(execOptions(sql,bind,{rowMode:"object",returnValue:"resultRows"}));}
 function one(db,sql,bind=[]){return rows(db,sql,bind)[0];}
 export function verify(db,full=true){
- if(![5,6,SCHEMA].includes(one(db,"PRAGMA user_version").user_version))throw Error("Schema 5, 6 or 7 SQLite file required.");
+ if(![5,6,7,SCHEMA].includes(one(db,"PRAGMA user_version").user_version))throw Error("Schema 5, 6, 7 or 8 SQLite file required.");
  for(const t of ["accounts","transactions","categories","payees","category_groups","transaction_splits","monthly_budgets","monthly_allocations","mfp_monthly_activity","mfp_monthly_balances","mfp_monthly_summary"])if(!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Missing required table "+t);
- if(one(db,"PRAGMA user_version").user_version===7){for(const t of ["mfp_payee_groups","mfp_payee_group_members"])if(!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Missing required table "+t);}
+ if(one(db,"PRAGMA user_version").user_version>=7){for(const t of ["mfp_payee_groups","mfp_payee_group_members"])if(!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Missing required table "+t);}
+ if(one(db,"PRAGMA user_version").user_version===8){for(const t of ["scheduled_transactions","mfp_scheduled_occurrences"])if(!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Missing required table "+t);}
  if(full&&Object.values(one(db,"PRAGMA integrity_check"))[0]!=="ok")throw Error("Database integrity check failed.");
  return Object.fromEntries(["accounts","transactions","categories","monthly_allocations"].map(t=>[t,one(db,"SELECT COUNT(*) AS n FROM "+t).n]));
 }
@@ -16,7 +17,7 @@ export function verifyLinks(db){
  const splitTotals=nr("SELECT t.entity_id FROM transactions t JOIN transaction_splits s ON s.parent_transaction_id=t.entity_id WHERE COALESCE(t.deleted,0)=0 GROUP BY t.entity_id HAVING CAST(ROUND(t.amount_milliunits*100) AS INTEGER)<>SUM(CAST(ROUND(s.amount_milliunits*100) AS INTEGER))").length;
  const transferPairs=no("SELECT COUNT(*) AS n FROM transactions t LEFT JOIN transactions p ON p.entity_id=t.transfer_transaction_id LEFT JOIN mfp_split_transfers x ON x.counterpart_id=t.entity_id WHERE COALESCE(t.deleted,0)=0 AND (COALESCE(t.target_account_id,'')<>'' OR COALESCE(t.transfer_transaction_id,'')<>'') AND x.counterpart_id IS NULL AND (p.entity_id IS NULL OR COALESCE(p.deleted,0)<>0 OR p.transfer_transaction_id IS NOT t.entity_id OR p.account_id IS NOT t.target_account_id OR p.target_account_id IS NOT t.account_id OR ROUND((p.amount_milliunits+t.amount_milliunits)*100)<>0)").n;
  const splitLinks=no("SELECT COUNT(*) AS n FROM mfp_split_transfers x LEFT JOIN transaction_splits s ON s.entity_id=x.split_id LEFT JOIN transactions p ON p.entity_id=s.parent_transaction_id LEFT JOIN transactions t ON t.entity_id=x.counterpart_id WHERE s.entity_id IS NULL OR p.entity_id IS NULL OR t.entity_id IS NULL OR COALESCE(p.deleted,0)<>0 OR COALESCE(t.deleted,0)<>0 OR t.account_id IS NOT x.target_account_id OR ROUND((t.amount_milliunits+s.amount_milliunits)*100)<>0").n;
- const groups=Number(no("PRAGMA user_version").user_version)===7?{orphanPayeeMemberships:no("SELECT COUNT(*) AS n FROM mfp_payee_group_members m LEFT JOIN payees p ON CAST(p.entity_id AS TEXT)=m.payee_id WHERE p.entity_id IS NULL").n,cyclicPayeeGroups:no("WITH RECURSIVE chain(origin,id) AS (SELECT id,parent_id FROM mfp_payee_groups WHERE parent_id IS NOT NULL UNION SELECT c.origin,g.parent_id FROM chain c JOIN mfp_payee_groups g ON g.id=c.id WHERE g.parent_id IS NOT NULL) SELECT COUNT(*) AS n FROM chain WHERE origin=id").n}:{};
+ const groups=Number(no("PRAGMA user_version").user_version)>=7?{orphanPayeeMemberships:no("SELECT COUNT(*) AS n FROM mfp_payee_group_members m LEFT JOIN payees p ON CAST(p.entity_id AS TEXT)=m.payee_id WHERE p.entity_id IS NULL").n,cyclicPayeeGroups:no("WITH RECURSIVE chain(origin,id) AS (SELECT id,parent_id FROM mfp_payee_groups WHERE parent_id IS NOT NULL UNION SELECT c.origin,g.parent_id FROM chain c JOIN mfp_payee_groups g ON g.id=c.id WHERE g.parent_id IS NOT NULL) SELECT COUNT(*) AS n FROM chain WHERE origin=id").n}:{};
  return {splitTotals,transferPairs,splitLinks,foreignKeys:nr("PRAGMA foreign_key_check").length,...groups};
 }
 
