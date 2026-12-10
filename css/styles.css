@@ -24,7 +24,7 @@ h1{font-size:1.4rem;margin:0}main{max-width:720px;margin:auto;padding:20px 16px}
 .selection-bar select{flex:1 1 140px;min-width:0}
 .transaction-identity{display:flex;align-items:center;gap:10px;min-width:0}
 .transaction-identity input{width:19px;height:19px;flex-shrink:0;accent-color:#173a59}
-.needs-approval{font-size:.77rem;color:#965314;margin:5px 0 0 29px}
+
 .selection-status{font-size:.82rem;color:#526778;margin:4px 0}
 
 .selection-bar .action-danger{background:#fff1f0;border-color:#b42318;color:#912018;font-weight:600}

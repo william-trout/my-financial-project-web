@@ -1,6 +1,28 @@
 /* Shared pure Empower preview rules: browser and database worker. */
 (function(){
 "use strict";
+const aliases={amzn:"amazon",amazn:"amazon",mkt:"marketplace",mktp:"marketplace",mkpl:"marketplace",mktplace:"marketplace",mkp:"marketplace",marketplace:"marketplace",wm:"walmart",wal:"wal"};
+const noise=new Set(["pos","debit","credit","purchase","payment","checkcard","visa","mastercard","inc","llc","ltd","corp","co","the","www","com","us"]);
+function normalize(name){
+ return String(name??"").normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase()
+ .replace(/['’]/g,"").replace(/\b(?:ref|reference|auth|order|txn|transaction|store|terminal)\s*[:#-]?\s*[a-z0-9-]*\d[a-z0-9-]*/g," ")
+ .replace(/\b[a-z0-9]*\d[a-z0-9]*\b/g,t=>/^\d+$/.test(t)||t.length>=7?" ":t)
+ .split(/[^a-z0-9]+/).filter(Boolean).map(t=>aliases[t]||t).filter(t=>!noise.has(t)).join(" ").trim();
+}
+function distance(a,b){
+ let prev=Array.from({length:b.length+1},(_,i)=>i);
+ for(let i=1;i<=a.length;i++){const row=[i];for(let j=1;j<=b.length;j++)row[j]=Math.min(row[j-1]+1,prev[j]+1,prev[j-1]+Number(a[i-1]!==b[j-1]));prev=row;}
+ return prev[b.length];
+}
+function similarity(a,b){
+ if(!a||!b)return 0;if(a===b)return 1;
+ const aa=a.split(" "),bb=b.split(" "),first=aa[0],other=bb[0];
+ if(first.length>=4&&first===other)return .90;
+ if(Math.min(a.length,b.length)>=5&&(a.startsWith(b+" ")||b.startsWith(a+" ")))return .94;
+ const x=a.replace(/ /g,""),y=b.replace(/ /g,"");
+ if(Math.min(x.length,y.length)<5||Math.abs(x.length-y.length)>Math.max(x.length,y.length)*.3)return 0;
+ return 1-distance(x.slice(0,100),y.slice(0,100))/Math.max(x.length,y.length);
+}
 const UNASSIGNED_MAPPING="__mfp_unassigned__";
 const norm=x=>String(x??"").trim().replace(/\s+/g," ").toLowerCase();
 const key=(a,d,p,c)=>JSON.stringify([String(a),d,norm(p),c]);
@@ -58,9 +80,74 @@ function categorySelection(x){return x.mappedUnassigned?UNASSIGNED_MAPPING:isTra
 // Match existing payee names exactly (case-insensitive, outer spaces ignored).
 const payeeKey=name=>String(name??"").trim().toLowerCase();
 const blankPayee=name=>!String(name??"").trim();
-function payeeIndex(payees=[]){const result=new Map();for(const item of payees){const name=String(typeof item==="string"?item:item.name??"").trim(),key=payeeKey(name);if(key&&!result.has(key))result.set(key,name);}return result;}
+function payeeIndex(payees=[],groups=[]){
+ const original=new Map();
+ for(const item of payees){const name=String(typeof item==="string"?item:item.name??"").trim(),key=payeeKey(name);if(key&&!original.has(key))original.set(key,name);}
+ const result=new Map(original),canonicalGroups=new Map(),groupById=new Map(),groupCounts=new Map(),aliases=new Map(),blocked=new Set();
+ for(const g of groups){const key=payeeKey(g.name);if(!key)continue;groupById.set(String(g.id),g);groupCounts.set(key,(groupCounts.get(key)||0)+1);}
+ // Never route a duplicate/ambiguous group name or a name already linked elsewhere.
+ for(const item of payees){if(typeof item==="string"||!item.groupId)continue;const g=groupById.get(String(item.groupId));const key=payeeKey(item.name);if(!g||!key)continue;const prev=aliases.get(key);if(prev&&String(prev.id)!==String(g.id))blocked.add(key);else aliases.set(key,g);}
+ for(const g of groups){const key=payeeKey(g.name),linked=aliases.get(key);if(!key||groupCounts.get(key)!==1||blocked.has(key)||(linked&&String(linked.id)!==String(g.id)))continue;canonicalGroups.set(key,String(g.id));result.set(key,String(g.name).trim());}
+ for(const [key,g] of aliases){if(!blocked.has(key)&&canonicalGroups.get(payeeKey(g.name))===String(g.id))result.set(key,String(g.name).trim());}
+ result.originalIndex=original;result.canonicalGroups=canonicalGroups;result.fuzzy=buildFuzzyPayeeIndex(result);return result;
+}
+
+function importSimilarity(a,b){
+ if(!a||!b||Math.min(a.length,b.length)<5)return 0;
+ if(a===b)return 1;
+ if(a.length>b.length&&a.startsWith(b+" ")&&b.length>=5)return .94+Math.min(.04,b.length/a.length*.04);
+ // A common first token alone is not enough to justify import substitution.
+ const x=a.replace(/ /g,""),y=b.replace(/ /g,"");
+ if(Math.min(x.length,y.length)<6||Math.max(x.length,y.length)>120||Math.abs(x.length-y.length)>Math.max(x.length,y.length)*.14)return 0;
+ return 1-distance(x,y)/Math.max(x.length,y.length);
+}
+function buildFuzzyPayeeIndex(index){
+ const buckets=new Map(),seen=new Set();
+ for(const [alias,target] of index){
+  const n=normalize(alias),destination=payeeKey(target);
+  if(n.length<5||!destination)continue;
+  const unique=JSON.stringify([n,destination]);if(seen.has(unique))continue;seen.add(unique);
+  const k=n.slice(0,2),row={normalized:n,target,alias};
+  if(!buckets.has(k))buckets.set(k,[]);buckets.get(k).push(row);
+ }
+ return {buckets,cache:new Map()};
+}
+function fuzzyPayee(description,index){
+ const fuzzy=index.fuzzy;if(!fuzzy)return null;
+ const source=String(description??"").trim();if(fuzzy.cache.has(source))return fuzzy.cache.get(source);
+ const star=source.search(/[*#]/),parts=star<0?[source]:[source.slice(star+1),source.slice(0,star),source];
+ const variants=new Set(parts.flatMap(part=>[normalize(part),normalize(part.replace(/\s+\d{2,}\s*$/,""))]));
+ const best=new Map();
+ for(const n of variants){
+  if(n.length<5)continue;
+  for(const row of fuzzy.buckets.get(n.slice(0,2))||[]){
+   const score=importSimilarity(n,row.normalized);if(score<.89)continue;
+   const dest=payeeKey(row.target),prev=best.get(dest);
+   if(!prev||score>prev.score)best.set(dest,{name:row.target,alias:row.alias,score});
+  }
+ }
+ const ranked=[...best.values()].sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name));
+ const first=ranked[0],second=ranked[1];
+ const result=first&&(!second||first.score-second.score>=.025)?first:null;
+ fuzzy.cache.set(source,result);return result;
+}
+function exactPayee(description,index){
+ const original=String(description??""),star=original.search(/[*#]/),full=payeeKey(original);
+ if(index.canonicalGroups&&index.has(full)&&index.canonicalGroups.has(payeeKey(index.get(full))))return index.get(full);
+ if(star>=0){const detail=payeeKey(original.slice(star+1)),prefix=payeeKey(original.slice(0,star));if(detail&&index.has(detail))return index.get(detail);if(prefix&&index.has(prefix))return index.get(prefix);}
+ return index.get(full)??null;
+}
+// A terminal merchant location ID is not part of the imported payee.
+ // Require 3+ unmarked digits; explicit store/#/* markers may use shorter IDs.
+function stripStoreNumber(description){
+ const source=String(description??"").trim();
+ const match=source.match(/^(.+?)(?:\s+(?:store|location)\s*[:#*-]?\s*\d+|\s*[#*]\s*\d+|\s+\d{3,}|(?<=[\p{L}])\d{3,})$/iu);
+ const base=match?.[1]?.trim();
+ return base&&/\p{L}/u.test(base)?base:source;
+}
 function proposedPayee(description,index){
- const original=String(description??""),star=original.search(/[*#]/);
+ const original=String(description??""),star=original.search(/[*#]/),full=payeeKey(original);
+ if(index.canonicalGroups&&index.has(full)&&index.canonicalGroups.has(payeeKey(index.get(full))))return index.get(full);
  if(star>=0){const detail=original.slice(star+1).trim(),prefix=original.slice(0,star).trim();if(detail&&index.has(payeeKey(detail)))return index.get(payeeKey(detail));if(prefix&&index.has(payeeKey(prefix)))return index.get(payeeKey(prefix));if(prefix)return prefix;}
  return index.get(payeeKey(original))??original.trim();
 }
@@ -73,15 +160,37 @@ function hasMappedNotes(row,config={}){
 }
 function importNotes(description,notes,mapped=false){return mapped?String(notes??""):String(description??"");}
 function applyPayeeNotes(rows,index,payeeOverrides=new Map(),noteOverrides=new Map(),config={}){
- const candidates=new Map(index);
+ const candidates=new Map(index);candidates.canonicalGroups=index.canonicalGroups;
  for(const name of payeeOverrides.values()){const key=payeeKey(name);if(key&&!candidates.has(key))candidates.set(key,String(name).trim());}
- for(const r of rows){const manual=payeeOverrides.get(r.id);r.mfpPayee=manual===undefined?proposedPayee(r.description,candidates):String(manual).trim();const mapped=hasMappedNotes(r,config);r.mfpNotes=importNotes(r.description,noteOverrides.has(r.id)?noteOverrides.get(r.id):r.notes,mapped);}
+ for(const r of rows){
+  const manual=payeeOverrides.get(r.id);r.payeeMatch=null;r.originalMatchedPayee=null;
+  if(manual!==undefined){r.mfpPayee=String(manual).trim();r.payeeMatch={kind:"manual"};}
+  else{
+   const source=String(r.description??"").trim(),cleaned=stripStoreNumber(source),changed=cleaned!==source;
+   const original=exactPayee(source,index.originalIndex||index);
+   // Explicit group membership on the original merchant always wins.
+   const full=candidates.get(payeeKey(source));
+   const group=full!==undefined&&index.canonicalGroups?.has(payeeKey(full));
+   const exact=group?full:exactPayee(cleaned,candidates);
+   if(exact!==null){
+    r.mfpPayee=exact;r.originalMatchedPayee=original??exactPayee(cleaned,index.originalIndex||index);r.payeeMatch={kind:"exact"};
+   }else{
+    const match=fuzzyPayee(cleaned,index);
+    if(match){
+     const target=index.canonicalGroups?.has(payeeKey(match.name))?match.name:changed?stripStoreNumber(match.name):match.name;
+     r.mfpPayee=target;r.originalMatchedPayee=original??index.originalIndex?.get(match.alias)??null;r.payeeMatch={kind:"fuzzy",alias:match.alias,score:match.score};
+    }
+    else{r.mfpPayee=proposedPayee(cleaned,candidates);r.originalMatchedPayee=original;}
+   }
+  }
+  const mapped=hasMappedNotes(r,config);r.mfpNotes=importNotes(r.description,noteOverrides.has(r.id)?noteOverrides.get(r.id):r.notes,mapped);
+ }
  return rows;
 }
 function historicalCategories(data,choices){
  const valid=new Set(choices.map(c=>c.id)),byPayee=new Map();
- for(const t of data.payeeHistory||[]){const name=norm(t.payee),id=String(t.category_id??"");if(!name||!valid.has(id)||!t.date)continue;
-  const list=byPayee.get(name)||[];list.push({date:String(t.date),id,sign:Math.sign(Number(t.amount)),txId:String(t.id)});byPayee.set(name,list);
+ for(const t of data.payeeHistory||[]){const id=String(t.category_id??"");if(!valid.has(id)||!t.date)continue;
+  for(const name of new Set([norm(t.payee),norm(t.groupPayee)].filter(Boolean))){const list=byPayee.get(name)||[];list.push({date:String(t.date),id,sign:Math.sign(Number(t.amount)),txId:String(t.id)});byPayee.set(name,list);}
  }
  for(const list of byPayee.values())list.sort((a,b)=>b.date.localeCompare(a.date)||b.txId.localeCompare(a.txId));
  return byPayee;
@@ -106,11 +215,11 @@ function categoryMapping(m){return {...(m?.scope?{scope:String(m.scope)}:{}),acc
 function categoryMappingKey(m){const r=categoryMapping(m);return JSON.stringify([r.scope||"",norm(r.account),norm(r.payee??r.description),norm(r.category)]);}
 function categoryMappingSpecificity(m){const r=categoryMapping(m);return [r.account,r.payee??r.description,r.category].filter(norm).length;}
 function orderedCategoryMappings(mappings){return (mappings||[]).map(categoryMapping).filter(m=>m.target).sort((a,b)=>categoryMappingSpecificity(b)-categoryMappingSpecificity(a)||Number(b.payee!==undefined)-Number(a.payee!==undefined));}
-function matchCategoryMapping(x,ordered){const scope=mappingScope(x),account=scope.startsWith("csv:")?String(x.account).split(" ["+scope.slice(4)+"] / ").slice(1).join(" ["+scope.slice(4)+"] / "):x.account;return ordered.find(m=>(m.scope||"")===scope&&(!norm(m.account)||norm(m.account)===norm(account))&&(!norm(m.category)||norm(m.category)===norm(x.category))&&(m.payee!==undefined?(!norm(m.payee)||norm(m.payee)===norm(x.mfpPayee)):(!norm(m.description)||norm(m.description)===norm(x.description)||norm(m.description)===norm(x.mfpPayee))));}
+function matchCategoryMapping(x,ordered){const scope=mappingScope(x),account=scope.startsWith("csv:")?String(x.account).split(" ["+scope.slice(4)+"] / ").slice(1).join(" ["+scope.slice(4)+"] / "):x.account;return ordered.find(m=>(m.scope||"")===scope&&(!norm(m.account)||norm(m.account)===norm(account))&&(!norm(m.category)||norm(m.category)===norm(x.category))&&(m.payee!==undefined?(!norm(m.payee)||norm(m.payee)===norm(x.mfpPayee)||norm(m.payee)===norm(x.originalMatchedPayee)):(!norm(m.description)||norm(m.description)===norm(x.description)||norm(m.description)===norm(x.mfpPayee))));}
 function assignOrdinaryCategories(rows,accounts,choices,mappings,overrides=new Map(),history=new Map()){
  const byId=new Map(choices.map(c=>[c.id,c])),ordered=orderedCategoryMappings(mappings),accountById=new Map(accounts.map(a=>[String(a.id),a]));
  for(const x of rows){if(x.status!=="Ready"||isTransfer(x))continue;
-  const manual=overrides.get(x.id),explicit=manual&&manual.accountId===String(x.accountId)&&manual.source===norm(x.category),historical=history.get(norm(x.mfpPayee??x.description))?.find(t=>t.date<=x.date&&t.sign===Math.sign(x.cents)),mapped=matchCategoryMapping(x,ordered),target=explicit?manual.categoryId:mapped?mapped.target:historical?.id;
+  const manual=overrides.get(x.id),explicit=manual&&manual.accountId===String(x.accountId)&&manual.source===norm(x.category),historical=(history.get(norm(x.originalMatchedPayee))?.find(t=>t.date<=x.date&&t.sign===Math.sign(x.cents))||history.get(norm(x.mfpPayee??x.description))?.find(t=>t.date<=x.date&&t.sign===Math.sign(x.cents))),mapped=matchCategoryMapping(x,ordered),target=explicit?manual.categoryId:mapped?mapped.target:historical?.id;
   const category=byId.get(target);x.mappedUnassigned=target===UNASSIGNED_MAPPING;x.categoryId=category?.id??null;x.transferPreview=x.mappedUnassigned?"Unassigned":category?.label||"";
   const base=String(x.reason||"").split("; ").filter(n=>n&&n!=="Needs category");x.categorySource=explicit?"Manual":mapped?(x.sourceType?"Source mapping (":"Empower mapping (")+categoryMappingSpecificity(mapped)+" fields)":historical?"Payee history":"";if((category||x.mappedUnassigned)&&x.categorySource)base.push(x.categorySource+(x.mappedUnassigned?" — deliberately unassigned":""));
   const a=accountById.get(String(x.accountId));if(!category&&!x.mappedUnassigned&&(a?.onBudget??a?.on_budget))base.push("Needs category");
@@ -177,7 +286,7 @@ function classify(raw,data){const c=data.config,accountMap=new Map(c.accounts.ma
  const candidates=exact.get(k)||[];if(candidates.length){const t=candidates.find(t=>!t.import_id&&!claimed.has(t.id));if(t){r.linkId=t.id;claimed.add(t.id);}for(const match of candidates)claimed.add(match.id);r.duplicateMatches=duplicateReferences(candidates);return done("Duplicates","Duplicate");}
  const same=near.get(shortKey(r.accountId,x.date,x.cents));if(same?.length){for(const t of same)claimed.add(t.id);r.duplicateMatches=duplicateReferences(same);return done("Duplicates","Duplicate");}
  if(!isTransfer(r)&&!r.categoryId&&(a.onBudget??a.on_budget))r.reason+=(r.reason?"; ":"")+"Needs category";
- return r;});markNearDuplicates(mapped,byAmount,claimed,payeeIndex(data.payees||[]));applyPayeeNotes(mapped,payeeIndex(data.payees||[]),new Map(),new Map(),c);const choices=categoryChoices(data);applyCategoryOverrides(mapped,new Map(),new Map(),c.categoryMappings);assignOrdinaryCategories(mapped,data.accounts,choices,c.categoryMappings,new Map(),historicalCategories(data,choices));return mapped;}
+ return r;});markNearDuplicates(mapped,byAmount,claimed,payeeIndex(data.payees||[]));applyPayeeNotes(mapped,payeeIndex(data.payees||[],data.payeeGroups||[]),new Map(),new Map(),c);const choices=categoryChoices(data);applyCategoryOverrides(mapped,new Map(),new Map(),c.categoryMappings);assignOrdinaryCategories(mapped,data.accounts,choices,c.categoryMappings,new Map(),historicalCategories(data,choices));return mapped;}
 function pairs(selected,enabled,manual=new Map()){const map=new Map();const t=selected.filter(x=>isTransfer(x)&&(enabled||manual.has(x.id)));const wanted=x=>manual.get(x.id)?.targetId;const matches=x=>t.filter(y=>x!==y&&x.accountId!==y.accountId&&x.date===y.date&&x.cents!==0&&x.cents===-y.cents&&(!wanted(x)||wanted(x)===String(y.accountId))&&(!wanted(y)||wanted(y)===String(x.accountId)));
  for(const x of t){const m=matches(x);if(m.length===1&&matches(m[0]).length===1)map.set(x.id,m[0]);}return map;}
 function resolveTransferTargets(rows,selected,accounts,manual,enabled){
@@ -212,12 +321,12 @@ function validateEmpowerPlan(core,raw,data,selection){
  }
  if(raw.some(r=>!r.sourceType)&&core.needsRuleReview(data.config))throw Error("Review obsolete exclusion rules before importing.");
  if(core.unmatchedAccounts(raw,data).length)throw Error("Resolve all account mappings before importing.");
- const existingPayeeIndex=payeeIndex(data.payees||[]),fresh=core.classify(raw,data),byId=new Map(fresh.map(r=>[r.id,r])),accounts=new Map(data.accounts.map(a=>[String(a.id),a])),choices=core.categoryChoices(data),categories=new Set(choices.map(c=>c.id)),selected=new Set(),manualTargets=new Map(),manualCategories=new Map();
+ const existingPayeeIndex=payeeIndex(data.payees||[]),groupedIndex=payeeIndex(data.payees||[],data.payeeGroups||[]),fresh=core.classify(raw,data),byId=new Map(fresh.map(r=>[r.id,r])),accounts=new Map(data.accounts.map(a=>[String(a.id),a])),choices=core.categoryChoices(data),categories=new Set(choices.map(c=>c.id)),selected=new Set(),manualTargets=new Map(),manualCategories=new Map();
  for(const s of selection){
   const r=byId.get(s?.id);
   if(!r||selected.has(s.id)||r.status!=="Ready"||s.importId!==r.importId)throw Error("Preview changed; reprocess and review before importing.");
   selected.add(s.id);
-  if(s.mfpPayee!==undefined){if(typeof s.mfpPayee!=="string")throw Error("Invalid imported payee.");r.mfpPayee=existingPayeeIndex.get(payeeKey(s.mfpPayee))??s.mfpPayee.trim();}
+  if(s.mfpPayee!==undefined){if(typeof s.mfpPayee!=="string")throw Error("Invalid imported payee.");const k=payeeKey(s.mfpPayee);if(k!==payeeKey(r.mfpPayee))r.originalMatchedPayee=null;r.mfpPayee=groupedIndex.canonicalGroups.has(k)?groupedIndex.get(k):(existingPayeeIndex.get(k)??s.mfpPayee.trim());}
   if(s.mfpNotes!==undefined){if(typeof s.mfpNotes!=="string")throw Error("Invalid imported notes.");r.mfpNotes=importNotes(r.description,s.mfpNotes,hasMappedNotes(r,data.config));}
   if(blankPayee(r.mfpPayee))throw Error("Import stopped: blank MFP Payee for transaction "+r.date+" ("+r.description+"). No transactions were imported.");
   if(s.transferMode===true||(s.transferMode===undefined&&core.isTransfer(r))){
@@ -265,5 +374,5 @@ function validateEmpowerPlan(core,raw,data,selection){
  }
  return selectedRows;
 }
- globalThis.MFPEmpowerPreviewCore=Object.freeze({UNASSIGNED_MAPPING,mappingScope,payeeKey,blankPayee,payeeIndex,proposedPayee,hasMappedNotes,importNotes,applyPayeeNotes,csv,dateValue,centsValue,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
+ globalThis.MFPEmpowerPreviewCore=Object.freeze({normalize,similarity,importSimilarity,fuzzyPayee,exactPayee,UNASSIGNED_MAPPING,mappingScope,payeeKey,blankPayee,payeeIndex,proposedPayee,stripStoreNumber,hasMappedNotes,importNotes,applyPayeeNotes,csv,dateValue,centsValue,categorySelection,categoryMapping,categoryMappingKey,categoryMappingSpecificity,orderedCategoryMappings,matchCategoryMapping,applyCategoryOverrides,historicalCategories,validateEmpowerPlan,norm,key,fingerprint,shortKey,parse,legacyRule,hasRuleCondition,unmatchedAccounts,ruleMatches,sourceExclusion,needsRuleReview,ruleReason,isTransfer,categoryChoices,assignOrdinaryCategories,classify,pairs,resolveTransferTargets});
 })();

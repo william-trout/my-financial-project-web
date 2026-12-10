@@ -1,5 +1,5 @@
 /* Only handle + recovery journal are stored in IndexedDB. Financial data stays in OPFS. */
-const DB="mfp-onedrive-test-checkout-v1",STORE="journal",KEY="session";
+const DB="mfp-scheduled-test-v447-checkout-v1",STORE="journal",KEY="session";
 let dbPromise;
 function database(){return dbPromise??=new Promise((resolve,reject)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>r.result.createObjectStore(STORE);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 export async function store(value,read=false,key=KEY){const db=await database();return new Promise((resolve,reject)=>{const t=db.transaction(STORE,read?"readonly":"readwrite"),s=t.objectStore(STORE),r=read?s.get(key):value==null?s.delete(key):s.put(value,key);let result;r.onsuccess=()=>result=r.result;t.oncomplete=()=>resolve(result??null);t.onabort=t.onerror=()=>reject(t.error||r.error||Error("Checkout recovery journal failed."));});}
@@ -18,11 +18,11 @@ const externalConflict=()=>Object.assign(Error(conflictMessage),{code:"MFP_EXTER
 async function testBackup(id,create=false){
  if(!/^[0-9a-f-]{36}$/i.test(id))throw Error("Invalid checkout identity.");
  const root=await navigator.storage.getDirectory();
- return root.getFileHandle("mfp-onedrive-test-conflict-backup-"+id+".sqlite",{create});
+ return root.getFileHandle("mfp-scheduled-test-v447-conflict-backup-"+id+".sqlite",{create});
 }
 async function deleteTestBackup(id){
  const root=await navigator.storage.getDirectory();
- try{await root.removeEntry("mfp-onedrive-test-conflict-backup-"+id+".sqlite");}catch(e){if(e.name!=="NotFoundError")throw e;}
+ try{await root.removeEntry("mfp-scheduled-test-v447-conflict-backup-"+id+".sqlite");}catch(e){if(e.name!=="NotFoundError")throw e;}
 }
 async function replaceExternal(handle,bytes,expected){
  if(!matches((await snapshot(handle)).fingerprint,expected))throw externalConflict();
@@ -33,7 +33,7 @@ async function permission(handle){return await handle.queryPermission({mode:"rea
 const permissionRequired=()=>Object.assign(Error("External file access required — use Check In Now. Your OPFS changes are retained."),{code:"MFP_EXTERNAL_PERMISSION"});
 export class LocalCheckout{
  constructor(rpc,log,background){this.rpc=rpc;this.log=log;this.background=background;this.record=null;this.identity={connected:false};this.available=typeof window.showOpenFilePicker==="function";}
- async load(){this.record=await store(null,true);this.identity=await this.rpc("checkoutIdentity");if(this.record?.phase==="switching"){const r=this.record;if(this.identity.id===r.next?.id)await this.save({...r.next,lastCheckedRevision:this.identity.revision,phase:"active"});else if(this.identity.id===r.id)await this.save(r.previous);else throw Error("Interrupted budget switch requires recovery; working database retained.");}if(this.record&&!this.identity.connected&&this.record.phase==="releasing"){await store(null);this.record=null;}return this.status();}
+ async load(){this.record=await store(null,true);this.identity=await this.rpc("checkoutIdentity");if(this.record?.phase==="switching"){const r=this.record;if(this.identity.connected&&this.identity.id===r.next?.id)await this.save({...r.next,lastCheckedRevision:r.next.upgradePending?null:this.identity.revision,phase:"active"});else if(this.identity.connected&&this.identity.id===r.id)await this.save(r.previous??null);else throw Error("Interrupted budget switch requires recovery; working database retained.");}if(this.record&&!this.identity.connected&&this.record.phase==="releasing"){await store(null);this.record=null;}return this.status();}
  status(currentRevision){
   const r=this.record,i=this.identity,valid=!!(i.connected&&r&&r.id===i.id);
   return {available:this.available||!!window.MFPOneDrive,restoreHold:!!r?.restoreHold,source:isCloud(r?.handle)?"OneDrive":"Local File",connected:i.connected,bound:valid,name:r?.name??"",pending:!!r?.pending,recovery:!!r?.recovery,recoveryName:r?.recovery?.name??"",simulation:!!r?.simulation,conflict:!!r?.conflict,phase:r?.phase??"",hasJournal:!!r,clean:valid&&!r.pending&&!r.simulation&&!r.conflict&&r.lastCheckedRevision!=null&&r.lastCheckedRevision===(currentRevision??i.revision)};
@@ -42,11 +42,12 @@ export class LocalCheckout{
  // Start picker directly in a user click; no prior asynchronous storage work.
  pick(){if(!this.available)throw Error("This browser cannot select a writable local file. Exporting a copy remains available.");return window.showOpenFilePicker({multiple:false,types:[{description:"SQLite budget file",accept:{"application/vnd.sqlite3":[".sqlite",".db",".sqlite3"]}}]});}
  async begin(handle,{confirmed=false}={}){
+  if(!/\bTEST\b|TEST[_-]/i.test(handle?.name||""))throw Error("TEST site: select a disposable database with TEST in the filename.");
   if(this.identity.connected||this.record)throw Error("A checkout or recovery journal already exists.");
   const source=await snapshot(handle),id=crypto.randomUUID();
   this.log("Selected external budget file: "+handle.name);
   await this.rpc("validateCheckoutFile",source.bytes);
-  this.log("Validated schema 6 and database marker.");
+  this.log("Validated budget schema and database marker.");
   if(!confirmed&&!window.confirm("Open this budget?\n\n"+handle.name+"\n\nEdits are saved to the local working database. Check In Now updates this selected file; automatic check-in runs only when permission is already available. Keep a backup of your original database."))return null;
   const record={id,name:handle.name,handle,etag:source.etag??null,baseline:source.fingerprint,lastCheckedRevision:null,pending:null,phase:"checking-out"};
   // Persist before importing. If interrupted, never silently attach a different file.
@@ -54,7 +55,7 @@ export class LocalCheckout{
   try{
    const result=await this.rpc("checkoutImport",source.bytes,id);
    this.identity=await this.rpc("checkoutIdentity");if(this.identity.id!==id)throw Error("Checkout identity verification failed.");
-   await this.save({...record,phase:"active",lastCheckedRevision:this.identity.revision});return result;
+   await this.save({...record,phase:"active",lastCheckedRevision:new DataView(source.bytes.buffer,source.bytes.byteOffset,source.bytes.byteLength).getUint32(60)===7?this.identity.revision:null});return result;
   }catch(e){
    // Keep the journal and any installed copy, even if recovery is necessary.
    try{this.identity=await this.rpc("checkoutIdentity");}catch{}
@@ -65,14 +66,14 @@ export class LocalCheckout{
  async authorize(){const r=this.record;if(!r?.handle)throw Error("No external file handle is stored.");if(isCloud(r.handle)){if(!await window.MFPOneDrive.connectDatabase("storage"))throw permissionRequired();return true;}if(await r.handle.requestPermission({mode:"readwrite"})!=="granted")throw permissionRequired();return true;}
  async reconnect(handle){
   const r=this.record;if(!r?.handle)throw Error("No checkout journal.");
-  if(!await sameSource(r.handle,handle))throw Error("Select the exact same external test file. The selected file is different.");
+  if(!await sameSource(r.handle,handle))throw Error("Select the exact same external database file. The selected file is different.");
   await this.save({...r,handle});this.log("Reconnected to original checkout file.");
  }
  async reconcile(){
   const r=this.record;if(!r||!this.identity.connected||this.identity.id!==r.id)throw Error("Checkout journal and working copy do not match. Export the working copy for recovery.");
   const cloud=isCloud(r.handle),external=cloud?await snapshot(r.handle):{fingerprint:this.background?await this.background.externalFingerprint(r.handle):(await snapshot(r.handle)).fingerprint};let disposition=pendingDisposition(r,external.fingerprint);if(cloud&&disposition==="baseline"&&r.etag!==external.etag)disposition="conflict";
   if(disposition==="conflict"){if(!r.conflict)await this.save({...r,conflict:true});throw externalConflict();}
-  if(r.simulation)throw Error("A conflict test is awaiting restoration. Use Restore test file before check-in.");
+  if(r.simulation)throw Error("An interrupted legacy recovery requires attention. Export the working copy before proceeding.");
   if(disposition==="completed"){
    await this.save({...r,baseline:r.pending.fingerprint,etag:external.etag??r.etag,lastCheckedRevision:r.pending.revision,pending:null,phase:"active",conflict:false});
    this.log("Recovered previously completed check-in by matching its SHA-256.");
@@ -117,19 +118,22 @@ export class LocalCheckout{
   try{await window.MFPOneDrive.writeDatabase(r.handle,result.bytes,r.etag);const external=await snapshot(r.handle);if(!matches(external.fingerprint,finger))throw Error("OneDrive read-back verification failed. Local changes retained.");await this.save({...r,etag:external.etag,baseline:finger,lastCheckedRevision:result.revision,pending:null,phase:"active",conflict:false});this.log("OneDrive check-in verified by SHA-256.");}catch(e){if(e.code==="MFP_EXTERNAL_CONFLICT")await this.save({...this.record,conflict:true});throw e;}
  }
  async switchBudget(handle,source){
+  if(!/\bTEST\b|TEST[_-]/i.test(handle?.name||""))throw Error("TEST site: select a disposable database with TEST in the filename.");
   const previous=this.record;this.identity=await this.rpc("checkoutIdentity");
-  if(!previous||!this.identity.connected||this.identity.id!==previous.id)throw Error("Working copy association requires recovery.");
-  const id=crypto.randomUUID(),next={id,name:handle.name,handle,etag:source.etag??null,baseline:source.fingerprint,lastCheckedRevision:null,pending:null,phase:"active"};
-  await this.save({...previous,phase:"switching",previous,next});
+  if(!this.identity.connected)throw Error("The working database is not open. Reopen the application before switching.");
+  const oldId=this.identity.id,oldRevision=this.identity.revision;
+  // A stale or absent external-file journal cannot authorize a write. It also must not prevent a confirmed, rollback-protected load.
+  const id=crypto.randomUUID(),next={id,name:handle.name,handle,etag:source.etag??null,baseline:source.fingerprint,lastCheckedRevision:null,upgradePending:new DataView(source.bytes.buffer,source.bytes.byteOffset,source.bytes.byteLength).getUint32(60)!==7,pending:null,phase:"active"};
+  await this.save({...previous,id:oldId,phase:"switching",previous,next});
   try{
-   const out=await this.rpc("restoreCheckout",source.bytes,previous.id,this.identity.revision,id);
+   const out=await this.rpc("restoreCheckout",source.bytes,oldId,oldRevision,id);
    this.identity=await this.rpc("checkoutIdentity");
    if(out.id!==id||this.identity.id!==id)throw Error("New checkout identity could not be verified.");
-   await this.save({...next,lastCheckedRevision:this.identity.revision});
+   await this.save({...next,lastCheckedRevision:next.upgradePending?null:this.identity.revision});
    this.log("Switched budget to "+handle.name+"; previous external file untouched.");
    return out;
   }catch(e){
-   try{this.identity=await this.rpc("checkoutIdentity");if(this.identity.id===previous.id)await this.save(previous);else if(this.identity.id===id)await this.save({...next,lastCheckedRevision:this.identity.revision});}catch(recoveryError){this.log("Switch journal retained: "+recoveryError.message);}
+   try{this.identity=await this.rpc("checkoutIdentity");if(this.identity.connected&&this.identity.id===oldId)await this.save(previous);else if(this.identity.connected&&this.identity.id===id)await this.save({...next,lastCheckedRevision:next.upgradePending?null:this.identity.revision});}catch(recoveryError){this.log("Switch journal retained: "+recoveryError.message);}
    throw e;
   }
  }
@@ -137,12 +141,13 @@ export class LocalCheckout{
   const r=this.record;this.identity=await this.rpc("checkoutIdentity");
   if(!r||!this.identity.connected||r.id!==this.identity.id)throw Error("Checkout identity mismatch. Export working copy for separate recovery.");
   const result=await this.rpc("checkoutExport",r.id,this.identity.revision);
-  const fingerprintValue=await fingerprint(result.bytes),name="MFP-OPFS-schema6-test-recovered-"+crypto.randomUUID().slice(0,8)+".sqlite";
+  const fingerprintValue=await fingerprint(result.bytes),name="MFP-TEST-OPFS-schema8-recovered-"+crypto.randomUUID().slice(0,8)+".sqlite";
   await this.save({...r,recovery:{fingerprint:fingerprintValue,revision:result.revision,name}});
   this.log("Verified recovery export prepared · "+name+" · "+fingerprintValue.size+" bytes");
   return {bytes:result.bytes,name};
  }
  async attachRecovery(handle){
+  if(!/\bTEST\b|TEST[_-]/i.test(handle?.name||""))throw Error("TEST site: select a recovery database with TEST in the filename.");
   const r=this.record,q=r?.recovery;
   this.identity=await this.rpc("checkoutIdentity");
   if(!q||!this.identity.connected||r.id!==this.identity.id)throw Error("No matching recovery export. Create a new recovery file first.");
@@ -157,24 +162,6 @@ export class LocalCheckout{
   this.log("Recovery file verified by SHA-256 and attached · "+handle.name+" · "+selected.fingerprint.size+" bytes. Old file untouched; working database retained.");
   return true;
  }
- async simulateConflict(){
-  const r=this.record;if(!r?.handle||!await permission(r.handle))throw Error("Grant write permission before the conflict test.");
-  if(r.simulation||r.pending)throw Error("Restore the previous test file or complete pending check-in first.");
-  this.identity=await this.rpc("checkoutIdentity");await this.reconcile();
-  const current=this.record,original=await snapshot(current.handle);
-  if(!matches(original.fingerprint,current.baseline))throw externalConflict();
-  const altered=await this.rpc("simulatedExternalBytes",original.bytes),changed=await fingerprint(altered);
-  if(matches(original.fingerprint,changed))throw Error("Test did not produce different bytes.");
-  const backupId=crypto.randomUUID(),backup=await testBackup(backupId,true),writer=await backup.createWritable();
-  try{await writer.write(original.bytes);await writer.close();}catch(e){try{await writer.abort();}catch{}throw e;}
-  if(!matches((await snapshot(backup)).fingerprint,original.fingerprint))throw Error("Test backup verification failed; external file not modified.");
-  // Persist recovery information before writing the external file. The backup is
-  // a separate OPFS file, not the working database or a volatile memory buffer.
-  await this.save({...current,simulation:{original:original.fingerprint,changed,backupId},conflict:false});
-  await replaceExternal(current.handle,altered,original.fingerprint);
-  if(!matches((await snapshot(current.handle)).fingerprint,changed))throw Error("Test write verification failed; recovery backup retained.");
-  this.log("External test file modified and left in place. Original bytes backed up in OPFS. Click Check in to test rejection.");
- }
  async restoreSimulation(){
   const r=this.record;if(!r?.simulation||!r.handle)throw Error("No simulated conflict to restore.");
   if(!await permission(r.handle))throw Error("Grant write permission before restoration.");
@@ -187,12 +174,12 @@ export class LocalCheckout{
   if(!matches((await snapshot(r.handle)).fingerprint,s.original))throw Error("Restoration verification failed; backup retained.");
   await this.save({...r,simulation:null,conflict:false});
   try{await deleteTestBackup(s.backupId??r.id);}catch(e){this.log("Restored successfully; redundant recovery backup could not be removed.");}
-  this.log("Original external test file restored and hash verified. OPFS working changes remain intact.");
+  this.log("Original external database file restored and hash verified. OPFS working changes remain intact.");
  }
  async release(){
   this.identity=await this.rpc("checkoutIdentity");await this.reconcile();
   const r=this.record;if(r.pending||r.lastCheckedRevision!==this.identity.revision)throw Error("Check in all working changes before releasing this checkout.");
-  await this.save({...r,phase:"releasing"});await this.rpc("checkoutRelease",r.id,this.identity.revision);this.identity={connected:false};await this.save(null);this.log("Verified checkout released; external test file retained.");
+  await this.save({...r,phase:"releasing"});await this.rpc("checkoutRelease",r.id,this.identity.revision);this.identity={connected:false};await this.save(null);this.log("Verified checkout released; external database file retained.");
  }
  async clearFailedJournal(){
   this.identity=await this.rpc("checkoutIdentity");if(this.identity.connected)throw Error("A working copy exists; export it for recovery rather than clearing its journal.");

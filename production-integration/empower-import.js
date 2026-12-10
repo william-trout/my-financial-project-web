@@ -171,6 +171,35 @@ function editCategoryMapping(initial,choices,onSave,sourceFields=[["account","Em
  });save.className="editor-primary";d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
  actions.append(cancel,save);d.append(el("p","Clear any condition to match any value. MFP Payee is the adjusted payee, without the original bank reference. Rules with more populated fields take priority. Unassigned is a saved match, not an exclusion."),fields,error,actions);const categoryInput=categoryControl.querySelector("input");categoryInput.focus({preventScroll:true});categoryInput.select();return d;
 }
+
+// Common configuration grid. AG Grid sorts only its display rows; rule arrays retain precedence.
+function configGrid(body,kind,rows,columns,events={}){
+ const host=el("div");host.className="ag-theme-quartz mfp-config-grid";body.append(host);
+ const key="mfp-config-ag-layout:"+kind;
+ const previous=(()=>{try{return JSON.parse(localStorage.getItem(key)||"null");}catch{return null;}})();
+ const grid=window.MFPGridResize.createGrid(host,{theme:"legacy",rowData:rows,columnDefs:columns,defaultColDef:{resizable:true,sortable:true,minWidth:55,suppressKeyboardEvent:p=>{
+  const e=p.event;if(e.isComposing||e.ctrlKey||e.metaKey||e.altKey)return false;
+  const cell=e.target.closest?.(".ag-cell");if(!cell)return false;
+  const control=cell.querySelector("input:not([type=hidden]),button:not(:disabled),select");
+  if(e.target!==cell&&e.target.matches?.("input,button,select")&&e.target.getAttribute("aria-expanded")==="true")return true;
+  if(e.key==="Enter"&&e.target===cell&&control){e.preventDefault();control.focus();if(control.matches("button"))control.click();else control.select?.();return true;}
+  if(e.target!==cell&&e.target.matches?.("input,button,select")&&["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Tab"].includes(e.key)){if(e.key==="Tab")return false;return false;}
+  return false;
+ }},headerHeight:29,rowHeight:36,suppressCellFocus:false,animateRows:false,getRowId:p=>String(p.data._id),onColumnMoved:e=>{if(e.finished!==false)persist();},onColumnResized:e=>{if(e.finished)persist();},...events});
+ function persist(){if(!grid||grid.isDestroyed?.())return;try{localStorage.setItem(key,JSON.stringify(grid.getColumnState().map(({colId,width})=>({colId,width}))));}catch{}}
+ if(Array.isArray(previous))grid.applyColumnState({state:previous,applyOrder:true});
+ const observer=new MutationObserver(()=>{if(!host.isConnected){observer.disconnect();if(!grid.isDestroyed?.())grid.destroy();}});observer.observe(body.closest("dialog")||body,{childList:true,subtree:true});const dialog=body.closest("dialog");dialog?.addEventListener("close",()=>{observer.disconnect();if(!grid.isDestroyed?.())grid.destroy();},{once:true});
+ return grid;
+}
+function configFieldColumn(key,label,onChange){
+ return {colId:key,headerName:label,width:155,valueGetter:p=>mappingInputValue(p.data.rule,key),cellRenderer:p=>{const rule=p.data.rule,input=el("input");input.type="text";input.value=mappingInputValue(rule,key);input.placeholder="Any";describeLegacyPayee(input,rule,key);input.setAttribute("aria-label",label);input.style.cssText="width:100%;min-width:0;box-sizing:border-box";input.oninput=()=>{updateMappingInput(rule,key,input.value);input.title="";onChange();};return input;}};
+}
+function configCategoryColumn(choices,onChange){
+ return {colId:"target",headerName:"MFP Category",width:220,valueGetter:p=>choices.find(x=>x[0]===p.data.rule.target)?.[1]||p.data.rule.target||"",cellRenderer:p=>{const rule=p.data.rule,target=rule.target,list=target&&!choices.some(x=>x[0]===target)?[...choices,[target,"Unavailable category — choose another"]]:choices;return categoryAutocomplete(list,target,"MFP Category",id=>{rule.target=id;onChange();},{placeholder:"No mapping",gridNavigation:true});}};
+}
+function configRemoveColumn(remove){return {colId:"action",headerName:"",width:44,minWidth:44,maxWidth:44,sortable:false,resizable:false,cellRenderer:p=>{const b=button("×",()=>remove(p.data.rule));b.className="editor-secondary";b.title="Remove mapping";b.setAttribute("aria-label","Remove mapping");return b;}};}
+function focusConfigRow(grid,id){const node=grid.getRowNode(String(id)),col=grid.getAllDisplayedColumns()[0];if(node&&col){grid.ensureIndexVisible(node.rowIndex);grid.setFocusedCell(node.rowIndex,col);requestAnimationFrame(()=>document.activeElement?.closest(".ag-cell")?.querySelector("input")?.focus());}}
+
 function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().then(data=>{
  const d=modal("Transaction Import Configuration",true),c=structuredClone(data.config);d.classList.add("mfp-import-config");
  let busy=false,activeTab="accounts",selectedRule=null;const categorySort={index:null,direction:1};const otherMappings=(c.categoryMappings||[]).map(categoryMapping).filter(m=>m.scope);c.categoryMappings=(c.categoryMappings||[]).map(categoryMapping).filter(m=>!m.scope);
@@ -215,7 +244,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
  const tabs=el("div");tabs.className="mfp-config-tabs";tabs.setAttribute("role","tablist");
  const accountTab=button("Account Matching",()=>switchTab("accounts")),categoryTab=button("Category Matching",()=>switchTab("categories")),ruleTab=button("Transaction Exclusions",()=>switchTab("rules"));
  for(const t of [accountTab,categoryTab,ruleTab])t.setAttribute("role","tab");tabs.append(accountTab,categoryTab,ruleTab);
- d.append(tabs,body,el("p","Arrow keys move between fields and rows. Enter opens a dropdown; Escape closes it or asks before discarding changes."),status);
+ d.append(tabs,body,status);
  function switchTab(tab){if(busy)return;activeTab=tab;status.textContent="";draw();}
  tabs.addEventListener("keydown",e=>{if(!["ArrowLeft","ArrowRight"].includes(e.key))return;e.preventDefault();const keys=["accounts","categories","rules"],buttons=[accountTab,categoryTab,ruleTab],i=(keys.indexOf(activeTab)+(e.key==="ArrowLeft"?2:1))%3;switchTab(keys[i]);buttons[i].focus();});
  function draw(){
@@ -224,17 +253,8 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
  }
  function drawAccounts(){
   if(!accountNames.length)body.append(el("p","Choose an Empower CSV to discover its account names, or add a source account below."));
-  const t=el("table");t.className="mfp-mapping-table";const h=el("thead"),hr=el("tr");hr.append(el("th","Empower account"),el("th","Database account"));h.append(hr);t.append(h);const tb=el("tbody");t.append(tb);
-  for(const name of accountNames){
-   let a=c.accounts.find(x=>x.source===name);if(!a){a={source:name,target:"",mode:"all"};c.accounts.push(a);}
-   const target=String(a.target??"");const missing=target&&!accountsById.has(target);
-   const destinations=[["","Select account"],...accountItems,...(missing?[[target,"Unavailable account ("+target+")"]]:[]),["__mfp_ignore__","Ignore account","Other Options"],["__mfp_balance__","Balance only","Other Options"]];
-   const value=a.mode==="ignore"?"__mfp_ignore__":a.mode==="balance"?"__mfp_balance__":target;
-   const dest=options(destinations,value,"Database account for "+name,true);
-   dest.onchange=()=>{if(dest.value==="__mfp_ignore__"||dest.value==="__mfp_balance__"){a.mode=dest.value==="__mfp_ignore__"?"ignore":"balance";}else{a.target=dest.value;if(a.mode!=="external")a.mode="all";}};
-   const tr=el("tr"),left=el("td",name),right=el("td");right.append(dest);tr.append(left,right);tb.append(tr);
-  }
-  if(accountNames.length){body.append(t);installSmallTableLayout(t,"empower-accounts",["source","target"]);}
+  const rows=accountNames.map(name=>{let a=c.accounts.find(x=>x.source===name);if(!a){a={source:name,target:"",mode:"all"};c.accounts.push(a);}return {_id:name,name,a};});
+  configGrid(body,"empower-accounts",rows,[{field:"name",headerName:"Empower account",width:190},{colId:"target",headerName:"Database account",width:230,valueGetter:p=>accountsById.get(String(p.data.a.target))?.name||p.data.a.mode,cellRenderer:p=>{const {a,name}=p.data,target=String(a.target??""),missing=target&&!accountsById.has(target),destinations=[["","Select account"],...accountItems,...(missing?[[target,"Unavailable account ("+target+")"]]:[]),["__mfp_ignore__","Ignore account","Other Options"],["__mfp_balance__","Balance only","Other Options"]],value=a.mode==="ignore"?"__mfp_ignore__":a.mode==="balance"?"__mfp_balance__":target,dest=options(destinations,value,"Database account for "+name,true);dest.onchange=()=>{if(dest.value==="__mfp_ignore__"||dest.value==="__mfp_balance__")a.mode=dest.value==="__mfp_ignore__"?"ignore":"balance";else{a.target=dest.value;if(a.mode!=="external")a.mode="all";}};return dest;}}]);
   const row=el("div");row.className="mfp-config-add-account";const source=el("input");source.placeholder="Exact Empower account name";source.setAttribute("aria-label","Empower account name");const add=button("Add",()=>{const n=source.value.trim();if(n&&!accountNames.includes(n)){accountNames.push(n);accountNames.sort((a,b)=>a.localeCompare(b));draw();}});add.className="editor-secondary";row.append(source,add);body.append(row);
   const match=el("input");match.type="checkbox";match.checked=c.matchTransfers;match.onchange=()=>c.matchTransfers=match.checked;
   const matchLabel=el("label");matchLabel.className="mfp-config-check";matchLabel.append(match,el("span","Match unambiguous same-date opposite transfers"));body.append(matchLabel);
@@ -242,43 +262,11 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
  function drawCategories(){
   const existing=new Set(c.categoryMappings.map(categoryMappingKey));
   for(const x of raw){if(!norm(x.category)||sourceExclusion(x,c))continue;const m=categoryMapping({category:x.category});const k=categoryMappingKey(m);if(!existing.has(k)){existing.add(k);c.categoryMappings.push(m);}}
-  const toolbar=el("div");toolbar.className="mfp-rule-table-toolbar";
-  const add=button("+ Add Mapping",()=>{const m=categoryMapping({payee:"",target:UNASSIGNED_MAPPING});c.categoryMappings.unshift(m);draw();[...body.querySelectorAll("tbody tr")].find(r=>r._mappingRule===m)?.querySelector("input")?.focus();});add.className="editor-primary";toolbar.append(add);body.append(toolbar);
-  body.append(el("p","Click a column heading to sort the display without changing rule priority. MFP Payee matches the adjusted payee, not the bank reference. Existing description rules remain compatible; edit a legacy payee condition to replace it. Blank source fields match anything. Most populated fields win (3, 2, 1, 0); ties use the first saved rule. Matching ignores case and extra spaces. Saved mappings take priority over payee history; a manual preview choice takes priority over all mappings."));
-  const wrapper=el("div");wrapper.style.cssText="overflow-x:auto;min-width:0;width:100%";
-  const t=el("table");t.className="mfp-mapping-table";t.style.cssText="min-width:0;max-width:none;table-layout:fixed";
-  const cols=el("colgroup");for(let i=0;i<5;i++)cols.append(el("col"));t.append(cols);
-  const measure=document.createElement("canvas").getContext("2d");
-  function widthFor(node,value){
-   const style=getComputedStyle(node);measure.font=style.font||[style.fontWeight,style.fontSize,style.fontFamily].join(" ");
-   return Math.ceil(measure.measureText(String(value||"")).width)+8+(parseFloat(style.paddingLeft)||0)+(parseFloat(style.paddingRight)||0)+(parseFloat(style.borderLeftWidth)||0)+(parseFloat(style.borderRightWidth)||0);
-  }
-  function sizeMappingColumns(){
-   if(!t.isConnected||!measure||t._mfpLayout)return;
-   const headers=[...t.querySelectorAll("thead th")],widths=headers.map(h=>widthFor(h,h.textContent));
-   for(const row of t.querySelectorAll("tbody tr"))[...row.cells].forEach((cell,i)=>{
-    const input=cell.querySelector("input"),button=cell.querySelector("button"),style=getComputedStyle(cell);
-    const content=input?widthFor(input,input.value||input.placeholder):button?widthFor(button,button.textContent):0;
-    widths[i]=Math.max(widths[i],content+(parseFloat(style.paddingLeft)||0)+(parseFloat(style.paddingRight)||0)+4);
-   });
-   const actual=widths.map((n,i)=>Math.max(i===4?38:90,n));
-   [...cols.children].forEach((col,i)=>col.style.width=actual[i]+"px");
-   t.style.width=actual.reduce((sum,n)=>sum+n,0)+"px";
-  }
-  const h=el("thead"),hr=el("tr"),tb=el("tbody");const applySort=sortableMappingHeaders(hr,tb,["Empower Account","MFP Payee","Empower Category","MFP Category"],categorySort);h.append(hr);t.append(h,tb);
+  const toolbar=el("div");toolbar.className="mfp-rule-table-toolbar";let grid;
+  const add=button("+ Add Mapping",()=>{const m=categoryMapping({payee:"",target:UNASSIGNED_MAPPING});c.categoryMappings.unshift(m);draw();});add.className="editor-primary";toolbar.append(add);body.append(toolbar);
   const choices=[[UNASSIGNED_MAPPING,"Unassigned",""],...mappingChoices(data.accounts,categoryItems)];
-  for(const m of c.categoryMappings){
-   const tr=el("tr");tr._mappingRule=m;
-   for(const [k,label] of [["account","Empower account"],["payee","MFP Payee"],["category","Empower category"]]){
-    const td=el("td"),input=el("input");input.type="text";input.value=mappingInputValue(m,k);input.placeholder="Any";describeLegacyPayee(input,m,k);input.dataset.mappingField=k;input.setAttribute("aria-label",label);input.style.cssText="width:100%;min-width:0;box-sizing:border-box";input.oninput=()=>{updateMappingInput(m,k,input.value);input.title="";};input.addEventListener("blur",sizeMappingColumns);td.append(input);tr.append(td);
-   }
-   const target=m.target,list=target&&!choices.some(x=>x[0]===target)?[...choices,[target,"Unavailable category — choose another"]]:choices;
-   const dest=categoryAutocomplete(list,target,"MFP Category",id=>{m.target=id;sizeMappingColumns();},{placeholder:"No mapping",gridNavigation:true});
-   const right=el("td");right.append(dest);tr.append(right);
-   const remove=button("×",()=>{c.categoryMappings=c.categoryMappings.filter(x=>x!==m);tr.remove();sizeMappingColumns();});remove.title="Remove mapping";remove.setAttribute("aria-label","Remove mapping");remove.className="editor-secondary";const action=el("td");action.append(remove);tr.append(action);tb.append(tr);
-  }
-  applySort();wrapper.append(t);body.append(wrapper);sizeMappingColumns();installSmallTableLayout(t,"empower-categories",["account","payee","category","target","action"]);
-  body.append(el("p","Choose Unassigned to deliberately leave the imported transaction uncategorized and remove it from Needs category. No mapping (blank) is not saved. Transfer destinations are available in the same picker."));
+  grid=configGrid(body,"empower-categories",c.categoryMappings.map((rule,i)=>({_id:i,rule})),[...["account","payee","category"].map((k,i)=>configFieldColumn(k,["Empower Account","MFP Payee","Empower Category"][i],()=>{})),configCategoryColumn(choices,()=>{}),configRemoveColumn(m=>{c.categoryMappings=c.categoryMappings.filter(x=>x!==m);draw();})]);
+  const note=el("small","Blank conditions match anything. More specific rules win; ties use saved rule order. Unassigned is a deliberate match.");body.append(note);
  }
  function editRule(index){editExclusionRule(index==null?{}:c.rules[index],index!=null,rule=>{if(index==null)c.rules.push(rule);else c.rules[index]=rule;selectedRule=rule;draw();});}
  function drawRules(){
@@ -289,27 +277,9 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
   const edit=button("Edit",()=>{const i=c.rules.indexOf(selectedRule);if(i>=0)editRule(i);});edit.className="editor-secondary";
   const remove=button("Remove",()=>{if(!selectedRule)return;const i=c.rules.indexOf(selectedRule);if(i>=0)c.rules.splice(i,1);else if(external.includes(selectedRule))selectedRule.mode="all";selectedRule=null;draw();});remove.className="editor-secondary";
   header.append(add,edit,remove);body.append(header);
-  const table=el("table");table.className="mfp-exclusion-table";table.setAttribute("aria-label","Transaction exclusion rules");
-  const thead=el("thead"),hr=el("tr");for(const label of ["Account","Description","Category","Tags"]){const th=el("th",label);th.scope="col";hr.append(th);}thead.append(hr);table.append(thead);
-  const tbody=el("tbody");table.append(tbody);
-  const entries=[];
-  function refresh(){edit.disabled=!c.rules.includes(selectedRule);remove.disabled=!selectedRule;for(const {tr,rule} of entries){const on=rule===selectedRule;tr.classList.toggle("mfp-rule-selected",on);tr.setAttribute("aria-selected",String(on));tr.tabIndex=on||(!selectedRule&&tr===entries[0]?.tr)?0:-1;}}
-  function row(rule,values,editable=true,obsolete=false){
-   const tr=el("tr");tr.setAttribute("role","row");
-   if(obsolete){tr.classList.add("mfp-rule-obsolete");tr.title="Obsolete rule: edit or remove before importing";tr.setAttribute("aria-label","Obsolete rule: edit or remove before importing");}
-   for(const value of values)tr.append(el("td",value||""));
-   const choose=()=>{selectedRule=rule;refresh();tr.focus({preventScroll:true});};
-   tr.onclick=choose;tr.ondblclick=()=>{choose();if(editable)editRule(c.rules.indexOf(rule));};
-   tr.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();e.stopPropagation();choose();if(editable)editRule(c.rules.indexOf(rule));}
-    else if(e.key===" "){e.preventDefault();choose();}
-    else if(["ArrowUp","ArrowDown"].includes(e.key)){e.preventDefault();e.stopPropagation();const index=entries.findIndex(x=>x.tr===tr),next=entries[index+(e.key==="ArrowUp"?-1:1)];if(next){selectedRule=next.rule;refresh();next.tr.focus();}}
-    else if(e.key==="Delete"){e.preventDefault();e.stopPropagation();choose();remove.click();}};
-   entries.push({tr,rule});tbody.append(tr);
-  }
-  for(const r of c.rules)row(r,[r.account,r.description,r.category,r.tags],true,legacyRule(r)||!hasRuleCondition(r));
-  for(const a of external)row(a,[a.source,"Internal investment activity (existing setting)","",""],false);
-  if(!entries.length){const tr=el("tr"),td=el("td","No transaction exclusion rules.");td.colSpan=4;tr.append(td);tbody.append(tr);}
-  body.append(table);installSmallTableLayout(table,"empower-exclusions",["account","description","category","tags"]);refresh();
+  const entries=[...c.rules.map((rule,i)=>({_id:"rule:"+i,rule,account:rule.account,description:rule.description,category:rule.category,tags:rule.tags,obsolete:legacyRule(rule)||!hasRuleCondition(rule)})),...external.map((rule,i)=>({_id:"external:"+i,rule,account:rule.source,description:"Internal investment activity (existing setting)",category:"",tags:""}))];
+  const refresh=()=>{edit.disabled=!c.rules.includes(selectedRule);remove.disabled=!selectedRule;};
+  configGrid(body,"empower-exclusions",entries,[{field:"account",headerName:"Account",width:150},{field:"description",headerName:"Description",width:190},{field:"category",headerName:"Category",width:140},{field:"tags",headerName:"Tags",width:100}],{getRowStyle:p=>p.data.obsolete?{backgroundColor:"#fff4d9"}:p.data.rule===selectedRule?{backgroundColor:"#dcecff"}:undefined,onCellClicked:p=>{selectedRule=p.data.rule;refresh();p.api.redrawRows();},onCellFocused:p=>{const r=p.api.getDisplayedRowAtIndex(p.rowIndex)?.data;if(r){selectedRule=r.rule;refresh();}},onCellDoubleClicked:p=>{selectedRule=p.data.rule;edit.click();},onCellKeyDown:p=>{if(p.event.key==="Enter"){p.event.preventDefault();selectedRule=p.data.rule;edit.click();}else if(p.event.key==="Delete"){p.event.preventDefault();selectedRule=p.data.rule;remove.click();}}});refresh();
   if(needsRuleReview(c)){const warning=el("p","Highlighted obsolete rules are inactive. Edit or remove them before importing.");warning.className="mfp-legacy-rule-note";body.append(warning);}
   body.append(el("p","Blank cells match any value. Rules use original CSV data before account matching. Categories and tags are not imported."));
  }
@@ -433,19 +403,14 @@ async function bankConfigUI(raw,text,onSave,settings=null){
    acctTab.hidden=isCSV&&!form.hasAccount();acctTab.style.display=acctTab.hidden?"none":"";
    for(const [key,b] of tabItems)b.setAttribute("aria-selected",String(key===tab));
    body.replaceChildren();
-   if(tab==="format"){body.append(formatPanel);return;}
+   if(tab==="format"){formatPanel.classList.add("mfp-config-form-scroll");body.append(formatPanel);return;}
    if(tab==="accounts"){
-    const table=el("table"),head=el("thead"),hr=el("tr"),tb=el("tbody");table.className="mfp-mapping-table";hr.append(el("th",isCSV?"CSV Account":"Source Account"),el("th","MFP Account"));head.append(hr);table.append(head,tb);
-    for(const key of accountNames()){const m=accountMap.get(key)||{source:key,target:"",mode:"all"},tr=el("tr"),td=el("td"),select=options(accountChoices,String(m.target||""),"Destination for "+key,true);select.onchange=()=>{accountMap.set(key,{source:key,target:select.value,mode:"all"});dirty=true;};td.append(select);tr.append(el("td",workingFormat?key.slice(formatPrefix(workingFormat).length):key),td);tb.append(tr);}
-    body.append(table);installSmallTableLayout(table,(isCSV?"csv":"qfx")+"-accounts",["source","target"]);return;
+    configGrid(body,(isCSV?"csv":"qfx")+"-accounts",accountNames().map(key=>({_id:key,key,name:workingFormat?key.slice(formatPrefix(workingFormat).length):key})),[{field:"name",headerName:isCSV?"CSV Account":"Source Account",width:190},{colId:"target",headerName:"MFP Account",width:230,valueGetter:p=>accountChoices.find(x=>x[0]===String(accountMap.get(p.data.key)?.target||""))?.[1]||"",cellRenderer:p=>{const key=p.data.key,m=accountMap.get(key)||{source:key,target:"",mode:"all"},select=options(accountChoices,String(m.target||""),"Destination for "+key,true);select.onchange=()=>{accountMap.set(key,{source:key,target:select.value,mode:"all"});dirty=true;};return select;}}]);return;
    }
-   const fields=sourceFieldsFor(workingFormat,scope);
-   const add=button("+ Add Mapping",()=>{const rule=categoryMapping({scope,payee:"",target:UNASSIGNED_MAPPING});rules.unshift(rule);dirty=true;draw();[...body.querySelectorAll("tbody tr")].find(r=>r._mappingRule===rule)?.querySelector("input")?.focus();});add.className="editor-primary";body.append(add,el("p","Click a column heading to sort the display without changing rule priority. MFP Payee matches the adjusted payee, not the bank reference. Existing description rules remain compatible; edit a legacy payee condition to replace it. Blank source fields match anything. More specific rules win; manual choices and payee history work as before."));
-   const wrap=el("div"),table=el("table"),head=el("thead"),hr=el("tr"),tb=el("tbody");wrap.style.cssText="overflow-x:auto;width:100%";table.className="mfp-mapping-table";table.style.cssText="min-width:"+((fields.length+1)*145+40)+"px;table-layout:fixed";
-   const applySort=sortableMappingHeaders(hr,tb,[...fields.map(([,label])=>label),"MFP Category"],categorySort);head.append(hr);table.append(head,tb);
-   for(const rule of rules){const tr=el("tr");tr._mappingRule=rule;for(const [key,label] of fields){const td=el("td"),input=el("input");input.value=mappingInputValue(rule,key);input.placeholder="Any";describeLegacyPayee(input,rule,key);input.setAttribute("aria-label",label);input.style.cssText="width:100%;box-sizing:border-box";input.oninput=()=>{updateMappingInput(rule,key,input.value);input.title="";dirty=true;};td.append(input);tr.append(td);}
-    const td=el("td");td.append(categoryAutocomplete(categoryItems,rule.target,"MFP Category",id=>{rule.target=id;dirty=true;},{placeholder:"No mapping",gridNavigation:true}));const action=el("td"),remove=button("×",()=>{rules=rules.filter(r=>r!==rule);dirty=true;draw();});remove.setAttribute("aria-label","Remove mapping");action.append(remove);tr.append(td,action);tb.append(tr);}
-   applySort();wrap.append(table);body.append(wrap);installSmallTableLayout(table,(isCSV?"csv":"qfx")+"-categories",[...fields.map(([key])=>key),"target","action"]);
+   const fields=sourceFieldsFor(workingFormat,scope),changed=()=>{dirty=true;};
+   const add=button("+ Add Mapping",()=>{rules.unshift(categoryMapping({scope,payee:"",target:UNASSIGNED_MAPPING}));dirty=true;draw();});add.className="editor-primary";body.append(add);
+   configGrid(body,(isCSV?"csv":"qfx")+"-categories",rules.map((rule,i)=>({_id:i,rule})),[...fields.map(([key,label])=>configFieldColumn(key,label,changed)),configCategoryColumn(categoryItems,changed),configRemoveColumn(rule=>{rules=rules.filter(r=>r!==rule);dirty=true;draw();})]);
+   body.append(el("small","Blank source fields match anything. Sorting does not change rule priority. More specific rules win."));
   }
   body.addEventListener("keydown",e=>{if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)||e.target.getAttribute("aria-expanded")==="true")return;const cell=e.target.closest("td"),row=cell?.parentElement;if(!cell||!row)return;const rows=[...row.parentElement.rows],i=rows.indexOf(row),j=cell.cellIndex,vertical=e.key==="ArrowUp"||e.key==="ArrowDown",delta=e.key==="ArrowUp"||e.key==="ArrowLeft"?-1:1;const next=vertical?rows[i+delta]?.cells[j]:row.cells[j+delta],control=next?.querySelector("input,button");if(control){e.preventDefault();e.stopPropagation();control.focus();}});
   function requestClose(){if(!busy&&(!dirty||confirm("Abandon unsaved import configuration changes?")))d.close();}
@@ -817,8 +782,8 @@ function render(host){
  // typed new payee is also allowed; no payee is created until import commits.
  const importTextRenderer=(fieldName,isPayee)=>p=>{
   const x=p.data;if(x.status!=="Ready")return String(x[fieldName]||"");
-  const wrap=el("div"),input=el(isPayee?"input":"textarea");wrap.className="mfp-import-category-autocomplete";wrap.append(input);if(isPayee)input.type="text";else{input.rows=1;input.wrap="off";input.style.resize="none";}input.value=String(x[fieldName]||"");input.title=input.value;input.setAttribute("aria-label",(isPayee?"MFP Payee":"Notes")+" for "+x.description);
-  input.style.cssText="width:100%;min-width:0;box-sizing:border-box;height:28px;padding:1px 5px;font-size:12px;text-overflow:ellipsis;resize:none";wrap.dataset.previewColumn=p.column.getColId();
+  const wrap=el("div"),input=el(isPayee?"input":"textarea");wrap.className="mfp-import-category-autocomplete";wrap.append(input);if(isPayee)input.type="text";else{input.rows=1;input.wrap="off";input.style.resize="none";}input.value=String(x[fieldName]||"");input.title=isPayee&&x.payeeMatch?.kind==="fuzzy"?input.value+" — fuzzy match to "+x.payeeMatch.alias+" (review before importing)":input.value;input.setAttribute("aria-label",(isPayee?"MFP Payee":"Notes")+" for "+x.description+(isPayee&&x.payeeMatch?.kind==="fuzzy"?" (fuzzy match)":""));
+  input.style.cssText="width:100%;min-width:0;box-sizing:border-box;height:28px;padding:1px 5px;font-size:12px;text-overflow:ellipsis;resize:none";wrap.dataset.previewColumn=p.column.getColId();if(isPayee&&x.payeeMatch?.kind==="fuzzy"){input.classList.add("mfp-fuzzy-payee");wrap.title=input.title;}
   let committed=input.value,dirty=false;
   const markPayee=()=>{if(!isPayee)return;const invalid=blankPayee(input.value);input.classList.toggle("mfp-blank-payee",invalid);input.setAttribute("aria-invalid",String(invalid));input.placeholder=invalid?"Required":"";};markPayee();
   const commit=()=>{
@@ -826,8 +791,8 @@ function render(host){
    const live=preview.find(r=>r.id===x.id);if(!live||live.status!=="Ready")return;
    const next=isPayee?input.value.trim():importNotes(live.description,input.value,true);
    if(next===committed){dirty=false;input.value=next;return;}
-   committed=next;dirty=false;input.value=next;input.title=next;markPayee();
-   if(isPayee){manualPayees.set(live.id,next);live.mfpPayee=next;}else{manualNotes.set(live.id,next);live.mfpNotes=next;}
+   committed=next;dirty=false;input.value=next;input.title=next;input.classList.remove("mfp-fuzzy-payee");wrap.title="";markPayee();
+   if(isPayee){manualPayees.set(live.id,next);live.mfpPayee=next;live.payeeMatch={kind:"manual"};live.originalMatchedPayee=null;}else{manualNotes.set(live.id,next);live.mfpNotes=next;}
    saveDraft();
    const rowIndex=p.api.getRowNode(String(live.id))?.rowIndex??p.node.rowIndex;
    if(isPayee)refreshTransfers({rowIndex,rowId:live.id,column:fieldName});else requestAnimationFrame(()=>{if(grid===p.api&&!disposed)grid.refreshCells({rowNodes:[p.node],columns:[fieldName],force:true});});
@@ -911,14 +876,14 @@ function render(host){
    const missing=unmatchedAccounts(raw,data);
    if(missing.length){
     status.textContent=filename+" — "+missing.length+" account"+(missing.length===1?" needs":"s need")+" mapping.";
-    const approved=await resolveAccounts(raw,data,missing,current);if(!current())return;
-    if(!approved){status.textContent="Account mapping cancelled. Draft retained; choose Reprocess to continue.";return;}
+    const resolved=await resolveAccounts(raw,data,missing,current);if(!current())return;
+    if(!resolved){status.textContent="Account mapping cancelled. Draft retained; choose Reprocess to continue.";return;}
     data=await api().readImportPreviewData();if(!current())return;if(draftKey!==draftPrefix+data.draftBudgetId)throw Error("The open budget changed. Reopen Transaction Import.");
     if(unmatchedAccounts(raw,data).length)throw Error("Account mappings changed. Select the file again.");
    }
    const results=classify(raw,data);
    if(results.some(x=>x.status==="Unmapped"))throw Error("Unresolved account mapping. Select the file again.");
-   formats=data.config.customFormats||[];accounts=data.accounts;existingPayees=payeeIndex(data.payees||[]);categories=categoryChoices(data);categoryMappings=data.config.categoryMappings||[];payeeHistory=historicalCategories(data,categories);preview=results;reviewRules=raw.some(r=>!r.sourceType)&&needsRuleReview(data.config);expectedConfig=JSON.stringify(data.config);previewBaseline=data._occ;matchTransfers=data.config.matchTransfers;
+   formats=data.config.customFormats||[];accounts=data.accounts;existingPayees=payeeIndex(data.payees||[],data.payeeGroups||[]);categories=categoryChoices(data);categoryMappings=data.config.categoryMappings||[];payeeHistory=historicalCategories(data,categories);preview=results;reviewRules=raw.some(r=>!r.sourceType)&&needsRuleReview(data.config);expectedConfig=JSON.stringify(data.config);previewBaseline=data._occ;matchTransfers=data.config.matchTransfers;
    const kept=(resume||preserveSelection)&&Array.isArray(selectionSnapshot)?new Set(selectionSnapshot):null;selected.clear();preview.filter(x=>x.status==="Ready"&&(kept?kept.has(x.id):!x.fuzzyDuplicate)).forEach(x=>selected.add(x.id));selectionSnapshot=[...selected];tabs.value=view;previewReady=true;restorePosition=!!position;saveDraft();
    status.textContent=filename+" — review and select transactions to import"+(reviewRules?" — Import blocked: edit or remove obsolete exclusion rules in Configure.":"");update();draw();
   }catch(e){if(current()){clearPreview();status.textContent=e.message;}}

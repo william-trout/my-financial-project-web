@@ -3,6 +3,7 @@
 const MONTH_KEY="mfp-integration-budget-first-month",VIEW_MONTH_KEY="mfp-integration-budget-visible-month";let visibleMonth=null,monthNavigationBusy=false,currentMonth=null,showHidden=false,collapsed=new Set(JSON.parse(localStorage.getItem("mfp-integration-budget-collapsed")||'["MasterCategory/__Hidden__"]')),api=null,serial=0,pendingMonthFocus=null,pendingHeaderMonth=null,orderTimer=null,orderPending=null,orderSaving=Promise.resolve();
 let budgetReturnView=null,copyBudgetBusy=false,activeActivityDialog=null,activityRestorer=null,pendingActivity=null;
 window.MFPSetBudgetReturnView=view=>{budgetReturnView=view||null;};
+window.MFPSetBudgetDashboardMonth=month=>{if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return;budgetReturnView=null;currentMonth=visibleMonth=month;localStorage.setItem(MONTH_KEY,month);localStorage.setItem(VIEW_MONTH_KEY,month);};
 window.MFPCloseBudgetActivityDialog=()=>{if(activeActivityDialog?.open){activeActivityDialog.dataset.navigationClose="true";activeActivityDialog.close();}};
 window.MFPRestoreBudgetActivity=async view=>{if(!view)return;pendingActivity=view;if(activityRestorer&&document.querySelector("#accountContent .budget-screen-grid")&&api&&!api.isDestroyed?.()){const saved=pendingActivity;pendingActivity=null;await activityRestorer(saved);}};
 function resolveBudgetReturn(rows,saved,hasColumn){
@@ -374,9 +375,10 @@ const overspendingDialog=(p,month)=>{
      return;
     }
     const f=api?.getFocusedCell(),data=f&&api.getDisplayedRowAtIndex(f.rowIndex)?.data;
-    if((e.code==="NumpadAdd"||e.code==="NumpadSubtract")&&f?.column.getColId()==="category"&&data?.group){
+    const keypad=window.MFPTreeKey(e);
+    if(keypad!==null&&data?.group){
      e.preventDefault();e.stopImmediatePropagation();
-     const id=String(data.group.id),expand=operator==="+";
+     const id=String(data.group.id),expand=keypad;
      if(!e.repeat&&collapsed.has(id)===expand){
       const groupRow=rows.findIndex(r=>r.id==="group:"+id);
       pendingMonthFocus={id:"group:"+id,index:groupRow>=0?groupRow:f.rowIndex,col:"category",restoreDOMFocus:true};

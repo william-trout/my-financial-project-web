@@ -1,4 +1,4 @@
-import {verifyBudgetImage,verifyLinks} from "./snapshot-integrity.js?v=20261204-296";
+import {verifyBudgetImage,verifyLinks} from "./snapshot-integrity.js?v=20261208-402";
 /* No connection to the live database, and no OPFS access. This worker owns
    an immutable exported image only until its external write completes. */
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
@@ -21,7 +21,7 @@ async function prepare(bytes,revision,id){
   db.checkRc(sqlite.capi.sqlite3_deserialize(db.pointer,"main",ptr,bytes.byteLength,bytes.byteLength,sqlite.capi.SQLITE_DESERIALIZE_READONLY));
   db.exec("PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;");
   const value=(sql,bind=[])=>db.exec({sql,...(bind.length?{bind}:{}),rowMode:"array",returnValue:"resultRows"})[0]?.[0];
-  if(Number(value("PRAGMA user_version"))!==6||value("SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1")!==revision||value("SELECT value FROM mfp_s6_settings WHERE key=?",["local-checkout-session"])!==id)throw Error("Snapshot identity/revision mismatch; external file untouched.");
+  if(Number(value("PRAGMA user_version"))!==7||value("SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1")!==revision||value("SELECT value FROM mfp_s6_settings WHERE key=?",["local-checkout-session"])!==id)throw Error("Snapshot identity/revision mismatch; external file untouched.");
   progress("Verify immutable snapshot (database remains available)");
   const v=verifyBudgetImage(db,revision,progress),links=verifyLinks(db);
   if([...Object.values(v.checks),...Object.values(links)].some(n=>n!==0))throw Error("Snapshot integrity check failed; external file untouched.");

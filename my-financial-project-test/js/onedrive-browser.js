@@ -2,7 +2,7 @@
 (function(){
 "use strict";
 const GRAPH="https://graph.microsoft.com/v1.0",AUTH="https://login.microsoftonline.com/consumers/oauth2/v2.0",SCOPE="https://graph.microsoft.com/Files.Read";
-const CLIENT="mfp-onedrive-client-id",LAST="mfp-onedrive-test-last-folder",PENDING="mfp-onedrive-test-pkce";
+const CLIENT="mfp-onedrive-client-id",LAST="mfp-scheduled-test-v447-onedrive-last-folder",PENDING="mfp-scheduled-test-v447-onedrive-pkce";
 const redirect=location.origin+location.pathname;
 let token="",expires=0,authError="",returned=false,writeAuthorized=false,returnPurpose="import",resumePurpose="";
 const SESSION=PENDING+"-session";
@@ -30,7 +30,7 @@ async function finishSignIn(){
  if(!pending)return;
  sessionStorage.removeItem(PENDING);
  // Remove the code before loading other app components or external requests.
- history.replaceState({screen:"Settings"},"",redirect+"?v=20261207-396-test#Settings");
+ history.replaceState({screen:"Settings"},"",redirect+"?v=20261209-411#Settings");
  returned=true;returnPurpose=pending.purpose||"import";
  try{
   if(p.get("state")!==pending.state||pending.redirect!==redirect||Date.now()-pending.created>900000)throw Error("Microsoft sign-in response expired or did not match the request. Try again.");
@@ -205,7 +205,7 @@ async function readFile(f,signal){
 }
 
 // Opt-in, device-local restart cache. No tokens or signed links are stored.
-const CACHE="mfp-onedrive-test-download-checkpoint-v1",MAX_CACHE=128*1024*1024;
+const CACHE="mfp-onedrive-download-checkpoint-v1",MAX_CACHE=128*1024*1024;
 function openCache(){
  return new Promise((resolve,reject)=>{const q=indexedDB.open(CACHE,1);q.onupgradeneeded=()=>q.result.createObjectStore("files");q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);q.onblocked=()=>reject(Error("Checkpoint database is busy."));});
 }
