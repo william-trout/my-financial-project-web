@@ -28,7 +28,7 @@ function buildModel(categories,maps,count){
  const result=[...groups.values()].map(g=>{g.children=[...g.children.values()].map(finish).filter(r=>r.months!=null);for(const r of g.children){add(g,r);add(total,r);}return finish(g);}).filter(g=>g.children.length);return {groups:result,total:finish(total)};
 }
 function coverageColor(n){return n<3?"#b91c1c":n<6?"#946200":"#16703c";}
-function rankedChartRows(model,collapsed,all=false){const ranked=model.groups.flatMap(g=>[g,...(all||!collapsed.has(g.id)?g.children.map(r=>({...r,name:g.name+" · "+r.name})):[])]);if(model.total.months!=null)ranked.push(model.total);return ranked.sort((a,b)=>b.months-a.months);}
+function rankedChartRows(model){const ranked=model.groups.flatMap(g=>[g,...g.children.map(r=>({...r,name:g.name+" · "+r.name}))]);if(model.total.months!=null)ranked.push(model.total);return ranked.sort((a,b)=>b.months-a.months);}
 function coverageLegend(){
  const legend=el("small",null,"display:flex;gap:4px 12px;flex-wrap:wrap;flex:none");
  for(const [label,color] of [["< 3","#b91c1c"],["3–5","#946200"],["6+","#16703c"]]){
@@ -38,23 +38,22 @@ function coverageLegend(){
  return legend;
 }
 function chartScale(rows){const values=rows.map(r=>r.months).filter(Number.isFinite),min=Math.min(0,...values),max=Math.max(6,...values);return {min,max,position:n=>(n-min)/(max-min)*100};}
-function chartView(rows,scaleRows,collapsed,onToggle=null){
+function chartView(rows,scaleRows){
  const chart=el("div",null,"min-width:0;width:100%;font-size:12px;box-sizing:border-box");
- const {min,max,position}=chartScale(scaleRows),zero=position(0),columns="minmax(96px, min(40%, 240px)) minmax(70px,1fr) 54px";
+ const {min,max,position}=chartScale(scaleRows),zero=position(0),valueWidth=Math.max(64,...rows.map(r=>monthsText(r.months).length*8+12)),columns="minmax(0, min(36%, 210px)) minmax(0,1fr) "+valueWidth+"px";
  const axis=el("div",null,"display:grid;grid-template-columns:"+columns+";gap:5px;align-items:center;margin-bottom:3px;font-weight:600"),ticks=el("div",null,"position:relative;height:20px;color:#526575;font-size:10px;font-weight:400");
  ticks.append(el("span",monthsText(min),"position:absolute;left:0;top:0"),el("span",monthsText(max),"position:absolute;right:0;top:0"));if(zero>12&&zero<88)ticks.append(el("span","0","position:absolute;left:"+zero+"%;transform:translateX(-50%);top:0"));
  axis.append(el("span","Category"),ticks,el("span","Months","text-align:right"));chart.append(axis);
  for(const r of rows){
   if(!Number.isFinite(r.months))continue;
   const line=el("div",null,"display:grid;grid-template-columns:"+columns+";gap:5px;align-items:center;min-height:26px;border-bottom:1px solid #e4ebf0;break-inside:avoid;"+(r.kind!=="category"?"background:#edf2f7;":""));
-  const group=r.kind==="group",label=group&&onToggle?button((collapsed.has(r.id)?"▸ ":"▾ ")+r.name,()=>onToggle(r)):el("span",r.name);
-  label.style.cssText="font:inherit;text-align:left;min-width:0;overflow-wrap:anywhere;padding:2px 0;color:#173852;"+(r.kind!=="category"?"font-weight:600;":"")+(group&&onToggle?"background:none;border:0;box-shadow:none;cursor:pointer;":"");
-  if(group&&onToggle){label.dataset.reserveGroup=r.id;label.setAttribute("aria-expanded",String(!collapsed.has(r.id)));}
+  const label=el("span",r.name);
+  label.style.cssText="font:inherit;text-align:left;min-width:0;overflow-wrap:anywhere;padding:2px 0;color:#173852;"+(r.kind!=="category"?"font-weight:700;":"");
   const plot=el("div",null,"position:relative;height:20px;min-width:0;background:#f4f6f8;overflow:hidden"),end=position(r.months),color=coverageColor(r.months);
   plot.setAttribute("role","img");plot.setAttribute("aria-label",r.name+": "+monthsText(r.months)+" months; monthly average $"+money(r.average)+"; reserve $"+money(r.reserve));plot.title=plot.getAttribute("aria-label");
   for(const t of [0,3,6]){const guide=el("span",null,"position:absolute;left:"+position(t)+"%;top:0;bottom:0;border-left:1px "+(t===0?"solid #64748b":"dashed #aab8c5")+";pointer-events:none");plot.append(guide);}
   const bar=el("span",null,"position:absolute;left:"+Math.min(zero,end)+"%;width:"+Math.abs(end-zero)+"%;"+(r.months===0?"min-width:2px;":"")+"top:3px;height:14px;background:"+color+";border-radius:2px;"+(r.months>6?"box-shadow:inset 0 0 0 1px #075b28;":""));plot.append(bar);
-  const value=el("span",monthsText(r.months),"text-align:right;font-variant-numeric:tabular-nums;color:"+color+";font-weight:"+(r.months>6?"700":"400"));line.append(label,plot,value);chart.append(line);
+  const value=el("span",monthsText(r.months),"text-align:right;white-space:nowrap;min-width:0;padding-right:4px;font-variant-numeric:tabular-nums;color:"+color+";font-weight:"+(r.months>6?"700":"400"));line.append(label,plot,value);chart.append(line);
  }
  return chart;
 }
@@ -73,11 +72,11 @@ function render(host){
  select.title="Complete months immediately before the reserve month";select.onchange=()=>{count=Number(select.value);save();void load();};monthSelect.onchange=()=>{reserveMonth=monthSelect.value;save();void load();};
  const expand=button("Expand all",()=>{collapsed.clear();refresh();}),collapse=button("Collapse all",()=>{if(model)collapsed=new Set(model.groups.map(g=>g.id));refresh();}),print=button("Print",()=>printReport());
  reportIcon(expand,"Expand all","m7 9 5-5 5 5M7 15l5 5 5-5");reportIcon(collapse,"Collapse all","m7 4 5 5 5-5M7 20l5-5 5 5");reportIcon(print,"Print report","M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6zM18 12h.01");const viewGrid=button("",()=>switchView("grid")),viewChart=button("",()=>switchView("chart"));reportIcon(viewGrid,"Grid","M3 4h18v16H3zM3 9h18M3 14h18M10 9v11M16 9v11");reportIcon(viewChart,"Chart","M3 3v18h18M7 17v-5M12 17V7M17 17V4");toolbar.append(el("span","Reserve:"),monthSelect,el("span","History:"),select,expand,collapse,print,viewGrid,viewChart);print.disabled=true;
- function controls(){for(const [b,on] of [[viewGrid,viewMode==="grid"],[viewChart,viewMode==="chart"]]){b.setAttribute("aria-pressed",String(on));b.style.backgroundColor=on?"#dce9f4":"#e4e7eb";b.style.color=on?"#173a59":"#68727c";}grid.hidden=viewMode!=="grid";grid.style.display=grid.hidden?"none":"";chartHost.hidden=viewMode!=="chart";chartHost.style.display=chartHost.hidden?"none":"";}
+ function controls(){for(const [b,on] of [[viewGrid,viewMode==="grid"],[viewChart,viewMode==="chart"]]){b.setAttribute("aria-pressed",String(on));b.style.backgroundColor=on?"#dce9f4":"#e4e7eb";b.style.color=on?"#173a59":"#68727c";}expand.hidden=collapse.hidden=viewMode==="chart";expand.style.display=collapse.style.display=viewMode==="chart"?"none":"inline-flex";grid.hidden=viewMode!=="grid";grid.style.display=grid.hidden?"none":"";chartHost.hidden=viewMode!=="chart";chartHost.style.display=chartHost.hidden?"none":"";}
  function switchView(mode){if(mode===viewMode)return;viewMode=mode;controls();save();if(model)draw();}
  const legend=coverageLegend();footer.append(legend,summary);
  const rows=(all=false)=>model?model.groups.flatMap(g=>[g,...(all||!collapsed.has(g.id)?g.children:[])]):[];
- function refresh(id){if(!model)return;if(viewMode==="chart"){renderChart(id);save();return;}if(!api)return;api.setGridOption("rowData",rows());api.refreshCells({force:true});save();if(id){const n=api.getRowNode(id);if(n?.rowIndex!=null){api.ensureIndexVisible(n.rowIndex);api.setFocusedCell(n.rowIndex,"name");}}}
+ function refresh(id){if(!model)return;if(viewMode==="chart")return;if(!api)return;api.setGridOption("rowData",rows());api.refreshCells({force:true});save();if(id){const n=api.getRowNode(id);if(n?.rowIndex!=null){api.ensureIndexVisible(n.rowIndex);api.setFocusedCell(n.rowIndex,"name");}}}
  function toggle(row){if(row?.kind!=="group")return;collapsed.has(row.id)?collapsed.delete(row.id):collapsed.add(row.id);refresh(row.id);}
  const fmtColor=p=>p.value==null?"#68727c":coverageColor(p.value);
  const num=(field,header,width,format)=>({field,headerName:header,width,minWidth:65,valueFormatter:p=>format(p.value),cellStyle:p=>({textAlign:"right",fontVariantNumeric:"tabular-nums",color:field==="months"?fmtColor(p):p.value<0?"#b91c1c":undefined,fontWeight:field==="months"?(p.value>6?"700":"400"):p.data?.kind!=="category"?"600":undefined})});
@@ -89,8 +88,8 @@ function render(host){
   api=window.MFPGridResize.createGrid(grid,{theme:"legacy",rowData:rows(),pinnedBottomRowData:model.total.months==null?[]:[model.total],columnDefs:defs,getRowId:p=>p.data.id,rowHeight:27,headerHeight:28,animateRows:false,defaultColDef:{resizable:true,sortable:false,suppressMovable:true},getRowStyle:p=>p.data?.kind!=="category"?{fontWeight:"600",backgroundColor:"#dce8f2"}:p.node.rowIndex%2?{backgroundColor:"#eff4f8"}:undefined,onCellClicked:p=>{if(p.column.getColId()==="name")toggle(p.data);},onCellKeyDown:p=>{if(p.event.key==="Enter"&&!p.event.repeat&&p.column.getColId()==="name"){p.event.preventDefault();toggle(p.data);}},onColumnResized:p=>{if(p.finished)persist();}});
   try{const saved=JSON.parse(localStorage.getItem("mfp-budget-reserve-columns")||"null");if(Array.isArray(saved))api.applyColumnState({state:saved.filter(c=>api.getColumn(c.colId)&&Number.isFinite(c.width)&&c.width>0),applyOrder:false});}catch{}ready=true;resize();
  }
- function chartRows(all=false){return rankedChartRows(model,collapsed,all);}
- function renderChart(id){const top=chartHost.scrollTop;chartHost.replaceChildren(chartView(chartRows(),chartRows(true),collapsed,toggle));chartHost.scrollTop=top;if(id){const b=[...chartHost.querySelectorAll("[data-reserve-group]")].find(x=>x.dataset.reserveGroup===id);b?.focus({preventScroll:true});}resize();}
+ function chartRows(){return rankedChartRows(model);}
+ function renderChart(){const top=chartHost.scrollTop,ranked=chartRows();chartHost.replaceChildren(chartView(ranked,ranked));chartHost.scrollTop=top;resize();}
  function draw(){controls();if(viewMode==="chart"){if(api){api.destroy();api=null;}renderChart();}else{chartHost.replaceChildren();createGrid();}}
  async function load(){
   const ticket=++serial,n=count;status.hidden=false;status.textContent="Calculating budget reserves…";print.disabled=monthSelect.disabled=select.disabled=expand.disabled=collapse.disabled=viewGrid.disabled=viewChart.disabled=true;if(api){api.destroy();api=null;}chartHost.replaceChildren();summary.textContent="";model=null;
@@ -121,7 +120,7 @@ function render(host){
   const p=el("section"),style=el("style");p.id="mfp-report-print";style.id="mfp-report-print-style";
   style.textContent="#mfp-report-print{display:none!important}@media print{@page{margin:10mm}html,body:has(>#mfp-report-print){display:block!important;height:auto!important;max-height:none!important;overflow:visible!important;margin:0!important;background:white!important}body:has(>#mfp-report-print)>:not(#mfp-report-print){display:none!important}body>#mfp-report-print{display:block!important;color:#172b3c;font:12px Arial;print-color-adjust:exact;-webkit-print-color-adjust:exact}#mfp-report-print table{width:100%;border-collapse:collapse}#mfp-report-print th,#mfp-report-print td{padding:4px 6px;border-bottom:1px solid #bbb;text-align:right}#mfp-report-print th:first-child,#mfp-report-print td:first-child{text-align:left}#mfp-report-print thead{display:table-header-group}#mfp-report-print tr{break-inside:avoid}}";
   p.append(el("h1","My Financial Project — Budget Reserve"));const table=el("table"),head=el("thead"),tr=el("tr"),body=el("tbody");for(const label of ["Category","Monthly Avg.","Reserve","Months"])tr.append(el("th",label));head.append(tr);table.append(head,body);
-  for(const r of [...rows(true),...(model.total.months==null?[]:[model.total])]){const line=el("tr",null,r.kind!=="category"?"font-weight:bold":"");for(const [i,v] of [r.name,money(r.average),money(r.reserve),monthsText(r.months)].entries()){const td=el("td",v);if(!i&&r.kind==="category")td.style.paddingLeft="18px";line.append(td);}body.append(line);}p.append(viewMode==="chart"?chartView(chartRows(true),chartRows(true),new Set()):table,coverageLegend(),el("p",summary.textContent,"white-space:pre-line"),el("p","Net spending includes refunds. Months with no spending count as zero. Current non-deleted categories with positive net spending (including hidden categories) are included; income, internal and N/A categories are excluded. Group and total coverage use combined reserve divided by combined monthly spending of displayed categories."));document.head.append(style);document.body.append(p);const clean=()=>{p.remove();style.remove();};window.addEventListener("afterprint",clean,{once:true});try{window.print();}catch(e){window.removeEventListener("afterprint",clean);clean();alert("Print failed: "+e.message);}
+  for(const r of [...rows(true),...(model.total.months==null?[]:[model.total])]){const line=el("tr",null,r.kind!=="category"?"font-weight:bold":"");for(const [i,v] of [r.name,money(r.average),money(r.reserve),monthsText(r.months)].entries()){const td=el("td",v);if(!i&&r.kind==="category")td.style.paddingLeft="18px";line.append(td);}body.append(line);}p.append(viewMode==="chart"?chartView(chartRows(),chartRows()):table,coverageLegend(),el("p",summary.textContent,"white-space:pre-line"),el("p","Net spending includes refunds. Months with no spending count as zero. Current non-deleted categories with positive net spending (including hidden categories) are included; income, internal and N/A categories are excluded. Group and total coverage use combined reserve divided by combined monthly spending of displayed categories."));document.head.append(style);document.body.append(p);const clean=()=>{p.remove();style.remove();};window.addEventListener("afterprint",clean,{once:true});try{window.print();}catch(e){window.removeEventListener("afterprint",clean);clean();alert("Print failed: "+e.message);}
  }
  const observer=new MutationObserver(()=>{if(!root.isConnected){observer.disconnect();window.removeEventListener("resize",resize);api?.destroy();api=null;}});observer.observe(document.body,{childList:true,subtree:true});window.addEventListener("resize",resize);controls();void load();
 }
