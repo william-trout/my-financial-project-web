@@ -27,22 +27,23 @@ function render(host,openAllTransactions){
   const d=el("dialog",null,"width:min(92vw,420px);max-height:85dvh;box-sizing:border-box;border:1px solid #aab8c5;border-radius:12px;padding:18px;background:white;color:#173852;box-shadow:0 8px 28px #0003");
   d.className="mfp-schedule-confirm";d.setAttribute("aria-label","Reschedule Scheduled Transaction");
   const title=el("h3","Reschedule Scheduled Transaction","margin:0 0 12px"),description=el("p","Change the date of this occurrence. The recurring schedule remains unchanged.","margin:0 0 14px;line-height:1.4"),label=el("label","New date"),input=el("input"),actions=el("div");input.type="date";input.required=true;input.value=r.txn_date;label.append(input);actions.className="editor-actions";
-  const previous=document.activeElement;let selectedDate=null;
-  const cancel=btn("Cancel",()=>d.close()),save=btn("Save",()=>{if(!core.validDate(input.value)){input.reportValidity();input.focus();return;}selectedDate=input.value;d.close();});cancel.className="editor-secondary";save.className="editor-primary";save.dataset.primaryAction="true";actions.append(cancel,save);d.append(title,description,label,actions);
+  const previous=document.activeElement;let submitted=false;
+  const cancel=btn("Cancel",()=>d.close()),save=btn("Save",async()=>{if(submitted||busy||!d.open||!current())return;if(!core.validDate(input.value)){input.reportValidity();input.focus();return;}const selectedDate=input.value;submitted=true;save.disabled=cancel.disabled=input.disabled=true;save.textContent="Saving…";try{await change("reschedule",r,{date:selectedDate});}finally{if(d.open)d.close();}});cancel.className="editor-secondary";save.className="editor-primary";save.dataset.primaryAction="true";actions.append(cancel,save);d.append(title,description,label,actions);
   d.addEventListener("keydown",e=>{if(e.defaultPrevented||e.isComposing||e.altKey)return;if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();e.stopPropagation();if(!e.repeat)save.click();return;}if(e.ctrlKey||e.metaKey||e.shiftKey)return;if(e.key==="Enter"&&e.target===input){e.preventDefault();e.stopPropagation();if(!e.repeat)try{if(typeof input.showPicker==="function")input.showPicker();else input.click();}catch{input.click();}return;}if(!["ArrowUp","ArrowDown"].includes(e.key))return;const items=[input,cancel,save],i=items.indexOf(document.activeElement);if(i<0)return;e.preventDefault();e.stopPropagation();items[(i+(e.key==="ArrowUp"?-1:1)+items.length)%items.length].focus();});
-  d.addEventListener("cancel",e=>{e.preventDefault();d.close();});d.addEventListener("close",()=>{d.remove();if(previous?.isConnected)previous.focus({preventScroll:true});if(selectedDate&&current())void change("reschedule",r,{date:selectedDate});},{once:true});document.body.append(d);d.showModal();input.focus();
+  d.addEventListener("cancel",e=>{e.preventDefault();if(!submitted)d.close();});d.addEventListener("close",()=>{d.remove();if(previous?.isConnected)previous.focus({preventScroll:true});},{once:true});document.body.append(d);d.showModal();input.focus();
  }
  const create=btn("",()=>editSchedule(null,null,refresh)),mem=btn("Memorize Existing Transaction",()=>{rememberView();openAllTransactions?.();});toolbar.className="mfp-schedule-toolbar";toolbar.style.flexWrap="nowrap";mem.className="mfp-memorize-primary";create.className="mfp-schedule-add";create.title="New Scheduled Transaction";create.setAttribute("aria-label",create.title);create.innerHTML='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';toolbar.append(mem,create);
  const remove=r=>{if(r&&confirm("Delete this scheduled transaction? Actual transactions remain unchanged."))change("delete",r);};
  const skip=r=>{
   if(!r||r.paused||busy)return;
   const d=el("dialog",null,"width:min(92vw,420px);max-height:85dvh;box-sizing:border-box;border:1px solid #aab8c5;border-radius:12px;padding:18px;background:white;color:#173852;box-shadow:0 8px 28px #0003");
-  d.setAttribute("aria-label","Skip Scheduled Transaction");
-  const title=el("h3","Skip Scheduled Transaction","margin:0 0 12px"),description=el("p","Skip the occurrence due "+r.txn_date+"? No transaction will be created. The schedule will advance to its next occurrence (or complete if this is the final one).","margin:0 0 18px;line-height:1.4"),actions=el("div");actions.className="editor-actions";
-  const previous=document.activeElement;let accepted=false;
-  const cancel=btn("Cancel",()=>d.close()),save=btn("Save",()=>{accepted=true;d.close();});cancel.className="editor-secondary";save.className="editor-primary";save.dataset.primaryAction="true";actions.append(cancel,save);d.append(title,description,actions);
-  d.addEventListener("cancel",e=>{e.preventDefault();d.close();});
-  d.addEventListener("close",()=>{d.remove();if(previous?.isConnected)previous.focus({preventScroll:true});if(accepted&&current())void change("skip",r);},{once:true});
+  d.className="mfp-schedule-confirm";d.setAttribute("aria-label","Skip Scheduled Transaction");
+  let next=core.nextDate(r.regular_date||r.txn_date,r);while(next&&next<=r.txn_date)next=core.nextDate(next,r);if(r.remaining===1||r.end_date&&next>r.end_date)next=null;
+  const title=el("h3","Skip Scheduled Transaction","margin:0 0 12px"),description=el("p","Skip the occurrence due "+r.txn_date+"? No transaction will be created. "+(next?"Next scheduled date: "+next+".":"This will complete the schedule."),"margin:0 0 18px;line-height:1.4"),actions=el("div");actions.className="editor-actions";
+  const previous=document.activeElement;let submitted=false;
+  const cancel=btn("Cancel",()=>d.close()),save=btn("Save",async()=>{if(submitted||busy||!d.open||!current())return;submitted=true;save.disabled=cancel.disabled=true;save.textContent="Saving…";try{await change("skip",r);}finally{if(d.open)d.close();}});cancel.className="editor-secondary";save.className="editor-primary";save.dataset.primaryAction="true";actions.append(cancel,save);d.append(title,description,actions);
+  d.addEventListener("cancel",e=>{e.preventDefault();if(!submitted)d.close();});
+  d.addEventListener("close",()=>{d.remove();if(previous?.isConnected)previous.focus({preventScroll:true});},{once:true});
   document.body.append(d);d.showModal();cancel.focus();
  };
  const handlers={edit,enter:post,skip,reschedule,delete:remove};

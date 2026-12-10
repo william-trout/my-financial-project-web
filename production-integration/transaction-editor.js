@@ -296,7 +296,7 @@ function updateDirection(reset=false){const type=accounts.find(a=>a.name===accou
  function onKey(e){if(e.defaultPrevented||e.isComposing)return;if(e.key==="Escape"){e.preventDefault();e.stopPropagation();if(!save.disabled){close();onCancel?.();}}else if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();e.stopPropagation();if(!save.disabled&&!e.repeat)form.requestSubmit(save);}else if(e.key==="Tab"){const items=[...dialog.querySelectorAll("input,select,textarea,button,[tabindex]")].filter(el=>!el.disabled&&el.tabIndex>=0&&el.getClientRects().length&&!el.closest("[hidden]"));const first=items[0],last=items.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}else if(e.key==="Enter"&&e.target.matches("input:not([type=checkbox])")&&!e.ctrlKey&&!e.metaKey){e.preventDefault();if(e.target.type==="date"&&!e.repeat){e.stopPropagation();try{if(typeof e.target.showPicker==="function")e.target.showPicker();else e.target.click();}catch{e.target.click();}}}}
  cancel.onclick=()=>{close();onCancel?.();};
  form.onsubmit=async e=>{
-   e.preventDefault();if(save.disabled)return;error.textContent="";
+   e.preventDefault();if(finished||save.disabled)return;error.textContent="";
    const magnitude=Math.round(Number(amount.value)*100);const cents=(direction.value==="out"?-1:1)*magnitude;
    if(!Number.isFinite(cents)||!amount.value||Number(amount.value)<0){error.textContent="Enter a valid amount.";return;}
    const next={id:transaction?.id||"demo-new-"+Date.now()+"-"+Math.random().toString(36).slice(2),account:account.value,date:date.value,notes:notesInput.value,payee:payee.value.trim(),category:category.value.trim(),amount:cents/100,cleared:cleared.checked};
@@ -323,7 +323,7 @@ function updateDirection(reset=false){const type=accounts.find(a=>a.name===accou
      
    }
    if(pendingPayeeGroup){if(next.type==="transfer"){error.textContent="Payee grouping is not available for transfer transactions.";return;}next.payeeGroup={groupId:pendingPayeeGroup.groupId??null,create:!!pendingPayeeGroup.create,name:pendingPayeeGroup.name??"",payee:pendingPayeeGroup.payee};}
-   save.disabled=cancel.disabled=true;try{if(scheduleFields)next.scheduleRule=scheduleFields();await onSave(next,transaction);if(!scheduledSettings)window.TransactionLookups.addPayee(next.payee);close("saved");}catch(e){if(e.code==="MFP_OCC"&&onConflict){alert(e.message);close("conflict");await onConflict();}else error.textContent=e.message;}finally{save.disabled=cancel.disabled=false;}
+   save.disabled=cancel.disabled=true;try{if(scheduleFields)next.scheduleRule=scheduleFields();await onSave(next,transaction);if(!scheduledSettings)window.TransactionLookups.addPayee(next.payee);close("saved");}catch(e){if(e.code==="MFP_OCC"&&onConflict){alert(e.message);close("conflict");await onConflict();}else error.textContent=e.message;}finally{if(!finished)save.disabled=cancel.disabled=false;}
  };
  overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay,()=>{overlay.removeEventListener("keydown",onKey);overlay.removeEventListener("keydown",bulkEscape,true);restoreFocus();onCancel?.();finish("cancelled");});overlay.addEventListener("keydown",onKey);if(bulkEdit)overlay.addEventListener("keydown",bulkEscape,true);
   // Existing payees are already entered; move directly to the category.
