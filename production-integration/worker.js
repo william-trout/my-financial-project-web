@@ -1226,7 +1226,7 @@ async function loadBudgetMonth(month){
 async function loadBudgetSummary(months){
  const bytes=revision;if(!bytes)return new Map();
  const db=await getBlockReader();
- try{const st=db.prepare("SELECT month,carryover,immediate,deferred_released,budgeted,previous_overspending,available FROM mfp_monthly_summary WHERE month IN ("+months.map(()=>"?").join(",")+")");try{st.bind(months.map(m=>m+"-01"));const out=new Map();while(st.step()){const x=st.getAsObject();out.set(String(x.month).slice(0,7),x);}return out;}finally{st.free();}}finally{db.close();}
+ try{const all=months==null;if(!all&&(!Array.isArray(months)||!months.length))return new Map();const st=db.prepare("SELECT month,carryover,immediate,deferred_released,budgeted,previous_overspending,available FROM mfp_monthly_summary"+(all?" ORDER BY month":" WHERE month IN ("+months.map(()=>"?").join(",")+")"));try{if(!all)st.bind(months.map(m=>m+"-01"));const out=new Map();while(st.step()){const x=st.getAsObject();out.set(String(x.month).slice(0,7),x);}return out;}finally{st.free();}}finally{db.close();}
 }
 async function loadBudgetActivityTransactions(month,categoryIds=null,income=false){
  if(!/^\d{4}-\d{2}$/.test(month))throw Error("Invalid budget month");

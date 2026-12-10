@@ -1,4 +1,4 @@
-/* Budget Reserve: current envelope balances divided by actual net spending. Read-only. */
+/* Budget Reserve: selected month-end envelope balances divided by preceding actual net spending. Read-only. */
 (function(){
 "use strict";
 const db=()=>window.MFPInstalledDatabase;
@@ -12,7 +12,7 @@ function reportIcon(b,label,path){
 const money=n=>(Number(n)/100).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
 const monthsText=n=>n==null?"N/A":n.toLocaleString("en-US",{minimumFractionDigits:1,maximumFractionDigits:1});
 const currentMonth=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");};
-const shift=(m,n)=>{const [y,mo]=m.split("-").map(Number);return new Date(Date.UTC(y,mo-1+n,1)).toISOString().slice(0,7);};
+function spendingRange(month,count){const [y,m]=month.split("-").map(Number);return Array.from({length:count+1},(_,i)=>new Date(Date.UTC(y,m-1+i-count,1)).toISOString().slice(0,7));}
 function buildModel(categories,maps,count){
  const groups=new Map(),total={id:"total",name:"Total",kind:"total",spending:0,reserve:0};
  const add=(a,b)=>{a.spending+=b.spending;a.reserve+=b.reserve;};
@@ -65,13 +65,14 @@ function menu(host,open){
 }
 function render(host){
  const root=el("section",null,"display:flex;flex-direction:column;min-width:0;gap:4px"),toolbar=el("div",null,"display:flex;align-items:center;gap:5px;flex-wrap:wrap"),summary=el("small",null,"white-space:pre-line"),status=el("div","Calculating budget reserves…","font-size:13px"),grid=el("div",null,"width:100%;min-height:140px"),chartHost=el("div",null,"width:100%;min-height:140px;overflow:auto"),footer=el("div",null,"display:flex;flex-direction:column;gap:3px;flex:none");root.className="mfp-budget-reserve";grid.className="ag-theme-quartz mfp-report-grid";status.setAttribute("role","status");root.append(toolbar,status,grid,chartHost,footer);host.append(root);
- let count=12,model=null,api=null,serial=0,range=[],collapsed=new Set(),ready=false,viewMode="grid";
- try{const saved=JSON.parse(localStorage.getItem("mfp-budget-reserve-view")||"{}");if([3,6,12,24,36].includes(saved.count))count=saved.count;if(Array.isArray(saved.collapsed))collapsed=new Set(saved.collapsed);if(saved.viewMode==="chart")viewMode="chart";}catch{}
+ let count=12,model=null,api=null,serial=0,range=[],collapsed=new Set(),ready=false,viewMode="grid",reserveMonth="current",availableMonths=null;
+ try{const saved=JSON.parse(localStorage.getItem("mfp-budget-reserve-view")||"{}");if([3,6,12,24,36].includes(saved.count))count=saved.count;if(Array.isArray(saved.collapsed))collapsed=new Set(saved.collapsed);if(saved.viewMode==="chart")viewMode="chart";if(typeof saved.reserveMonth==="string"&&/^\d{4}-(0[1-9]|1[0-2])$/.test(saved.reserveMonth))reserveMonth=saved.reserveMonth;}catch{}
+ const monthSelect=el("select");monthSelect.setAttribute("aria-label","Reserve ending month");monthSelect.title="Select the month whose ending envelope balances are used";monthSelect.append(el("option","Loading months…"));monthSelect.disabled=true;
  const select=el("select");select.setAttribute("aria-label","Spending history");for(const n of [3,6,12,24,36]){const o=el("option",n+" months");o.value=n;select.append(o);}select.value=count;
- const save=()=>{try{localStorage.setItem("mfp-budget-reserve-view",JSON.stringify({count,collapsed:[...collapsed],viewMode}));}catch{}};
- select.onchange=()=>{count=Number(select.value);save();void load();};
+ const save=()=>{try{localStorage.setItem("mfp-budget-reserve-view",JSON.stringify({count,collapsed:[...collapsed],viewMode,reserveMonth}));}catch{}};
+ select.title="Complete months immediately before the reserve month";select.onchange=()=>{count=Number(select.value);save();void load();};monthSelect.onchange=()=>{reserveMonth=monthSelect.value;save();void load();};
  const expand=button("Expand all",()=>{collapsed.clear();refresh();}),collapse=button("Collapse all",()=>{if(model)collapsed=new Set(model.groups.map(g=>g.id));refresh();}),print=button("Print",()=>printReport());
- reportIcon(expand,"Expand all","m7 9 5-5 5 5M7 15l5 5 5-5");reportIcon(collapse,"Collapse all","m7 4 5 5 5-5M7 20l5-5 5 5");reportIcon(print,"Print report","M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6zM18 12h.01");const viewGrid=button("",()=>switchView("grid")),viewChart=button("",()=>switchView("chart"));reportIcon(viewGrid,"Grid","M3 4h18v16H3zM3 9h18M3 14h18M10 9v11M16 9v11");reportIcon(viewChart,"Chart","M3 3v18h18M7 17v-5M12 17V7M17 17V4");toolbar.append(el("span","History:"),select,expand,collapse,print,viewGrid,viewChart);print.disabled=true;
+ reportIcon(expand,"Expand all","m7 9 5-5 5 5M7 15l5 5 5-5");reportIcon(collapse,"Collapse all","m7 4 5 5 5-5M7 20l5-5 5 5");reportIcon(print,"Print report","M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6zM18 12h.01");const viewGrid=button("",()=>switchView("grid")),viewChart=button("",()=>switchView("chart"));reportIcon(viewGrid,"Grid","M3 4h18v16H3zM3 9h18M3 14h18M10 9v11M16 9v11");reportIcon(viewChart,"Chart","M3 3v18h18M7 17v-5M12 17V7M17 17V4");toolbar.append(el("span","Reserve:"),monthSelect,el("span","History:"),select,expand,collapse,print,viewGrid,viewChart);print.disabled=true;
  function controls(){for(const [b,on] of [[viewGrid,viewMode==="grid"],[viewChart,viewMode==="chart"]]){b.setAttribute("aria-pressed",String(on));b.style.backgroundColor=on?"#dce9f4":"#e4e7eb";b.style.color=on?"#173a59":"#68727c";}grid.hidden=viewMode!=="grid";grid.style.display=grid.hidden?"none":"";chartHost.hidden=viewMode!=="chart";chartHost.style.display=chartHost.hidden?"none":"";}
  function switchView(mode){if(mode===viewMode)return;viewMode=mode;controls();save();if(model)draw();}
  const legend=coverageLegend();footer.append(legend,summary);
@@ -92,16 +93,27 @@ function render(host){
  function renderChart(id){const top=chartHost.scrollTop;chartHost.replaceChildren(chartView(chartRows(),chartRows(true),collapsed,toggle));chartHost.scrollTop=top;if(id){const b=[...chartHost.querySelectorAll("[data-reserve-group]")].find(x=>x.dataset.reserveGroup===id);b?.focus({preventScroll:true});}resize();}
  function draw(){controls();if(viewMode==="chart"){if(api){api.destroy();api=null;}renderChart();}else{chartHost.replaceChildren();createGrid();}}
  async function load(){
-  const ticket=++serial,month=currentMonth(),n=count;range=Array.from({length:n+1},(_,i)=>shift(month,i-n));status.hidden=false;status.textContent="Calculating budget reserves…";print.disabled=select.disabled=expand.disabled=collapse.disabled=viewGrid.disabled=viewChart.disabled=true;if(api){api.destroy();api=null;}chartHost.replaceChildren();summary.textContent="";model=null;
+  const ticket=++serial,n=count;status.hidden=false;status.textContent="Calculating budget reserves…";print.disabled=monthSelect.disabled=select.disabled=expand.disabled=collapse.disabled=viewGrid.disabled=viewChart.disabled=true;if(api){api.destroy();api=null;}chartHost.replaceChildren();summary.textContent="";model=null;
   try{
+   if(!availableMonths){
+    const summaries=await db().loadBudgetSummary();
+    if(!root.isConnected||ticket!==serial)return;
+    const now=currentMonth();availableMonths=[...summaries.keys()].filter(m=>/^\d{4}-(0[1-9]|1[0-2])$/.test(m)&&m<=now).sort().reverse();
+    if(!availableMonths.length)throw Error("No budget month history is available.");
+    monthSelect.replaceChildren();if(availableMonths.includes(now)){const o=el("option",now+" (Current)");o.value="current";monthSelect.append(o);}
+    for(const m of availableMonths.filter(m=>m!==now)){const o=el("option",m);o.value=m;monthSelect.append(o);}
+    if(reserveMonth===now)reserveMonth="current";if(![...monthSelect.options].some(o=>o.value===reserveMonth))reserveMonth=monthSelect.options[0].value;
+    monthSelect.value=reserveMonth;save();
+   }
+   const month=reserveMonth==="current"?currentMonth():reserveMonth;range=spendingRange(month,n);
    const catalog=await db().loadReportCatalog(),budget=await db().loadBudgetWindow(range);
    if(!root.isConnected||ticket!==serial)return;
-   if(!budget.summaries?.has(month)||budget.monthMaps?.length!==n+1)throw Error("Current budget month or spending history is unavailable.");
+   if(!budget.summaries?.has(month)||budget.monthMaps?.length!==n+1)throw Error("Selected budget month or spending history is unavailable.");
    model=buildModel(catalog.categories,budget.monthMaps,n);
-   summary.textContent="Reserve: "+month+" ending balance\nSpending: "+range[0]+" through "+range[n-1]+" ("+n+" complete months)";
+   const missing=range.slice(0,n).filter(m=>!budget.summaries.has(m)).length;summary.textContent="Reserve: "+month+" ending balance\nSpending: "+range[0]+" through "+range[n-1]+" ("+n+" complete months)"+(missing?" · "+missing+" month"+(missing===1?"":"s")+" outside available history counted as zero":"");
    status.hidden=model.groups.length>0;if(!model.groups.length)status.textContent="No categories with positive net spending in this period.";draw();print.disabled=false;
   }catch(e){if(root.isConnected&&ticket===serial){status.hidden=false;status.textContent="Budget Reserve failed: "+e.message;}}
-  finally{if(root.isConnected&&ticket===serial)select.disabled=expand.disabled=collapse.disabled=viewGrid.disabled=viewChart.disabled=false;}
+  finally{if(root.isConnected&&ticket===serial)monthSelect.disabled=!availableMonths?.length;select.disabled=expand.disabled=collapse.disabled=viewGrid.disabled=viewChart.disabled=false;}
  }
  function printReport(){
   if(!model)return;
