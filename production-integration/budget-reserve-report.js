@@ -27,11 +27,11 @@ function buildModel(categories,maps,count){
  }
  const result=[...groups.values()].map(g=>{g.children=[...g.children.values()].map(finish).filter(r=>r.months!=null);for(const r of g.children){add(g,r);add(total,r);}return finish(g);}).filter(g=>g.children.length);return {groups:result,total:finish(total)};
 }
-function coverageColor(n){return n<3?"#b91c1c":n<6?"#946200":"#16703c";}
+function coverageColor(n){return n<3?"#b91c1c":n<6?"#80752a":"#16703c";}
 function rankedChartRows(model){const ranked=model.groups.flatMap(g=>[g,...g.children.map(r=>({...r,groupName:g.name}))]);if(model.total.months!=null)ranked.push(model.total);return ranked.sort((a,b)=>b.months-a.months);}
 function coverageLegend(){
  const legend=el("small",null,"display:flex;gap:4px 12px;flex-wrap:wrap;flex:none");
- for(const [label,color] of [["< 3","#b91c1c"],["3–5","#946200"],["6+","#16703c"]]){
+ for(const [label,color] of [["< 3","#b91c1c"],["3–5","#80752a"],["6+","#16703c"]]){
   const item=el("span",null,"display:inline-flex;gap:5px;align-items:center;white-space:nowrap");
   item.append(el("span",null,"display:inline-block;width:10px;height:10px;flex:none;background:"+color+";print-color-adjust:exact;-webkit-print-color-adjust:exact"),el("span",label));legend.append(item);
  }
