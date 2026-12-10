@@ -1,4 +1,4 @@
-/* Scheduled transaction maintenance, with explicit posting and fulfillment. */
+/* Scheduled transaction maintenance, with explicit posting and skipping. */
 (function(){
 "use strict";
 const core=window.MFPScheduleCore,db=()=>window.MFPInstalledDatabase,el=(tag,text,style)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(style)n.style.cssText=style;return n;},money=n=>Number(n).toLocaleString("en-US",{style:"currency",currency:"USD"});
@@ -14,13 +14,6 @@ function editSchedule(row=null,template=null,done=()=>{}){
  }).catch(e=>alert(e.message));
 }
 async function memorize(id,done=()=>{}){try{const t=await db().getTransactionForEdit(id);editSchedule(null,t,done);}catch(e){alert(e.message);}}
-function pickTransaction(title,choose,accountId=null,initialSearch=""){
- const d=el("dialog",null,"width:min(96vw,900px);height:min(90dvh,600px);padding:8px;box-sizing:border-box;overflow:hidden;border:1px solid #9aafc0;border-radius:8px;"),body=el("div",null,"display:flex;flex-direction:column;gap:5px;height:100%;min-height:0"),top=el("div",null,"display:flex;align-items:center;justify-content:space-between;gap:4px"),search=el("input"),status=el("small","Loading…"),host=el("div",null,"flex:1;min-height:0;");host.className="ag-theme-quartz";search.type="search";search.placeholder="Search account, payee or category";search.value=initialSearch;let api=null,ticket=0,offset=0,total=0,chosen=null;const prev=btn("Previous",()=>{offset=Math.max(0,offset-100);load();}),next=btn("Next",()=>{offset+=100;load();}),select=btn("Select",()=>{if(chosen)finish(chosen);});select.disabled=true;const pager=el("div",null,"display:flex;gap:6px;justify-content:flex-end;");pager.append(prev,next,select);top.append(el("strong",title),btn("Cancel",()=>d.close()));body.append(top,search,status,host,pager);d.append(body);document.body.append(d);
- const finish=r=>{if(!r)return;d.close();choose(r);};d.addEventListener("close",()=>{ticket++;api?.destroy();d.remove();},{once:true});d.showModal();
- api=window.MFPGridResize.createGrid(host,{theme:"legacy",rowData:[],columnDefs:[{field:"date",headerName:"Date",width:100},{field:"account",width:145},{field:"payee",width:170},{field:"category",width:160},{field:"amount",width:100,valueFormatter:p=>money(p.value),cellStyle:{textAlign:"right"}}],defaultColDef:{resizable:true,sortable:false},rowHeight:28,headerHeight:28,onCellFocused:p=>{chosen=p.rowIndex==null?null:api?.getDisplayedRowAtIndex(p.rowIndex)?.data;select.disabled=!chosen;},onCellClicked:p=>{chosen=p.data;select.disabled=!chosen;},onCellDoubleClicked:p=>finish(p.data),onCellKeyDown:p=>{if(p.event.key==="Enter"&&!p.event.repeat){p.event.preventDefault();p.event.stopPropagation();finish(p.data);}}});
- async function load(){const n=++ticket;chosen=null;select.disabled=true;status.textContent="Loading…";try{const result=await db().queryGridBlock({search:search.value.trim(),accountIds:accountId?[accountId]:undefined,sort:"date-desc",offset,limit:100});if(n!==ticket||!d.open)return;total=result.total;api.setGridOption("rowData",result.rows);status.textContent=total?(offset+1)+"–"+Math.min(offset+100,total)+" of "+total:"No matching transactions";prev.disabled=offset===0;next.disabled=offset+100>=total;}catch(e){if(n===ticket)status.textContent=e.message;}}
- search.oninput=()=>{offset=0;load();};search.focus();load();
-}
 function rememberView(){if(activeViewCapture){const saved=activeViewCapture();if(saved)view=saved;}}
 function render(host,openAllTransactions){
  const token=++serial,root=el("div",null,"display:flex;flex-direction:column;gap:5px;flex:1 1 0;min-height:0;width:100%;min-width:0;"),toolbar=el("div",null,"display:flex;gap:4px;flex-wrap:wrap;align-items:center;"),status=el("small","Loading schedules…"),grid=el("div",null,"flex:1 1 0;min-height:0;width:100%;height:100%;");grid.className="ag-theme-quartz mfp-scheduled-grid";root.append(toolbar,status,grid);host.replaceChildren(root);let data=[],api=null,selected=null,revision=null,busy=false;
@@ -29,18 +22,27 @@ function render(host,openAllTransactions){
  async function change(action,r,extra={}){if(busy)return;busy=true;try{await db().maintainScheduled({action,id:r.entity_id,date:r.txn_date,...extra},{revision:r._revision});await load();}catch(e){alert(e.message);await load();}finally{busy=false;}}
  function edit(r){if(r)editSchedule(r,null,refresh);}
  function post(r){if(!r||r.paused)return;const t={...r.template,id:undefined,date:r.txn_date,cleared:false,reconciled:false};window.TransactionEditor.open({transaction:t,accounts:accounts().filter(a=>!a.closed),transactions:[],scheduledPosting:true,onSave:async next=>{if(next.date>core.today())throw Error("Use the schedule for a future transaction; post only when it has occurred.");await db().ordinaryTransaction({...next,scheduleLink:{id:r.entity_id,date:r.txn_date}},null,false,{revision:r._revision});},onFinish:reason=>{if(reason==="saved")refresh();}});}
- function fulfill(r){if(!r||r.paused)return;pickTransaction("Choose actual transaction to fulfill",actual=>{if(confirm("Link "+actual.date+" · "+actual.payee+" · "+money(actual.amount)+" to this occurrence and advance the schedule?"))change("fulfill",r,{transactionId:actual.id});},r.account_id,r.template.transferTo?"":r.template.payee);}
  function reschedule(r){if(!r)return;const d=el("dialog"),label=el("label","New date for this occurrence"),input=el("input");input.type="date";input.value=r.txn_date;label.append(input);d.append(label,btn("Cancel",()=>d.close()),btn("Save",()=>{if(!core.validDate(input.value))return;const date=input.value;d.close();change("reschedule",r,{date});}));document.body.append(d);d.addEventListener("close",()=>d.remove(),{once:true});d.showModal();input.focus();}
  const create=btn("",()=>editSchedule(null,null,refresh)),mem=btn("Memorize Existing Transaction",()=>{rememberView();openAllTransactions?.();});toolbar.className="mfp-schedule-toolbar";toolbar.style.flexWrap="nowrap";mem.className="mfp-memorize-primary";create.className="mfp-schedule-add";create.title="New Scheduled Transaction";create.setAttribute("aria-label",create.title);create.innerHTML='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';toolbar.append(mem,create);
  const remove=r=>{if(r&&confirm("Delete this scheduled transaction? Actual transactions remain unchanged."))change("delete",r);};
- const skip=r=>{if(r&&!r.paused&&confirm("Skip "+r.txn_date+" without posting?"))change("skip",r);};
- const handlers={edit,enter:post,fulfill,skip,reschedule,pause:r=>change("pause",r),delete:remove};
+ const skip=r=>{
+  if(!r||r.paused||busy)return;
+  const d=el("dialog",null,"width:min(92vw,420px);max-height:85dvh;box-sizing:border-box;border:1px solid #aab8c5;border-radius:12px;padding:18px;background:white;color:#173852;box-shadow:0 8px 28px #0003");
+  d.setAttribute("aria-label","Skip Scheduled Transaction");
+  const title=el("h3","Skip Scheduled Transaction","margin:0 0 12px"),description=el("p","Skip the occurrence due "+r.txn_date+"? No transaction will be created. The schedule will advance to its next occurrence (or complete if this is the final one).","margin:0 0 18px;line-height:1.4"),actions=el("div");actions.className="editor-actions";
+  const previous=document.activeElement;let accepted=false;
+  const cancel=btn("Cancel",()=>d.close()),save=btn("Save",()=>{accepted=true;d.close();});cancel.className="editor-secondary";save.className="editor-primary";save.dataset.primaryAction="true";actions.append(cancel,save);d.append(title,description,actions);
+  d.addEventListener("cancel",e=>{e.preventDefault();d.close();});
+  d.addEventListener("close",()=>{d.remove();if(previous?.isConnected)previous.focus({preventScroll:true});if(accepted&&current())void change("skip",r);},{once:true});
+  document.body.append(d);d.showModal();cancel.focus();
+ };
+ const handlers={edit,enter:post,skip,reschedule,pause:r=>{if(r.paused)change("pause",r);},delete:remove};
  function more(r,anchor,point=null){
   if(!r||busy||document.querySelector("dialog.mfp-schedule-menu[open]"))return;
   const d=el("dialog");d.className="mfp-schedule-menu";d.setAttribute("aria-label","Scheduled transaction actions");
-  const actions=[["Enter","enter"],["Fulfill","fulfill"],["Skip","skip"],["Reschedule","reschedule"],[r.paused?"Resume":"Pause","pause"],["Delete","delete"]];
+  const actions=[["Enter","enter"],["Skip","skip"],["Reschedule","reschedule"],...(r.paused?[["Resume","pause"]]:[]),["Delete","delete"]];
   const prev=document.activeElement;let chosen=null;
-  for(const [label,action] of actions){const b=btn(label,()=>{chosen=action;d.close();});b.disabled=!!r.paused&&["enter","fulfill","skip"].includes(action);d.append(b);}
+  for(const [label,action] of actions){const b=btn(label,()=>{chosen=action;d.close();});b.disabled=!!r.paused&&["enter","skip"].includes(action);d.append(b);}
   d.addEventListener("close",()=>{d.remove();if(prev?.isConnected)prev.focus({preventScroll:true});if(chosen&&current())handlers[chosen](r);},{once:true});
   d.addEventListener("cancel",e=>{e.preventDefault();d.close();});d.addEventListener("click",e=>{if(e.target===d){const rect=d.getBoundingClientRect();if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)d.close();}});
   document.body.append(d);d.showModal();const rect=anchor?.getBoundingClientRect()||{left:12,bottom:12},vv=window.visualViewport,w=vv?.width||innerWidth,h=vv?.height||innerHeight,x=vv?.offsetLeft||0,y=vv?.offsetTop||0;

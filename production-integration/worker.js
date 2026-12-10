@@ -128,9 +128,9 @@ function maintainScheduled(input,baseline){
   if(input.action==="save"){const next=validateSchedule(input.template,input.rule||{},row),keys=Object.keys(next);nx("INSERT INTO scheduled_transactions("+keys.join(",")+") VALUES("+keys.map(()=>"?").join(",")+") ON CONFLICT(entity_id) DO UPDATE SET "+keys.filter(k=>k!=="entity_id").map(k=>k+"=excluded."+k).join(","),keys.map(k=>next[k]));}
   else if(!row)throw Error("Select a schedule.");
   else if(input.action==="delete")nx("UPDATE scheduled_transactions SET deleted=1 WHERE entity_id=?",[row.entity_id]);
-  else if(input.action==="pause")nx("UPDATE scheduled_transactions SET paused=? WHERE entity_id=?",[row.paused?0:1,row.entity_id]);
+  else if(input.action==="pause"&&row.paused)nx("UPDATE scheduled_transactions SET paused=0 WHERE entity_id=?",[row.entity_id]);
   else if(input.action==="reschedule"){const next=scheduleCore.nextDate(row.regular_date||row.txn_date,row);if(!scheduleCore.validDate(input.date)||row.end_date&&input.date>row.end_date)throw Error("Invalid occurrence date.");if(next&&input.date>=next)throw Error("Reschedule before the next regular occurrence, or edit the recurring schedule instead.");nx("UPDATE scheduled_transactions SET txn_date=? WHERE entity_id=?",[input.date,row.entity_id]);}
-  else if(input.action==="skip"||input.action==="fulfill")advanceSchedule(row.entity_id,input.date,input.action==="skip"?"skipped":"fulfilled",input.action==="fulfill"?input.transactionId:null);
+  else if(input.action==="skip")advanceSchedule(row.entity_id,input.date,"skipped",null);
   else throw Error("Unknown schedule action.");
  },"Scheduled transaction: "+input.action,null,null,true,{kind:"catalog",baseline});}
 function matchScheduledTransaction(t){if(!t||!scheduleCore.validDate(t.date)||!Number.isFinite(t.amount))return [];const account=no("SELECT entity_id FROM accounts WHERE name=? AND COALESCE(deleted,0)=0",[t.account]);if(!account)return [];
@@ -829,7 +829,7 @@ function changeTestStatus(id,field,value,baseline){
  return commitWorkingCopy(db=>{db.run("UPDATE transactions SET cleared=? WHERE entity_id=?",[value[0].toUpperCase()+value.slice(1),id]);},"Set transaction "+value,null,null,false,{kind:"transaction",baseline,ids:[id]});
 }
 
-function ordinaryTransaction(next,old,remove=false,baseline=null){if(next?.scheduleLink&&old)throw Error("Use Scheduled Transactions to link an existing posting.");if(remove)return deleteSelectedTransactions([old.id],old._occ||baseline);return commitWorkingCopy(db=>{
+function ordinaryTransaction(next,old,remove=false,baseline=null){if(next?.scheduleLink&&old)throw Error("Skip the occurrence if the actual transaction already exists.");if(remove)return deleteSelectedTransactions([old.id],old._occ||baseline);return commitWorkingCopy(db=>{
 const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
 const cols=t=>q("PRAGMA table_info("+t+")");
 const insert=(t,d)=>{const keys=Object.keys(d).filter(k=>cols(t).some(c=>c.name===k));db.run("INSERT INTO "+t+" ("+keys.join(",")+") VALUES ("+keys.map(()=>"?").join(",")+")",keys.map(k=>d[k]));};
