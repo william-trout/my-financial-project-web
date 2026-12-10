@@ -147,7 +147,7 @@ export class LocalCheckout{
   return {bytes:result.bytes,name};
  }
  async attachRecovery(handle){
-  if(!/\bTEST\b|TEST[_-]/i.test(handle?.name||""))throw Error("TEST site: select a recovery database with TEST in the filename.");
+  if(!/\bTEST\b|TEST[_-]/i.test(handle?.name||""))throw Error("TEST site: select a disposable database with TEST in the filename.");
   const r=this.record,q=r?.recovery;
   this.identity=await this.rpc("checkoutIdentity");
   if(!q||!this.identity.connected||r.id!==this.identity.id)throw Error("No matching recovery export. Create a new recovery file first.");

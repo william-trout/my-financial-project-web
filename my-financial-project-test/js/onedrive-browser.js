@@ -205,7 +205,7 @@ async function readFile(f,signal){
 }
 
 // Opt-in, device-local restart cache. No tokens or signed links are stored.
-const CACHE="mfp-onedrive-download-checkpoint-v1",MAX_CACHE=128*1024*1024;
+const CACHE="mfp-scheduled-test-v447-onedrive-download-checkpoint-v1",MAX_CACHE=128*1024*1024;
 function openCache(){
  return new Promise((resolve,reject)=>{const q=indexedDB.open(CACHE,1);q.onupgradeneeded=()=>q.result.createObjectStore("files");q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);q.onblocked=()=>reject(Error("Checkpoint database is busy."));});
 }
