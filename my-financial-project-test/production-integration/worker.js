@@ -1,5 +1,5 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261210-486";
-import {createDispatcher} from "./service-contract.js?v=20261210-486";
+import {createDispatcher} from "./service-contract.js?v=20261210-488";
 import "./empower-preview-core.js?v=20261209-414";
 import "./schedule-core.js?v=20261209-447";
 
@@ -111,6 +111,30 @@ function installSchema9(){
   nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[crypto.randomUUID()]);
   nx("PRAGMA user_version=9");
  });
+}
+function loadPlanningReference(){
+ if(!native)throw Error("Load a budget first.");
+ const manifest=no("SELECT payload_json,version,fetched_at FROM mfp_planning_reference_data WHERE id='manifest.json'");
+ if(!manifest)return null;
+ const m=JSON.parse(manifest.payload_json),files=nr("SELECT id,payload_json FROM mfp_planning_reference_data WHERE id<>'manifest.json' AND version=?",[manifest.version]);
+ if(!Array.isArray(m.files)||m.files.length!==files.length||m.files.some(f=>!files.some(r=>r.id===f.path)))return null;
+ return {manifest:m,fetchedAt:manifest.fetched_at,files:Object.fromEntries(files.map(r=>[r.id,JSON.parse(r.payload_json)]))};
+}
+function savePlanningReference(snapshot,checkoutId){
+ assertCheckout(checkoutId);
+ const m=snapshot?.manifest,files=snapshot?.files;
+ if(!m||m.formatVersion!==1||typeof m.version!=="string"||!Array.isArray(m.files)||!Array.isArray(files)||files.length!==m.files.length||files.length>100||new Set(files.map(f=>f.id)).size!==files.length||m.files.some(f=>!files.some(r=>r.id===f.path))||files.some(f=>! /^(Government|Inputs|Strategy)\/[A-Za-z0-9_-]+\.json$/.test(f.id)||!f.payload||typeof f.payload!=="object"))throw Error("Invalid reference snapshot.");
+ const existing=loadPlanningReference();
+ if(existing&&JSON.stringify(existing.manifest)===JSON.stringify(m))return existing;
+ const next=crypto.randomUUID(),fetchedAt=new Date().toISOString();
+ tx(()=>{
+  nx("DELETE FROM mfp_planning_reference_data");
+  nx("INSERT INTO mfp_planning_reference_data(id,payload_json,version,fetched_at) VALUES(?,?,?,?)",["manifest.json",JSON.stringify(m),m.version,fetchedAt]);
+  for(const f of files)nx("INSERT INTO mfp_planning_reference_data(id,payload_json,version,fetched_at) VALUES(?,?,?,?)",[f.id,JSON.stringify(f.payload),m.version,fetchedAt]);
+  nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[next]);
+ });
+ revision=next;readerImages.set(adapter,occToken(revision));
+ return loadPlanningReference();
 }
 function loadPlanning(){
  if(!native)throw Error("Load a budget first.");
@@ -1983,7 +2007,7 @@ function loadNetWorthActivity(filter){
  return nr("SELECT CAST(t.entity_id AS TEXT) id,t.txn_date date,a.name account,COALESCE(p.name,'') payee,CASE WHEN COALESCE(t.target_account_id,'')<>'' THEN 'Transfer : '||COALESCE(dest.name,'') WHEN EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) THEN 'Split' WHEN t.category_id='Category/__ImmediateIncome__' THEN 'Income Available This Month' WHEN t.category_id='Category/__DeferredIncome__' THEN 'Income Available Next Month' ELSE COALESCE(c.name,'') END category,CAST(ROUND(t.amount_milliunits*100) AS INTEGER) cents FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN accounts dest ON dest.entity_id=t.target_account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=t.category_id WHERE COALESCE(t.deleted,0)=0 AND COALESCE(a.deleted,0)=0 AND CAST(t.account_id AS TEXT) IN ("+ids.map(()=>"?").join(",")+")"+dateWhere+sign+" ORDER BY t.txn_date,t.entity_id",args);
 }
 
-const operations={loadPlanning,savePlanningGeneral,loadScheduledTransactions,maintainScheduled,matchScheduledTransaction,loadNetWorth,loadNetWorthActivity,loadReportCatalog,loadReportPostings,loadPayeeCatalog,assignPayeeGroup,restoreCheckout,loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+const operations={loadPlanningReference,savePlanningReference,loadPlanning,savePlanningGeneral,loadScheduledTransactions,maintainScheduled,matchScheduledTransaction,loadNetWorth,loadNetWorthActivity,loadReportCatalog,loadReportPostings,loadPayeeCatalog,assignPayeeGroup,restoreCheckout,loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);

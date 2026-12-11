@@ -1,11 +1,12 @@
-import {DatabaseClient} from "./client.js?v=20261210-486";
-import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261210-486test";
+import {fetchReferenceSnapshot} from "./reference-data.js?v=20261210-488";
+import {DatabaseClient} from "./client.js?v=20261210-488";
+import {LocalCheckout,isCloud,sameSource,snapshot,matches} from "./checkout.js?v=20261210-486test";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261210-486";
 import {backupSettings} from "./backup-settings.js?v=20261210-487test";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261210-487test&slot=checkout",import.meta.url).href);
+const client=new DatabaseClient(new URL("./worker.js?v=20261210-488test&slot=checkout",import.meta.url).href);
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,visibleGuards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionBusy=false,loadMessage="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
@@ -126,6 +127,33 @@ async function initializeStorage(){
  if(ready)return ready;
  ready=exclusive(async()=>{const r=await rpc("initializeStorage");await provider.load();active=!!r.connected;error="";await refreshPermission();sync.setEnabled(autoAllowed());sync.contextChanged();return r;},{guard:true,quiet:true}).catch(e=>{report(e);throw e;});ready.then(()=>backups.daily()).catch(()=>{});return ready;
 }
+let referenceJob=null,lastReferenceCheck=null;
+async function refreshPlanningReference(force=false){
+ await initializeStorage();if(!active)throw Error("Open a budget in Settings.");
+ const context=await exclusive(async()=>({id:(await rpc("checkoutIdentity")).id,cached:await rpc("loadPlanningReference")}));
+ if(!context.id)throw Error("No checkout identity.");
+ if(!force&&lastReferenceCheck?.id===context.id&&Date.now()-lastReferenceCheck.at<300000)return {...lastReferenceCheck.result,snapshot:context.cached};
+ if(referenceJob?.id===context.id)return referenceJob.promise;
+ const job={id:context.id,promise:null};
+ job.promise=(async()=>{
+  let result;
+  try{
+   const next=await fetchReferenceSnapshot(context.cached?.manifest);
+   const cached=await exclusive(async()=>{
+    if((await rpc("checkoutIdentity")).id!==context.id)throw Error("Budget changed during reference download.");
+    return next?await rpc("savePlanningReference",next,context.id):await rpc("loadPlanningReference");
+   });
+   result={snapshot:cached,status:next?"updated":"current",message:"Reference data "+cached.manifest.version+" · "+(next?"downloaded":"current")};
+   log(result.message);
+  }catch(e){
+   const cached=await exclusive(async()=>{if((await rpc("checkoutIdentity")).id!==context.id)throw Error("Budget changed during reference download.");return rpc("loadPlanningReference");});
+   result={snapshot:cached,status:cached?"cached":"unavailable",message:cached?"Offline or update unavailable; using cached "+cached.manifest.version:"Reference download unavailable; calculator can use bundled 2026 values.",error:e.message};
+   log("Planning reference: "+e.message);
+  }
+  lastReferenceCheck={id:context.id,at:Date.now(),result};return result;
+ })().finally(()=>{if(referenceJob===job)referenceJob=null;});
+ referenceJob=job;return job.promise;
+}
 async function read(method,...args){await initializeStorage();return exclusive(()=>rpc(method,...args));}
 async function write(method,args,{refresh=true,onCommitted=null}={}){
  await initializeStorage();if(!active)throw Error("Open a budget in Settings.");
@@ -161,12 +189,12 @@ function confirmSwitch(oldName,newName){
   document.body.append(d);d.showModal();d.querySelector("[data-cancel]").focus();
  });
 }
-function schemaNotice(title,message,question=false){
+function schemaNotice(title,message,question=false,actionLabel="Upgrade and Load"){
  return new Promise(resolve=>{
   const d=document.createElement("dialog");d.id="mfp-switch-confirm";d.style.cssText="max-width:min(92vw,420px);padding:16px;border:1px solid #aab8c5;border-radius:10px;color:#222;background:white";
   d.innerHTML='<h3 style="margin-top:0"></h3><p></p><div style="display:grid;gap:8px"><button type="button" data-ok></button><button type="button" data-cancel>Cancel</button></div>';
   d.querySelector("h3").textContent=title;d.querySelector("p").textContent=message;
-  const ok=d.querySelector("[data-ok]"),cancel=d.querySelector("[data-cancel]");ok.textContent=question?"Upgrade and Load":"OK";cancel.hidden=!question;
+  const ok=d.querySelector("[data-ok]"),cancel=d.querySelector("[data-cancel]");ok.textContent=question?actionLabel:"OK";cancel.hidden=!question;
   const finish=value=>{d.close();d.remove();resolve(value);};
   ok.onclick=()=>finish(true);cancel.onclick=()=>finish(false);d.addEventListener("cancel",e=>{e.preventDefault();finish(!question);});
   document.body.append(d);d.showModal();(question?cancel:ok).focus();
@@ -182,6 +210,16 @@ async function switchTo(handle){
   
   step("Verify selected database: "+handle.name);
   const candidate=await snapshot(handle);await rpc("validateCheckoutFile",candidate.bytes);
+  // Name is a display label only. Compare file identity and exact content.
+  const sameName=active&&oldName===handle.name;
+  let sameFile=false;
+  if(active&&provider.record?.handle){try{sameFile=await sameSource(provider.record.handle,handle);}catch(e){log("Selected source identity comparison unavailable: "+e.message);}}
+  const sameBytes=matches(candidate.fingerprint,provider.record?.baseline);
+  if(active&&sameFile&&sameBytes&&st.clean){const msg="This exact database is already loaded. The working copy is unchanged.";loadStage(msg);await schemaNotice("Budget already loaded",msg);return false;}
+  if(active&&sameName&&(!sameFile||!sameBytes)&&st.clean){
+   if(!await schemaNotice("Load same-named database","The selected file has the same name as the current budget, but its identity or contents differ. Replace the current working copy with this selected file? Neither external file will be overwritten.",true,"Load Selected Database")){loadStage("Load cancelled; current budget unchanged.");return false;}
+  }
+
   const sourceSchema=new DataView(candidate.bytes.buffer,candidate.bytes.byteOffset,candidate.bytes.byteLength).getUint32(60),targetSchema=9,upgrading=sourceSchema<targetSchema;
   if(upgrading&&!await schemaNotice("Database schema upgrade","This database is DS"+sourceSchema+". It must be upgraded to DS"+targetSchema+" to support financial planning. Existing undo/redo history will be cleared. The conversion affects the OPFS working copy; the external file is unchanged until you explicitly Check In Now. Continue?",true)){loadStage("Upgrade cancelled; current budget unchanged.");return false;}
   if(active){
@@ -195,7 +233,7 @@ async function switchTo(handle){
    const result=await provider.begin(handle,{confirmed:true,source:candidate});if(!result)throw Error("The selected database was not installed.");
   }
   const identity=await rpc("checkoutIdentity");
-  if(!identity.connected||identity.id!==provider.record?.id||!provider.status(client.revision).bound||!await sameSource(provider.record.handle,handle))throw Error("The selected file did not become the active budget.");
+  if(!identity.connected||identity.id!==provider.record?.id||!provider.status(client.revision).bound||!(provider.record.handle===handle||await sameSource(provider.record.handle,handle)))throw Error("The selected file did not become the active budget.");
   if(identity.schema!==targetSchema)throw Error("Loaded database schema could not be verified as DS"+targetSchema+".");
   active=true;await refreshPermission();sync.contextChanged();sync.setEnabled(autoAllowed());changed();
   if(upgrading){const notice="Database successfully upgraded from DS"+sourceSchema+" to DS"+identity.schema+".";loadStage(notice+" Loaded "+handle.name+".");await schemaNotice("Database upgrade complete",notice+" The upgraded working copy is saved in OPFS. Use Check In Now to update your selected external file.");}else loadStage("Loaded "+handle.name+".");void backups.daily();return true;
@@ -242,6 +280,7 @@ export function installPanel(){
 window.addEventListener("mfp-resume-onedrive",async e=>{await initializeStorage();installPanel();await $("mfp-database-storage")?._resumeOneDrive?.(e.detail.purpose);});
 const reads=["loadPlanning","loadScheduledTransactions","matchScheduledTransaction","loadNetWorth","loadNetWorthActivity","loadReportCatalog","loadReportPostings","loadPayeeCatalog","loadBudgetReconciliation","loadReconciliation","prepareBudgetFile","readImportConfiguration","readImportPreviewData","loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];
 export const api=Object.freeze({
+ refreshPlanningReference,
  savePlanningGeneral:(...args)=>write("savePlanningGeneral",args,{refresh:false}),
  maintainScheduled:(...args)=>write("maintainScheduled",args,{refresh:false}),
  dashboardBackupStatus:()=>backups.dashboardStatus(),
