@@ -12,3 +12,5 @@ Production baseline: v484 / DS8. Initial branch: planning (v485 navigation previ
 - Planning worker runs on-device. Do not transmit household information, balances, transactions, scenarios or results to Troutfin. Only fetch public reference data. Explicit external storage/backup choices remain under user control.
 - Keep Retirement project and production main unchanged in this phase.
 - This commit adds navigation only. SQLite storage, form maintenance, downloads, worker and engine port are not yet implemented.
+
+- Income recurrence semantics: a missing end date means recurring income continues from its start date until the projection terminates; Once is a single event on its start date regardless of end date. New income defaults to Annual with no end date. A supplied end date is inclusive. Implement these rules when the projection engine is connected.
