@@ -24,7 +24,7 @@ function validatePayload(path,p){
  if(path===REQUIRED[2]&&(!Array.isArray(p)||p.some(x=>!Number.isInteger(x.Year)||!Number.isFinite(x.ExpectedReturn))))throw Error("Invalid return reference values.");
 }
 export async function fetchReferenceSnapshot(previous){
- const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
  try{
   const manifest=validManifest(await download("manifest.json",controller.signal));
   if(previous?.version===manifest.version&&JSON.stringify(previous.files)===JSON.stringify(manifest.files))return null;
