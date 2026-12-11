@@ -39,13 +39,13 @@ function estimate(input,reference=REFERENCE){
  const targetSpouse=divorced||widowed,asOf=input.asOfDate&&!input.showHistoricalAlternatives?dateParts(input.asOfDate):null;
  if(asOf&&asOf.year!==start)throw Error("Claim comparison date must be in the start year.");
  const pInfos=targetSpouse?claimInfo(p,pw,g,input.skipDelayedCredits):availableClaims(p,pw,g,input.skipDelayedCredits,asOf),sInfos=s?availableClaims(s,sw,g,input.skipDelayedCredits,asOf):[null];
- const endYear=asOf?Math.max(start,(targetSpouse?s:p).year+95):p.year+95;
+ const endYear=asOf?Math.max(start,(targetSpouse?s:p).year+95):p.year+95,planEndYear=Math.max(endYear,(targetSpouse?s:p).year+115);
  const all=[];
  for(const pc of pInfos)for(const sc of sInfos){
   const own=sc?.monthly??0,base=sc&&(married||divorced)?.5*pia(pw,g):0;
   const spousal=sc?base*(sc.age<fra(s.year)?1-reduction(fra(s.year),sc.age):1):0;
   const survivor=widowed?round(pc.monthly*(sc.age>=fra(s.year)?1:1-reduction(fra(s.year),sc.age))):0;
-  const rows=[];for(let year=start;year<=endYear;year++){
+  const rows=[];for(let year=start;year<=planEndYear;year++){
    const pm=paid(pc,year),sm=sc?paid(sc,year):0;
    const effective=widowed?Math.max(survivor,own):Math.max(own,divorced||married&&pm>0?spousal:0);
    const pa=round(pm*pc.monthly),sa=round(sm*effective);
@@ -56,8 +56,9 @@ function estimate(input,reference=REFERENCE){
  const filtered=targetSpouse?all.filter(a=>a.primaryClaimLabel==="62"):all;
  const metrics=filtered.map(a=>{
   let cum=0;const rows=a.cashRows,first=rows.find(r=>targetSpouse?r.spouseNumMonths>0:r.primaryNumMonths>0),sf=rows.find(r=>r.spouseNumMonths>0),paidRows=rows.filter(r=>r.spouseNumMonths>0),adjust=paidRows.slice(1).find((r,i)=>round(r.spouseMonthly)>round(paidRows[i].spouseMonthly)+.01);
-  const cumulativeByYear=rows.map(r=>{const primaryIncome=targetSpouse?r.spouseAnnual:r.primaryAnnual,spouseIncome=targetSpouse?0:r.spouseAnnual;cum+=primaryIncome+spouseIncome;return {year:r.year,primaryAge:targetSpouse?r.ageSpouse:r.agePrimary,spouseAge:targetSpouse?0:r.ageSpouse??0,primaryIncome,spouseIncome,cumulative:round(cum)};});
-  return {...a,scenarioLabel:a.label,primaryClaimAge:targetSpouse?a.spouseClaimAge:a.primaryClaimAge,primaryFirstMonthAmount:round(first?(targetSpouse?first.spouseMonthly:first.primaryMonthly):0),primaryFirstMonthAge:first?(targetSpouse?first.ageSpouse:first.agePrimary):0,primaryFirstMonthYear:first?.year??0,spouseFirstMonthAmount:married?round(sf?.spouseMonthly??0):0,spouseFirstMonthAge:married?sf?.ageSpouse??0:0,spouseFirstMonthYear:married?sf?.year??0:0,spouseOnOwnBenefits:!!sf&&sf.spouseOwnMonthlyBeforeAdjust>0&&sf.spouseOwnMonthlyBeforeAdjust>=(widowed?a.survivorMonthlyFromPrimary:sf.spouseSpousalMonthly),adjustYear:adjust?.year??null,spouseAdjustMonthAmount:round(adjust?.spouseMonthly??0),spouseAdjustMonthAge:adjust?.ageSpouse??0,lifetimeTotalTo95:round(cum),cumulativeByYear,breakevenAgainst:[]};
+  const planIncomeByYear=rows.map(r=>{const primaryIncome=targetSpouse?r.spouseAnnual:r.primaryAnnual,spouseIncome=targetSpouse?0:r.spouseAnnual;cum+=primaryIncome+spouseIncome;return {year:r.year,primaryAge:targetSpouse?r.ageSpouse:r.agePrimary,spouseAge:targetSpouse?0:r.ageSpouse??0,primaryIncome,spouseIncome,cumulative:round(cum)};});
+  const cumulativeByYear=planIncomeByYear.filter(r=>r.year<=endYear);
+  return {...a,planIncomeByYear,scenarioLabel:a.label,primaryClaimAge:targetSpouse?a.spouseClaimAge:a.primaryClaimAge,primaryFirstMonthAmount:round(first?(targetSpouse?first.spouseMonthly:first.primaryMonthly):0),primaryFirstMonthAge:first?(targetSpouse?first.ageSpouse:first.agePrimary):0,primaryFirstMonthYear:first?.year??0,spouseFirstMonthAmount:married?round(sf?.spouseMonthly??0):0,spouseFirstMonthAge:married?sf?.ageSpouse??0:0,spouseFirstMonthYear:married?sf?.year??0:0,spouseOnOwnBenefits:!!sf&&sf.spouseOwnMonthlyBeforeAdjust>0&&sf.spouseOwnMonthlyBeforeAdjust>=(widowed?a.survivorMonthlyFromPrimary:sf.spouseSpousalMonthly),adjustYear:adjust?.year??null,spouseAdjustMonthAmount:round(adjust?.spouseMonthly??0),spouseAdjustMonthAge:adjust?.ageSpouse??0,lifetimeTotalTo95:cumulativeByYear.at(-1)?.cumulative??0,cumulativeByYear,breakevenAgainst:[]};
  });
  // The C# API has a typo in its married target birth-date check ("marrried").
  // Use primary birth date for married comparisons, and the actual claimant for former-spouse cases.
