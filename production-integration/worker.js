@@ -262,11 +262,11 @@ function saveAssumptionScenario(input,baseline){
  if(base&&!existing&&no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE kind='assumptions' AND name IN (?,?,?)",baseNames))throw Error("Base Economic Assumptions already exists.");
  if(no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE kind='assumptions' AND lower(name)=lower(?) AND id<>?",[name,id]))throw Error("An assumption scenario with that name already exists.");
  const inputValues=input.details?.overrides||{},overrides={};
- for(const key of PLANNING_ASSUMPTION_RATES){const n=inputValues[key],min=["ExpectedReturn","TaxableReturnsRate","RothReturnsRate"].includes(key)?-1:0;if(typeof n!=="number"||!Number.isFinite(n)||n<min||n>1)throw Error("Invalid assumption: "+key);overrides[key]=n;}
+ for(const key of PLANNING_ASSUMPTION_RATES){const n=inputValues[key],min=["ExpectedReturn","TaxableReturnsRate","RothReturnsRate"].includes(key)?-1:0;if(n==null){overrides[key]=null;continue;}if(typeof n!=="number"||!Number.isFinite(n)||n<min||n>1)throw Error("Invalid assumption: "+key);overrides[key]=n;}
  const margin=inputValues.IrmaaSafetyMargin,age=inputValues.RmdStartAge;
- if(typeof margin!=="number"||!Number.isFinite(margin)||margin<0)throw Error("Enter a valid IRMAA safety margin.");
- if(!Number.isInteger(age)||age<73||age>115)throw Error("Enter an RMD start age from 73 to 115.");
- overrides.IrmaaSafetyMargin=Math.round(margin*100)/100;overrides.RmdStartAge=age;
+ if(margin!=null&&(typeof margin!=="number"||!Number.isFinite(margin)||margin<0))throw Error("Enter a valid IRMAA safety margin.");
+ if(age!=null&&(!Number.isInteger(age)||age<73||age>115))throw Error("Enter an RMD start age from 73 to 115.");
+ overrides.IrmaaSafetyMargin=margin==null?null:Math.round(margin*100)/100;overrides.RmdStartAge=age??null;
  const details={...(existing?JSON.parse(existing.details_json):{}),source:"troutfin",overrides,reviewed:true};
  const result=commitWorkingCopy(()=>{
   nx("INSERT INTO mfp_planning_scenarios(id,name,kind,details_json) VALUES(?,?,'assumptions',?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,details_json=excluded.details_json",[id,name,JSON.stringify(details)]);
