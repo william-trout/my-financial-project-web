@@ -512,7 +512,7 @@
   const status=el("div");status.setAttribute("role","status");const actions=el("div",null,"editor-actions"),cancel=button("Cancel",()=>document.getElementById("back")?.click()),save=el("button","Save","editor-primary");cancel.className="editor-secondary";save.type="submit";actions.style.cssText="display:flex;justify-content:flex-end;gap:8px";actions.append(cancel,save);form.append(status,actions);
   const rows=()=>order.map(id=>({id,name:byId.has(id)?scenarioName(byId.get(id)):"Missing Scenario",kind:labels[byId.get(id)?.kind]||"",included:included.has(id)}));
   const selected=()=>order.filter(id=>included.has(id));
-  const toggle=id=>{if(saving)return;if(included.has(id))included.delete(id);else included.add(id);const node=api?.getRowNode(String(id));if(node)node.setDataValue("included",included.has(id));};
+  const toggle=id=>{if(saving)return;if(included.has(id))included.delete(id);else included.add(id);const node=api?.getRowNode(String(id));if(node)node.setDataValue("include",included.has(id));};
   const move=(id,delta,col)=>{if(saving)return;const i=order.indexOf(id),j=i+delta;if(i<0||j<0||j>=order.length)return;[order[i],order[j]]=[order[j],order[i]];api.setGridOption("rowData",rows());api.ensureIndexVisible(j);api.setFocusedCell(j,col||"order");};
   const create=window.MFPGridResize?.createGrid||window.agGrid?.createGrid;
   if(!create){status.textContent="Grid unavailable. Refresh the application.";save.disabled=true;return;}
