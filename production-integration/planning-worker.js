@@ -1,0 +1,48 @@
+/* Troutfin Retirement.Core SocialSecurityEstimator and SSIMetricsAnalyzer port.
+ * Approximation using representative annual wages, not SSA earnings history.
+ * Government reference snapshot from Retirement.Api/Data/Government/SocialSecurityIncomeCalculator.json.
+ * No personal information is sent over the network. */
+"use strict";
+const REFERENCE=Object.freeze({"BendPoint1":1286,"BendPoint2":7749,"TaxableMax":184500});
+const round=n=>Math.round((n+Number.EPSILON)*100)/100;
+function dateParts(value){if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(value))throw Error("Enter a valid birth date.");const d=new Date(value+"T00:00:00Z");if(!Number.isFinite(+d)||d.toISOString().slice(0,10)!==value)throw Error("Enter a valid birth date.");return {year:d.getUTCFullYear(),month:d.getUTCMonth()+1};}
+function fra(y){return y<=1937?65:y<=1942?65+(y-1937)*2/12:y<=1954?66:y<=1959?66+(y-1954)*2/12:67;}
+function reduction(f,a){const m=Math.round((f-a)*12);return Math.min(m,36)*5/9/100+Math.max(0,m-36)*5/12/100;}
+function pia(w,g){const a=Math.min(w,g.TaxableMax)/12,b1=g.BendPoint1,b2=g.BendPoint2;return Math.min(a,b1)*.9+Math.max(0,Math.min(a-b1,b2-b1))*.32+Math.max(0,a-b2)*.15;}
+function claimInfo(b,w,g,skip){const f=fra(b.year),p=pia(w,g);return [62,f,70].map((age,i)=>{const n=b.year*12+b.month-1+Math.round(age*12);return {age,label:["62","FRA","70"][i],year:Math.floor(n/12),month:n%12+1,monthly:p*(age<f?1-reduction(f,age):skip?1:1+Math.round((Math.min(70,age)-f)*12)*2/3/100)};});}
+function paid(c,y){return y<c.year?0:y===c.year?13-c.month:12;}
+function estimate(input,reference=REFERENCE){
+ const fs=String(input.filingStatus||"").toLowerCase(),single=fs==="single",married=fs==="married",divorced=fs==="divorced",widowed=fs==="widowed";
+ if(![single,married,divorced,widowed].some(Boolean))throw Error("Choose a Social Security marital status.");
+ const p=dateParts(input.birthDate),s=single?null:dateParts(input.spouseBirthDate);
+ function wage(v){if(v==null||v===""||!Number.isFinite(Number(v))||Number(v)<0)throw Error("Enter gross annual covered earnings (zero is allowed).");return Number(v);}
+ const pw=wage(input.annualEarnings),sw=single?0:wage(input.spouseAnnualEarnings);
+ const g={BendPoint1:Number(reference.BendPoint1),BendPoint2:Number(reference.BendPoint2),TaxableMax:Number(reference.TaxableMax??reference.TotalMax)};
+ if(!(g.BendPoint1>0&&g.BendPoint2>g.BendPoint1&&g.TaxableMax>0))throw Error("Invalid Social Security reference data.");
+ const start=Number(input.startYear??new Date().getFullYear());if(!Number.isInteger(start)||start<1900||start>2200)throw Error("Invalid start year.");
+ const pInfos=claimInfo(p,pw,g,input.skipDelayedCredits),sInfos=s?claimInfo(s,sw,g,input.skipDelayedCredits):[null];
+ const all=[];
+ for(const pc of pInfos)for(const sc of sInfos){
+  const own=sc?.monthly??0,base=sc&&(married||divorced)?.5*pia(pw,g):0;
+  const spousal=sc?base*(sc.age<fra(s.year)?1-reduction(fra(s.year),sc.age):1):0;
+  const survivor=widowed?round(pc.monthly*(sc.age>=fra(s.year)?1:1-reduction(fra(s.year),sc.age))):0;
+  const rows=[];for(let year=start;year<=p.year+95;year++){
+   const pm=paid(pc,year),sm=sc?paid(sc,year):0;
+   const effective=widowed?Math.max(survivor,own):Math.max(own,divorced||married&&pm>0?spousal:0);
+   const pa=round(pm*pc.monthly),sa=round(sm*effective);
+   rows.push({year,agePrimary:year-p.year,ageSpouse:s?year-s.year:null,primaryMonthly:pc.monthly,primaryNumMonths:pm,primaryAnnual:pa,spouseMonthly:effective,spouseNumMonths:sm,spouseAnnual:sa,combinedAnnual:pa+sa,spouseOwnMonthlyBeforeAdjust:own,spousalBase:base,spouseSpousalMonthly:spousal});
+  }
+  all.push({label:pc.label+(sc?"_Spouse"+sc.label:""),primaryClaimLabel:pc.label,spouseClaimLabel:sc?.label??null,primaryClaimAge:Math.trunc(pc.age),spouseClaimAge:sc?Math.trunc(sc.age):null,primaryClaimDate:pc.year+"-"+String(pc.month).padStart(2,"0")+"-01",spouseClaimDate:sc?sc.year+"-"+String(sc.month).padStart(2,"0")+"-01":null,primaryFRA:fra(p.year),spouseFRA:s?fra(s.year):null,survivorMonthlyFromPrimary:survivor,survivorAnnualFromPrimary:round(survivor*12),survivorAnnualPayable:widowed?round(Math.max(survivor,own)*12):0,cashRows:rows});
+ }
+ const targetSpouse=divorced||widowed,filtered=targetSpouse?all.filter(a=>a.primaryClaimLabel==="62"):all;
+ const metrics=filtered.map(a=>{
+  let cum=0;const rows=a.cashRows,first=rows.find(r=>targetSpouse?r.spouseNumMonths>0:r.primaryNumMonths>0),sf=rows.find(r=>r.spouseNumMonths>0),paidRows=rows.filter(r=>r.spouseNumMonths>0),adjust=paidRows.slice(1).find((r,i)=>round(r.spouseMonthly)>round(paidRows[i].spouseMonthly)+.01);
+  const cumulativeByYear=rows.map(r=>{const primaryIncome=targetSpouse?r.spouseAnnual:r.primaryAnnual,spouseIncome=targetSpouse?0:r.spouseAnnual;cum+=primaryIncome+spouseIncome;return {year:r.year,primaryAge:targetSpouse?r.ageSpouse:r.agePrimary,spouseAge:targetSpouse?0:r.ageSpouse??0,primaryIncome,spouseIncome,cumulative:round(cum)};});
+  return {...a,scenarioLabel:a.label,primaryClaimAge:targetSpouse?a.spouseClaimAge:a.primaryClaimAge,primaryFirstMonthAmount:round(first?(targetSpouse?first.spouseMonthly:first.primaryMonthly):0),primaryFirstMonthAge:first?(targetSpouse?first.ageSpouse:first.agePrimary):0,primaryFirstMonthYear:first?.year??0,spouseFirstMonthAmount:married?round(sf?.spouseMonthly??0):0,spouseFirstMonthAge:married?sf?.ageSpouse??0:0,spouseFirstMonthYear:married?sf?.year??0:0,spouseOnOwnBenefits:!!sf&&sf.spouseOwnMonthlyBeforeAdjust>0&&sf.spouseOwnMonthlyBeforeAdjust>=(widowed?a.survivorMonthlyFromPrimary:sf.spouseSpousalMonthly),adjustYear:adjust?.year??null,spouseAdjustMonthAmount:round(adjust?.spouseMonthly??0),spouseAdjustMonthAge:adjust?.ageSpouse??0,lifetimeTotalTo95:round(cum),cumulativeByYear,breakevenAgainst:[]};
+ });
+ // The C# API has a typo in its married target birth-date check ("marrried").
+ // Use primary birth date for married comparisons, and the actual claimant for former-spouse cases.
+ for(const a of metrics)for(const b of metrics){if(a===b)continue;const cross=a.cumulativeByYear.find((r,i)=>r.cumulative>(b.cumulativeByYear[i]?.cumulative??0));a.breakevenAgainst.push({otherScenarioLabel:b.label,year:cross?.year??null,ageAtBreakeven:cross?cross.year-(targetSpouse?s.year:p.year):null});}
+ return {reference:g,startYear:start,scenarios:metrics,claimScenarios:all};
+}
+if(typeof self!=="undefined")self.onmessage=e=>{const {id,input,reference}=e.data||{};try{self.postMessage({id,ok:true,result:estimate(input,reference)});}catch(error){self.postMessage({id,ok:false,error:error.message});}};

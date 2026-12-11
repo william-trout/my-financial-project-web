@@ -130,12 +130,36 @@ function savePlanningGeneral(input,baseline){
  v.annualEarnings=earnings("annualEarnings");v.earningsYear=integer("earningsYear",1900,Number(today.slice(0,4)),v.annualEarnings!==null);
  const married=v.maritalStatus==="Married";v.spouseBirthDate=date("spouseBirthDate",married);v.spouseRetired=input.spouseRetired===true;v.spouseRetirementAge=integer("spouseRetirementAge",18,100,married&&!v.spouseRetired);v.spouseAnnualEarnings=earnings("spouseAnnualEarnings");v.spouseEarningsYear=integer("spouseEarningsYear",1900,Number(today.slice(0,4)),v.spouseAnnualEarnings!==null);
  if(!married){v.spouseBirthDate=null;v.spouseRetired=false;v.spouseRetirementAge=null;v.spouseAnnualEarnings=null;v.spouseEarningsYear=null;}
+
+ const ss=input.socialSecurity;
+ if(!ss||!["receiving","known","estimate","none"].includes(ss.mode))throw Error("Choose a Social Security income option.");
+ function benefit(person){if(!person||!["receiving","known","none"].includes(person.mode))throw Error("Choose a benefit status.");if(person.mode==="none")return {mode:"none"};const amount=Number(person.monthly);if(person.monthly==null||person.monthly===""||!Number.isFinite(amount)||amount<0)throw Error("Enter the gross monthly Social Security benefit.");const d=person.mode==="known"?String(person.beginDate??""):null;if(d&&!realDate(d)||person.mode==="known"&&!d)throw Error("Enter the benefit start date.");return {mode:person.mode,monthly:amount,beginDate:d,cola:true};}
+ if(ss.mode==="estimate"){
+  const selected=ss.selection;
+  if(!selected||!Array.isArray(selected.cumulativeByYear)||!selected.cumulativeByYear.length||selected.cumulativeByYear.some(r=>!Number.isInteger(r.year)||!Number.isFinite(r.primaryIncome)||!Number.isFinite(r.spouseIncome)||r.primaryIncome<0||r.spouseIncome<0))throw Error("Run the Social Security calculator and select an alternative.");
+  if(ss.inputs?.birthDate!==v.birthDate||ss.inputs?.filingStatus!==v.maritalStatus||married&&ss.inputs?.spouseBirthDate!==v.spouseBirthDate)throw Error("Household settings changed; recalculate Social Security.");
+  v.annualEarnings=Number(ss.inputs.annualEarnings);v.earningsYear=Number(ss.inputs.earningsYear);
+  if(married){v.spouseAnnualEarnings=Number(ss.inputs.spouseAnnualEarnings);v.spouseEarningsYear=Number(ss.inputs.spouseEarningsYear);}
+  if(!Number.isFinite(v.annualEarnings)||v.annualEarnings<0||!Number.isInteger(v.earningsYear)||v.earningsYear<1900||v.earningsYear>Number(today.slice(0,4))||married&&(!Number.isFinite(v.spouseAnnualEarnings)||v.spouseAnnualEarnings<0||!Number.isInteger(v.spouseEarningsYear)||v.spouseEarningsYear<1900||v.spouseEarningsYear>Number(today.slice(0,4))))throw Error("Invalid estimator earnings.");
+  v.socialSecurity={mode:"estimate",inputs:ss.inputs,selection:selected,reference:ss.reference,cola:true};
+ }else{
+  v.socialSecurity={mode:ss.mode,primary:benefit({...ss.primary,mode:ss.mode}),spouse:married?benefit(ss.spouse):null};
+ }
  return commitWorkingCopy(()=>{
   nx("INSERT INTO mfp_planning_general(id,settings_json) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET settings_json=excluded.settings_json",[JSON.stringify(v)]);
-  if(!no("SELECT 1 AS ok FROM mfp_planning_plans LIMIT 1")){
-   const plan=crypto.randomUUID();nx("INSERT INTO mfp_planning_plans(id,name) VALUES(?,?)",[plan,"My Financial Plan"]);
-   const defaults=[["income","Default Income",{rows:[],reviewed:false}],["expense","Default Expenses",{source:"budget",month:"current",months:12,rows:[]}],["assumptions","Default Economic Assumptions",{source:"troutfin",overrides:{}}],["strategies","Default Strategies",{withdrawals:"as-needed",rothConversions:"none",qcd:"none"}]];
-   defaults.forEach(([kind,name,details],i)=>{const id=crypto.randomUUID();nx("INSERT INTO mfp_planning_scenarios(id,name,kind,details_json) VALUES(?,?,?,?)",[id,name,kind,JSON.stringify(details)]);nx("INSERT INTO mfp_planning_plan_scenarios(plan_id,scenario_id,position) VALUES(?,?,?)",[plan,id,i]);});
+  const specs=[["household","Base Household",{}],["assets","Base Assets & Liabilities",{}],["income","Base Income",{rows:[],reviewed:false,socialSecurity:v.socialSecurity}],["expense","Base Expenses",{source:"budget",month:"current",months:12,rows:[]}],["assumptions","Base Economic Assumptions",{source:"troutfin",overrides:{}}],["strategies","Base Strategies",{withdrawals:"as-needed",rothConversions:"none",qcd:"none"}]];
+  let plan=no("SELECT id,name FROM mfp_planning_plans WHERE name IN ('My Financial Plan','Base Plan') ORDER BY rowid LIMIT 1");
+  if(!plan&&!no("SELECT 1 AS ok FROM mfp_planning_plans LIMIT 1")){plan={id:crypto.randomUUID(),name:"Base Plan"};nx("INSERT INTO mfp_planning_plans(id,name) VALUES(?,?)",[plan.id,plan.name]);}
+  if(plan){
+   if(plan.name==="My Financial Plan")nx("UPDATE mfp_planning_plans SET name='Base Plan' WHERE id=?",[plan.id]);
+   const legacy={income:"Default Income",expense:"Default Expenses",assumptions:"Default Economic Assumptions",strategies:"Default Strategies"};
+   for(const [kind,name,details] of specs){
+    let row=no("SELECT id,name,details_json FROM mfp_planning_scenarios WHERE kind=? AND name IN (?,?) ORDER BY rowid LIMIT 1",[kind,name,legacy[kind]??name]);
+    if(!row){row={id:crypto.randomUUID(),name,details_json:JSON.stringify(details)};nx("INSERT INTO mfp_planning_scenarios(id,name,kind,details_json) VALUES(?,?,?,?)",[row.id,name,kind,row.details_json]);}
+    else if(row.name!==name)nx("UPDATE mfp_planning_scenarios SET name=? WHERE id=?",[name,row.id]);
+    if(kind==="income"){const prior=JSON.parse(row.details_json);prior.socialSecurity=v.socialSecurity;nx("UPDATE mfp_planning_scenarios SET details_json=? WHERE id=?",[JSON.stringify(prior),row.id]);}
+    if(!no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE plan_id=? AND scenario_id=?",[plan.id,row.id]))nx("INSERT INTO mfp_planning_plan_scenarios(plan_id,scenario_id,position) VALUES(?,?,?)",[plan.id,row.id,no("SELECT COALESCE(MAX(position),-1)+1 AS n FROM mfp_planning_plan_scenarios WHERE plan_id=?",[plan.id]).n]);
+   }
   }
  },"Save planning general settings",null,null,true,{kind:"catalog",baseline});
 }

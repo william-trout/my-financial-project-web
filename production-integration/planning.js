@@ -1,6 +1,7 @@
 /* Local planning setup and read-only initial plan/scenario views. */
 (function(){
  "use strict";
+ const scriptURL=document.currentScript.src;
  const pages={"Planning":{parent:null},"General Settings":{parent:"Planning"},"Scenarios":{parent:"Planning"},"Plans":{parent:"Planning"}};
  const sections=[["General Settings","⚙️","Personal and household information"],["Scenarios","📋","Income, expenses, assumptions and strategies"],["Plans","📁","Select scenarios for a financial projection"]];
  const labels={income:"Income",expense:"Expense",assumptions:"Economic Assumptions",strategies:"Strategies",household:"Household",assets:"Assets & Liabilities"};
@@ -37,17 +38,70 @@
   const spouseBirth=add(spouse,"spouseBirthDate","Spouse birth date","date",{max:today()});
   const spouseRetired=add(spouse,"spouseRetired","Spouse already retired","checkbox");
   const spouseAge=add(spouse,"spouseRetirementAge","Spouse planned retirement age","number",{min:18,max:100,step:1});
-  const earnings=group("Social Security Estimator (optional)");
-  earnings.append(el("p","Only needed to estimate future benefits. Use representative gross Social Security-covered annual earnings, not net paycheck deposits."));
-  const earned=add(earnings,"annualEarnings","Your annual earnings ($)","number",{min:0,step:"0.01"});
-  const year=add(earnings,"earningsYear","Earnings reference year","number",{min:1900,max:new Date().getFullYear(),step:1});
-  const spouseEarn=add(earnings,"spouseAnnualEarnings","Spouse annual earnings ($)","number",{min:0,step:"0.01"});
-  const spouseYear=add(earnings,"spouseEarningsYear","Spouse earnings reference year","number",{min:1900,max:new Date().getFullYear(),step:1});
-  const sync=()=>{const married=marital.value==="Married";spouse.hidden=!married;spouse.style.display=married?"grid":"none";spouseBirth.required=married;spouseBirth.disabled=!married;spouseRetired.disabled=!married;spouseAge.required=married&&!spouseRetired.checked;spouseAge.disabled=!spouseAge.required;age.required=!retired.checked;age.disabled=retired.checked;year.required=earned.value!=="";for(const input of [spouseEarn,spouseYear]){input.disabled=!married;input.parentElement.hidden=!married;input.parentElement.style.display=married?"grid":"none";}spouseYear.required=married&&spouseEarn.value!=="";};
-  form.addEventListener("input",sync);sync();
+
+  const ss=group("Social Security Income"),prior=v.socialSecurity||{},methods=[["receiving","I am already receiving benefits"],["known","I know my expected future benefit"],["estimate","Help me estimate my future benefit"],["none","I do not expect to receive benefits"]];
+  let ssMode=prior.mode||"",selection=prior.mode==="estimate"?prior:null;
+  const ssChoices=el("div");ssChoices.style.cssText="display:grid;gap:8px";ss.append(ssChoices);
+  const details=el("div");details.style.cssText="display:grid;gap:8px";ss.append(details);
+  const ssRadio=new Map();
+  for(const [key,label] of methods){const l=el("label"),r=el("input");r.type="radio";r.name="ssMode";r.value=key;r.checked=ssMode===key;l.style.cssText="display:flex;gap:8px;align-items:center";l.append(r,document.createTextNode(label));ssChoices.append(l);ssRadio.set(key,r);r.onchange=()=>{ssMode=key;renderSS();if(key==="estimate")openCalculator();};}
+  let primaryDraft={...(prior.primary||{})},spouseDraft={...(prior.spouse||{})};
+  function manualFields(host,person,mode){if(mode==="none")return;const l=el("label","Gross monthly benefit ($)"),amt=el("input");amt.type="number";amt.min="0";amt.step=".01";amt.required=true;amt.value=person.monthly??"";amt.oninput=()=>person.monthly=amt.value;l.append(amt);host.append(l);if(mode==="known"){const l=el("label","Benefit starting date"),date=el("input");date.type="date";date.required=true;date.value=person.beginDate??"";date.oninput=()=>person.beginDate=date.value;l.append(date);host.append(l);}host.append(el("p","Future increases calculated automatically using COLA."));}
+  function renderSS(){
+   details.replaceChildren();
+   if(ssMode==="estimate"){
+    const launch=button(selection?"Reopen Social Security Calculator":"Open Social Security Calculator",openCalculator);details.append(launch);
+    if(selection){const m=selection.selection;details.append(el("p","Selected: "+m.displayLabel+" — "+money(m.primaryFirstMonthAmount)+"/month"+(m.spouseFirstMonthAmount?" + spouse "+money(m.spouseAdjustMonthAmount||m.spouseFirstMonthAmount)+"/month":"")+". Estimated in reference dollars."));}
+    else details.append(el("p","Select a claiming alternative before saving."));
+    if(marital.value==="Married")details.append(el("p","The estimator compares both spouses' claiming alternatives together. If one already receives benefits, use known amounts and start dates instead."));
+    return;
+   }
+   if(ssMode)manualFields(details,primaryDraft,ssMode);
+   if(ssMode&&marital.value==="Married"){
+    const h=el("fieldset");h.style.cssText="display:grid;gap:6px";h.append(el("legend","Spouse Social Security"));
+    const s=el("select");s.required=true;s.add(new Option("Select…",""));for(const [k,l] of methods.filter(x=>x[0]!=="estimate"))s.add(new Option(l,k));s.value=spouseDraft.mode||"";s.onchange=()=>{spouseDraft.mode=s.value;renderSS();};h.append(s);if(s.value)manualFields(h,spouseDraft,s.value);details.append(h);
+   }
+  }
+  const money=x=>Number(x||0).toLocaleString("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0});
+  function openCalculator(){
+   if(!controls.birthDate.value||!marital.value||marital.value==="Married"&&!spouseBirth.value){alert("Enter birth date, marital status and spouse birth date (if married) first.");return;}
+   const status=marital.value,former=["Divorced","Widowed"].includes(status),married=status==="Married",two=former||married;
+   const dialog=el("dialog");dialog.style.cssText="width:min(94vw,760px);max-height:90vh;overflow:auto;box-sizing:border-box;padding:16px;border-radius:8px";
+   const heading=el("h3","Social Security Calculator"),note=el("p","Estimate using representative gross annual covered earnings. This is not an SSA calculation from your actual 35-year record. All amounts are before tax and in reference dollars.");
+   const f=el("form");f.style.cssText="display:grid;gap:8px";
+   const last=selection?.inputs||{},now=new Date().getFullYear();
+   const fields={};function field(key,label,type,value,min,max){const l=el("label",label),i=el("input");i.type=type;i.required=true;i.value=value??"";if(min!=null)i.min=min;if(max!=null)i.max=max;if(type==="number")i.step=key.toLowerCase().includes("year")?"1":".01";l.style.cssText="display:grid;gap:3px";l.append(i);f.append(l);fields[key]=i;return i;}
+   field("annualEarnings","Your annual earnings ($)","number",last.annualEarnings??v.annualEarnings,0);
+   field("earningsYear","Your earnings reference year","number",last.earningsYear??v.earningsYear??now-1,1900,now);
+   if(former)field("formerBirthDate",status==="Divorced"?"Former spouse birth date":"Deceased spouse birth date","date",last.formerBirthDate,null,today());
+   if(two){field("spouseAnnualEarnings",former?"Former/deceased spouse annual earnings ($)":"Spouse annual earnings ($)","number",last.spouseAnnualEarnings??v.spouseAnnualEarnings,0);field("spouseEarningsYear","Spouse earnings reference year","number",last.spouseEarningsYear??v.spouseEarningsYear??now-1,1900,now);}
+   if(former)f.append(el("p","This reproduces Troutfin's simplified divorced/widowed model. Eligibility, marriage duration and actual survivor benefit rules must be confirmed with SSA."));
+   const calc=el("button","Calculate alternatives","editor-primary");calc.type="submit";const close=button("Cancel",()=>dialog.close());f.append(calc,close);
+   const result=el("div");result.setAttribute("aria-live","polite");dialog.append(heading,note,f,result);document.body.append(dialog);dialog.onclose=()=>{worker?.terminate();dialog.remove();};let worker=null,seq=0;
+   f.onsubmit=e=>{e.preventDefault();calc.disabled=true;result.textContent="Calculating…";const inputs={birthDate:controls.birthDate.value,filingStatus:status,spouseBirthDate:married?spouseBirth.value:null,annualEarnings:Number(fields.annualEarnings.value),earningsYear:Number(fields.earningsYear.value),spouseAnnualEarnings:two?Number(fields.spouseAnnualEarnings.value):null,spouseEarningsYear:two?Number(fields.spouseEarningsYear.value):null,formerBirthDate:former?fields.formerBirthDate.value:null};
+    const engineInput={...inputs,startYear:now};if(former){engineInput.birthDate=inputs.formerBirthDate;engineInput.spouseBirthDate=inputs.birthDate;engineInput.annualEarnings=inputs.spouseAnnualEarnings;engineInput.spouseAnnualEarnings=inputs.annualEarnings;}
+    try{worker?.terminate();worker=new Worker(new URL("planning-worker.js?v=20261210-487",scriptURL));const id=++seq;
+     worker.onerror=()=>{calc.disabled=false;result.textContent="Planning Worker failed to load. Reload the application and retry.";};
+     worker.onmessage=event=>{if(event.data.id!==id)return;calc.disabled=false;if(!event.data.ok){result.textContent=event.data.error;return;}const output=event.data.result;result.replaceChildren(el("h4","Claiming alternatives"),el("p","Reference: Troutfin 2026 bend points and wage cap. Lifetime totals through the original estimator's age-95 horizon; COLA not included in comparison."));
+      const fmtAge=(label,fra)=>label==="FRA"?"FRA ("+Math.floor(fra)+"y "+Math.round((fra-Math.floor(fra))*12)+"m)":label;
+      const alternatives=output.scenarios;for(const m of alternatives){const mainLabel=former?fmtAge(m.spouseClaimLabel,m.spouseFRA):fmtAge(m.primaryClaimLabel,m.primaryFRA),displayLabel=mainLabel+(married?" / spouse "+fmtAge(m.spouseClaimLabel,m.spouseFRA):"");const card=el("section");card.style.cssText="border:1px solid #aab3bf;border-radius:6px;padding:8px;margin:8px 0";
+       card.append(el("strong",displayLabel),el("p","Your benefit "+money(m.primaryFirstMonthAmount)+"/mo starting "+(m.primaryFirstMonthYear||"outside projection")));
+       if(married){card.append(el("p","Spouse "+money(m.spouseFirstMonthAmount)+"/mo starting "+(m.spouseFirstMonthYear||"outside projection")+(m.spouseOnOwnBenefits?" · own record":" · spousal comparison")));if(m.adjustYear)card.append(el("p","Spousal adjustment: "+money(m.spouseAdjustMonthAmount)+"/mo in "+m.adjustYear));}
+       if(status==="Widowed")card.append(el("p","Estimated survivor benefit: "+money(m.survivorAnnualPayable/12)+"/mo"));
+       card.append(el("p","Cumulative benefits: "+money(m.lifetimeTotalTo95)));
+       const earlier=alternatives.filter(x=>x.spouseClaimLabel===m.spouseClaimLabel&&x.primaryClaimAge<m.primaryClaimAge).at(-1)||(!married?alternatives.filter(x=>x.primaryClaimAge<m.primaryClaimAge).at(-1):null);if(earlier){const be=m.breakevenAgainst.find(x=>x.otherScenarioLabel===earlier.label);card.append(el("p",be?.year?"Exceeds the preceding claiming choice in "+be.year+" (age "+be.ageAtBreakeven+").":"Does not exceed the preceding claiming choice within the modeled horizon."));}
+       const breakdown=el("details");breakdown.append(el("summary","Annual benefit schedule"));table(breakdown,["Year","You","Spouse","Cumulative"],m.cumulativeByYear.map(r=>[String(r.year),money(r.primaryIncome),money(r.spouseIncome),money(r.cumulative)]));card.append(breakdown);
+       card.append(button("Use this alternative",()=>{selection={mode:"estimate",inputs,reference:output.reference,selection:{...m,displayLabel}};ssMode="estimate";ssRadio.get("estimate").checked=true;dialog.close();renderSS();}));result.append(card);
+      }
+     };worker.postMessage({id,input:engineInput});}catch(err){calc.disabled=false;result.textContent=err.message;}
+   };dialog.showModal();fields.annualEarnings.focus();
+  }
+  let previousMarital=marital.value;
+  const sync=()=>{const married=marital.value==="Married";spouse.hidden=!married;spouse.style.display=married?"grid":"none";spouseBirth.required=married;spouseBirth.disabled=!married;spouseRetired.disabled=!married;spouseAge.required=married&&!spouseRetired.checked;spouseAge.disabled=!spouseAge.required;age.required=!retired.checked;age.disabled=retired.checked;if(previousMarital!==marital.value){previousMarital=marital.value;selection=null;renderSS();}};
+  form.addEventListener("input",sync);sync();renderSS();
   const status=el("p");status.setAttribute("role","status");const actions=el("div",null,"editor-actions");const save=el("button","Save General Settings","editor-primary");save.type="submit";actions.append(button("Cancel",()=>open("Planning")),save);form.append(status,actions);
   form.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();form.requestSubmit();}});
-  form.onsubmit=async e=>{e.preventDefault();save.disabled=true;status.textContent="Saving…";const values={};for(const [key,input] of Object.entries(controls))values[key]=input.type==="checkbox"?input.checked:input.disabled?null:input.value;try{await window.MFPInstalledDatabase.savePlanningGeneral(values,data._occ);if(root.isConnected)open("Planning");}catch(e){status.textContent=e.message;if(e.code==="MFP_OCC")status.textContent+=" Return to Planning and reopen General Settings.";save.disabled=false;}};
+  form.onsubmit=async e=>{e.preventDefault();save.disabled=true;status.textContent="Saving…";const values={};for(const [key,input] of Object.entries(controls))values[key]=input.type==="checkbox"?input.checked:input.disabled?null:input.value;try{if(!ssMode)throw Error("Choose a Social Security income option.");values.socialSecurity=ssMode==="estimate"?selection:{mode:ssMode,primary:primaryDraft,spouse:spouseDraft};if(ssMode==="estimate"&&!selection)throw Error("Run the Social Security calculator and select an alternative.");await window.MFPInstalledDatabase.savePlanningGeneral(values,data._occ);if(root.isConnected)open("Planning");}catch(e){status.textContent=e.message;if(e.code==="MFP_OCC")status.textContent+=" Return to Planning and reopen General Settings.";save.disabled=false;}};
  }
  function table(root,head,rows){const t=el("table");t.style.cssText="border-collapse:collapse;width:100%;text-align:left";const tr=el("tr");for(const h of head){const th=el("th",h);th.style.padding="6px";tr.append(th);}const thead=el("thead");thead.append(tr);t.append(thead);const tbody=el("tbody");for(const row of rows){const r=el("tr");for(const x of row){const td=el("td",x);td.style.cssText="padding:6px;border-top:1px solid #aab3bf";r.append(td);}tbody.append(r);}t.append(tbody);root.append(t);}
  function scenarios(root,data){table(root,["Type","Scenario"],data.scenarios.map(s=>[labels[s.kind]||s.kind,s.name]));root.append(el("p","Default scenarios are stored in your budget. Scenario maintenance will be added in a later build."));}
