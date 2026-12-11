@@ -20,6 +20,7 @@
   root.append(referenceNote);if(!data.general)root.append(el("p","Complete General Settings to create your default plan and scenarios."));
  }
  function openSocialSecurityCalculator(data,v,household,selection,onSelect){
+   const money=x=>Number(x||0).toLocaleString("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0});
    if(!household.maritalStatus){alert("Choose marital status first.");return;}
    const reference=data.reference?.snapshot?.files?.["Government/SocialSecurityTable.json"];
    const referenceVersion=data.reference?.snapshot?.manifest?.version;
@@ -405,7 +406,7 @@
   const values=()=>{const overrides={};for(const [key,{input,type}] of Object.entries(controls)){const v=input.value;overrides[key]=input.disabled||v===""?null:type==="number"?Number(v):key==="retired"||key==="spouseRetired"?v==="true":v;}
    overrides.socialSecurityEstimate=estimateMode()?selectedEstimate:null;
    for(const [key,{mode,amt,start}] of Object.entries(benefits))overrides[key]=estimateMode()||mode.disabled||!mode.value?null:mode.value==="none"?{mode:"none"}:{mode:mode.value,monthly:amt.value===""?null:Number(amt.value),beginDate:mode.value==="known"?start.value:null,cola:true};return overrides;};
-  const draft=()=>JSON.stringify({name:name.value,overrides:values()});let original=draft(),saving=false;root._planningHistory={...history.state};root._dirty=()=>draft()!==original;root._canLeave=()=>!saving&&(!root._dirty()||confirm("Abandon your unsaved changes?"));
+  const draft=()=>JSON.stringify({name:name.value,estimateMode:estimateMode(),overrides:values()});let original=draft(),saving=false;root._planningHistory={...history.state};root._dirty=()=>draft()!==original;root._canLeave=()=>!saving&&(!root._dirty()||confirm("Abandon your unsaved changes?"));
   const status=el("p");status.setAttribute("role","status");status.style.margin="0";
   const actions=el("div",null,"editor-actions"),reset=button("Reset to Defaults",()=>{if(saving)return;for(const {input} of Object.values(controls))input.value="";for(const {mode,amt,start,update,prior} of Object.values(benefits)){mode.value="";amt.value=prior.monthly??"";start.value=prior.beginDate??"";update();}selectedEstimate=null;syncSocial();}),cancel=button("Cancel",()=>document.getElementById("back")?.click()),save=el("button","Save","editor-primary");
   reset.className=cancel.className="editor-secondary";save.type="submit";actions.style.cssText="display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap";actions.append(reset,cancel,save);form.append(status,actions);
