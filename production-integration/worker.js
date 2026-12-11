@@ -1,5 +1,5 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261210-486";
-import {createDispatcher} from "./service-contract.js?v=20261211-515";
+import {createDispatcher} from "./service-contract.js?v=20261211-519";
 import "./empower-preview-core.js?v=20261209-414";
 import "./schedule-core.js?v=20261209-447";
 
@@ -409,6 +409,28 @@ function deleteAssetsScenario(id,baseline){
   if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("Remove this scenario from its financial plans before deleting it.");
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete assets and liabilities scenario",null,null,true,{kind:"catalog",baseline});
+}
+function savePlanningPlan(input,baseline){
+ const id=input.id||crypto.randomUUID(),name=String(input.name||"").trim(),ids=input.scenarioIds;
+ if(!name||name.length>120||!Array.isArray(ids)||!ids.length||new Set(ids).size!==ids.length||ids.some(x=>typeof x!=="string"))throw Error("Enter a Plan name and select at least one distinct scenario.");
+ const result=commitWorkingCopy(()=>{
+  const existing=no("SELECT id,name FROM mfp_planning_plans WHERE id=?",[id]);
+  if(input.id&&!existing)throw Error("Plan no longer exists.");
+  if(existing&&["Base Plan","My Financial Plan"].includes(existing.name)&&name!==existing.name)throw Error("The Base Plan cannot be renamed.");
+  if(!existing&&["base plan","my financial plan"].includes(name.toLowerCase()))throw Error("Choose a different Plan name.");
+  if(no("SELECT 1 AS ok FROM mfp_planning_plans WHERE lower(name)=lower(?) AND id<>?",[name,id]))throw Error("A Plan with that name already exists.");
+  for(const scenarioId of ids)if(!no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE id=?",[scenarioId]))throw Error("A selected scenario no longer exists.");
+  nx("INSERT INTO mfp_planning_plans(id,name) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name",[id,name]);
+  nx("DELETE FROM mfp_planning_plan_scenarios WHERE plan_id=?",[id]);
+  ids.forEach((scenarioId,position)=>nx("INSERT INTO mfp_planning_plan_scenarios(plan_id,scenario_id,position) VALUES(?,?,?)",[id,scenarioId,position]));
+ },"Save financial Plan",null,null,true,{kind:"catalog",baseline});return {...result,planId:id};
+}
+function deletePlanningPlan(id,baseline){
+ return commitWorkingCopy(()=>{
+  const existing=no("SELECT id,name FROM mfp_planning_plans WHERE id=?",[id]);if(!existing)throw Error("Plan no longer exists.");
+  if(["Base Plan","My Financial Plan"].includes(existing.name))throw Error("The Base Plan cannot be deleted.");
+  nx("DELETE FROM mfp_planning_plan_scenarios WHERE plan_id=?",[id]);nx("DELETE FROM mfp_planning_plans WHERE id=?",[id]);
+ },"Delete financial Plan",null,null,true,{kind:"catalog",baseline});
 }
 const scheduleCore=globalThis.MFPScheduleCore;
 function scheduleCategoryId(label){const income=window.TransactionLookups.incomeCode(label);if(income)return income;const matches=nr("SELECT c.entity_id FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(c.deleted,0)=0 AND (CASE WHEN g.name IS NOT NULL AND g.name<>c.name THEN g.name||' → '||c.name ELSE c.name END)=?",[label||""]);return matches.length===1?String(matches[0].entity_id):null;}
@@ -2230,7 +2252,7 @@ function loadNetWorthActivity(filter){
  return nr("SELECT CAST(t.entity_id AS TEXT) id,t.txn_date date,a.name account,COALESCE(p.name,'') payee,CASE WHEN COALESCE(t.target_account_id,'')<>'' THEN 'Transfer : '||COALESCE(dest.name,'') WHEN EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) THEN 'Split' WHEN t.category_id='Category/__ImmediateIncome__' THEN 'Income Available This Month' WHEN t.category_id='Category/__DeferredIncome__' THEN 'Income Available Next Month' ELSE COALESCE(c.name,'') END category,CAST(ROUND(t.amount_milliunits*100) AS INTEGER) cents FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN accounts dest ON dest.entity_id=t.target_account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=t.category_id WHERE COALESCE(t.deleted,0)=0 AND COALESCE(a.deleted,0)=0 AND CAST(t.account_id AS TEXT) IN ("+ids.map(()=>"?").join(",")+")"+dateWhere+sign+" ORDER BY t.txn_date,t.entity_id",args);
 }
 
-const operations={loadPlanningReference,savePlanningReference,loadPlanning,savePlanningGeneral,saveIncomeScenario,deleteIncomeScenario,saveExpenseScenario,deleteExpenseScenario,saveAssumptionScenario,deleteAssumptionScenario,saveStrategyScenario,deleteStrategyScenario,saveHouseholdScenario,deleteHouseholdScenario,saveAssetsScenario,deleteAssetsScenario,loadScheduledTransactions,maintainScheduled,matchScheduledTransaction,loadNetWorth,loadNetWorthActivity,loadReportCatalog,loadReportPostings,loadPayeeCatalog,assignPayeeGroup,restoreCheckout,loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+const operations={loadPlanningReference,savePlanningReference,loadPlanning,savePlanningGeneral,saveIncomeScenario,deleteIncomeScenario,saveExpenseScenario,deleteExpenseScenario,saveAssumptionScenario,deleteAssumptionScenario,saveStrategyScenario,deleteStrategyScenario,saveHouseholdScenario,deleteHouseholdScenario,saveAssetsScenario,deleteAssetsScenario,savePlanningPlan,deletePlanningPlan,loadScheduledTransactions,maintainScheduled,matchScheduledTransaction,loadNetWorth,loadNetWorthActivity,loadReportCatalog,loadReportPostings,loadPayeeCatalog,assignPayeeGroup,restoreCheckout,loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);
