@@ -1,5 +1,5 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261210-486";
-import {createDispatcher} from "./service-contract.js?v=20261210-501";
+import {createDispatcher} from "./service-contract.js?v=20261210-503";
 import "./empower-preview-core.js?v=20261209-414";
 import "./schedule-core.js?v=20261209-447";
 
@@ -180,7 +180,7 @@ function savePlanningGeneral(input,baseline){
    if(plan.name==="My Financial Plan")nx("UPDATE mfp_planning_plans SET name='Base Plan' WHERE id=?",[plan.id]);
    const legacy={income:"Default Income",expense:"Default Expenses",assumptions:"Default Economic Assumptions",strategies:"Default Strategies"};
    for(const [kind,name,details] of specs){
-    let row=no("SELECT id,name,details_json FROM mfp_planning_scenarios WHERE kind=? AND name IN (?,?,?) ORDER BY rowid LIMIT 1",[kind,name,legacy[kind]??name,kind==="income"?"Base Income":kind==="expense"?"Base Expenses":name]);
+    let row=no("SELECT id,name,details_json FROM mfp_planning_scenarios WHERE kind=? AND name IN (?,?,?) ORDER BY rowid LIMIT 1",[kind,name,legacy[kind]??name,kind==="income"?"Base Income":kind==="expense"?"Base Expenses":kind==="assumptions"?"Base Assumption Scenario":name]);
     if(!row){row={id:crypto.randomUUID(),name,details_json:JSON.stringify(details)};nx("INSERT INTO mfp_planning_scenarios(id,name,kind,details_json) VALUES(?,?,?,?)",[row.id,name,kind,row.details_json]);}
     else if(row.name!==name)nx("UPDATE mfp_planning_scenarios SET name=? WHERE id=?",[name,row.id]);
     if(kind==="income"){const prior=JSON.parse(row.details_json);prior.socialSecurity=v.socialSecurity;nx("UPDATE mfp_planning_scenarios SET details_json=? WHERE id=?",[JSON.stringify(prior),row.id]);}
@@ -249,6 +249,38 @@ function deleteExpenseScenario(id,baseline){
   if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("Remove this scenario from its financial plans before deleting it.");
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete expense scenario",null,null,true,{kind:"catalog",baseline});
+}
+const PLANNING_ASSUMPTION_RATES=["CpiU","Cola","CboCpiU","AWI","CMS_Rate","Medical","ExpectedReturn","TaxableReturnsRate","RothReturnsRate"];
+function saveAssumptionScenario(input,baseline){
+ const name=String(input?.name??"").trim(),base=!!input?.base,id=input?.id?String(input.id):crypto.randomUUID();
+ if(!name||name.length>120)throw Error("Enter a scenario name (1–120 characters).");
+ if(!no("SELECT 1 AS ok FROM mfp_planning_general WHERE id=1"))throw Error("Complete General Settings first.");
+ const existing=no("SELECT id,name,kind,details_json FROM mfp_planning_scenarios WHERE id=?",[id]);
+ const baseNames=["Base Economic Assumptions","Default Economic Assumptions","Base Assumption Scenario"],existingBase=existing&&baseNames.includes(existing.name);
+ if(input.id&&(!existing||existing.kind!=="assumptions"))throw Error("Assumption scenario not found.");
+ if(existing&&base!==!!existingBase||base&&name!==baseNames[0]||!base&&baseNames.some(x=>x.toLowerCase()===name.toLowerCase()))throw Error("The Base Economic Assumptions name is reserved.");
+ if(base&&!existing&&no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE kind='assumptions' AND name IN (?,?,?)",baseNames))throw Error("Base Economic Assumptions already exists.");
+ if(no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE kind='assumptions' AND lower(name)=lower(?) AND id<>?",[name,id]))throw Error("An assumption scenario with that name already exists.");
+ const inputValues=input.details?.overrides||{},overrides={};
+ for(const key of PLANNING_ASSUMPTION_RATES){const n=inputValues[key],min=["ExpectedReturn","TaxableReturnsRate","RothReturnsRate"].includes(key)?-1:0;if(typeof n!=="number"||!Number.isFinite(n)||n<min||n>1)throw Error("Invalid assumption: "+key);overrides[key]=n;}
+ const margin=inputValues.IrmaaSafetyMargin,age=inputValues.RmdStartAge;
+ if(typeof margin!=="number"||!Number.isFinite(margin)||margin<0)throw Error("Enter a valid IRMAA safety margin.");
+ if(!Number.isInteger(age)||age<73||age>115)throw Error("Enter an RMD start age from 73 to 115.");
+ overrides.IrmaaSafetyMargin=Math.round(margin*100)/100;overrides.RmdStartAge=age;
+ const details={...(existing?JSON.parse(existing.details_json):{}),source:"troutfin",overrides,reviewed:true};
+ const result=commitWorkingCopy(()=>{
+  nx("INSERT INTO mfp_planning_scenarios(id,name,kind,details_json) VALUES(?,?,'assumptions',?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,details_json=excluded.details_json",[id,name,JSON.stringify(details)]);
+  if(base){const plan=no("SELECT id FROM mfp_planning_plans WHERE name IN ('Base Plan','My Financial Plan') ORDER BY rowid LIMIT 1");if(plan&&!no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE plan_id=? AND scenario_id=?",[plan.id,id]))nx("INSERT INTO mfp_planning_plan_scenarios(plan_id,scenario_id,position) VALUES(?,?,?)",[plan.id,id,no("SELECT COALESCE(MAX(position),-1)+1 AS n FROM mfp_planning_plan_scenarios WHERE plan_id=?",[plan.id]).n]);}
+ },"Save assumption scenario",null,null,true,{kind:"catalog",baseline});return {...result,scenarioId:id};
+}
+function deleteAssumptionScenario(id,baseline){
+ return commitWorkingCopy(()=>{
+  const row=no("SELECT id,name,kind FROM mfp_planning_scenarios WHERE id=?",[id]);
+  if(!row||row.kind!=="assumptions")throw Error("Assumption scenario not found.");
+  if(["Base Economic Assumptions","Default Economic Assumptions","Base Assumption Scenario"].includes(row.name))throw Error("The Base Economic Assumptions cannot be deleted.");
+  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("Remove this scenario from its financial plans before deleting it.");
+  nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
+ },"Delete assumption scenario",null,null,true,{kind:"catalog",baseline});
 }
 const scheduleCore=globalThis.MFPScheduleCore;
 function scheduleCategoryId(label){const income=window.TransactionLookups.incomeCode(label);if(income)return income;const matches=nr("SELECT c.entity_id FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(c.deleted,0)=0 AND (CASE WHEN g.name IS NOT NULL AND g.name<>c.name THEN g.name||' → '||c.name ELSE c.name END)=?",[label||""]);return matches.length===1?String(matches[0].entity_id):null;}
@@ -2070,7 +2102,7 @@ function loadNetWorthActivity(filter){
  return nr("SELECT CAST(t.entity_id AS TEXT) id,t.txn_date date,a.name account,COALESCE(p.name,'') payee,CASE WHEN COALESCE(t.target_account_id,'')<>'' THEN 'Transfer : '||COALESCE(dest.name,'') WHEN EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) THEN 'Split' WHEN t.category_id='Category/__ImmediateIncome__' THEN 'Income Available This Month' WHEN t.category_id='Category/__DeferredIncome__' THEN 'Income Available Next Month' ELSE COALESCE(c.name,'') END category,CAST(ROUND(t.amount_milliunits*100) AS INTEGER) cents FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN accounts dest ON dest.entity_id=t.target_account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=t.category_id WHERE COALESCE(t.deleted,0)=0 AND COALESCE(a.deleted,0)=0 AND CAST(t.account_id AS TEXT) IN ("+ids.map(()=>"?").join(",")+")"+dateWhere+sign+" ORDER BY t.txn_date,t.entity_id",args);
 }
 
-const operations={loadPlanningReference,savePlanningReference,loadPlanning,savePlanningGeneral,saveIncomeScenario,deleteIncomeScenario,saveExpenseScenario,deleteExpenseScenario,loadScheduledTransactions,maintainScheduled,matchScheduledTransaction,loadNetWorth,loadNetWorthActivity,loadReportCatalog,loadReportPostings,loadPayeeCatalog,assignPayeeGroup,restoreCheckout,loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+const operations={loadPlanningReference,savePlanningReference,loadPlanning,savePlanningGeneral,saveIncomeScenario,deleteIncomeScenario,saveExpenseScenario,deleteExpenseScenario,saveAssumptionScenario,deleteAssumptionScenario,loadScheduledTransactions,maintainScheduled,matchScheduledTransaction,loadNetWorth,loadNetWorthActivity,loadReportCatalog,loadReportPostings,loadPayeeCatalog,assignPayeeGroup,restoreCheckout,loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);
