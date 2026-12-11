@@ -1,0 +1,167 @@
+{
+  "version": "v528",
+  "sourceRegression": {
+    "total": 27,
+    "passed": 27
+  },
+  "componentChecks": [
+    {
+      "name": "exact",
+      "pass": true
+    },
+    {
+      "name": "approx inside/outside and strict boundary",
+      "pass": true
+    },
+    {
+      "name": "range",
+      "pass": true
+    },
+    {
+      "name": "comparison",
+      "pass": true
+    },
+    {
+      "name": "round half even",
+      "pass": true
+    },
+    {
+      "name": "social security source formula",
+      "pass": true
+    },
+    {
+      "name": "progressive tax",
+      "pass": true
+    },
+    {
+      "name": "NIIT",
+      "pass": true
+    },
+    {
+      "name": "RMD fallback parity",
+      "pass": true
+    },
+    {
+      "name": "QCD eligibility/cap",
+      "pass": true
+    },
+    {
+      "name": "Roth IRMAA age gate",
+      "pass": true
+    },
+    {
+      "name": "withdrawal cascade + Roth growth",
+      "pass": true
+    },
+    {
+      "name": "Tax-adjusted gross withdrawal",
+      "pass": true
+    },
+    {
+      "name": "Iterative annual withdrawal solver",
+      "pass": true
+    },
+    {
+      "name": "Taxes-off shortcut",
+      "pass": true
+    },
+    {
+      "name": "Standard deduction phaseout source formula",
+      "pass": true
+    },
+    {
+      "name": "QCD indexed limit",
+      "pass": true
+    },
+    {
+      "name": "State effective burden source formula",
+      "pass": true
+    }
+  ],
+  "originalRmdAssertions": [
+    {
+      "name": "RMD_Enforced",
+      "expected": "≈40650",
+      "actual": 40650.41,
+      "pass": true
+    },
+    {
+      "name": "HighIncome_Retiree_SECURE2_OptimizeToIRMAA",
+      "expected": "≈56600",
+      "actual": 56603.77,
+      "pass": true
+    },
+    {
+      "name": "HighIncome_Retiree_SECURE2_None",
+      "expected": "≈56600",
+      "actual": 56603.77,
+      "pass": true
+    },
+    {
+      "name": "RMD_Only_Depletion",
+      "expected": "≈610",
+      "actual": 609.76,
+      "pass": true
+    },
+    {
+      "name": "QCD_Optimization",
+      "expected": "≈20300",
+      "actual": 20325.2,
+      "pass": true
+    },
+    {
+      "name": "QCD reduces 401K balance",
+      "expected": "≈20325",
+      "actual": 20325.2,
+      "pass": true
+    },
+    {
+      "name": "RMD Forced to Taxable",
+      "expected": "≈377358",
+      "actual": 377358.49,
+      "pass": true
+    },
+    {
+      "name": "Insufficient_Pre-Retirement_Income",
+      "expected": "0",
+      "actual": 0,
+      "pass": true
+    },
+    {
+      "name": "Pre-Retirement_Income_Exceeds_Need",
+      "expected": "0",
+      "actual": 0,
+      "pass": true
+    }
+  ],
+  "mfpChecks": [
+    {
+      "name": "Opening card paid from protected cash; no interest or duplicated spending",
+      "pass": true
+    },
+    {
+      "name": "Opening card paid from spendable cash; same net worth",
+      "pass": true
+    },
+    {
+      "name": "Non-taxable income retained as surplus, no income or payroll tax",
+      "pass": true
+    },
+    {
+      "name": "Cash purchase converts financial assets to non-liquid assets",
+      "pass": true
+    },
+    {
+      "name": "Other taxable income is not treated as wages",
+      "pass": true
+    },
+    {
+      "name": "Married household and RMD/QCD strategies produce finite balances",
+      "pass": true
+    },
+    {
+      "name": "Depletion stops without spending protected funds",
+      "pass": true
+    }
+  ]
+}
