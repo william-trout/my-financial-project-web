@@ -251,6 +251,11 @@ function deleteExpenseScenario(id,baseline){
  },"Delete expense scenario",null,null,true,{kind:"catalog",baseline});
 }
 const PLANNING_ASSUMPTION_RATES=["CpiU","Cola","CboCpiU","AWI","CMS_Rate","Medical","ExpectedReturn","TaxableReturnsRate","RothReturnsRate"];
+function planningAssumptionDefaults(){
+ const files=loadPlanningReference()?.files||{},infl=files["Inputs/InflationTable.json"]?.[0]||{},returns=files["Inputs/ReturnCurve.json"]?.[0]||{};
+ const val=(v,fallback)=>Number.isFinite(v)?v:fallback,r=val(returns.ExpectedReturn,.04);
+ return {CpiU:val(infl.CpiU,.024),Cola:val(infl.Cola,.026),CboCpiU:val(infl.CboCpiU,.025),AWI:val(infl.AWI,.035),CMS_Rate:.06,Medical:val(infl.Medical,.05),ExpectedReturn:r,TaxableReturnsRate:r-.005,RothReturnsRate:r+.005,IrmaaSafetyMargin:1000,RmdStartAge:73};
+}
 function saveAssumptionScenario(input,baseline){
  const name=String(input?.name??"").trim(),base=!!input?.base,id=input?.id?String(input.id):crypto.randomUUID();
  if(!name||name.length>120)throw Error("Enter a scenario name (1–120 characters).");
@@ -261,12 +266,13 @@ function saveAssumptionScenario(input,baseline){
  if(existing&&base!==!!existingBase||base&&name!==baseNames[0]||!base&&baseNames.some(x=>x.toLowerCase()===name.toLowerCase()))throw Error("The Base Economic Assumptions name is reserved.");
  if(base&&!existing&&no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE kind='assumptions' AND name IN (?,?,?)",baseNames))throw Error("Base Economic Assumptions already exists.");
  if(no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE kind='assumptions' AND lower(name)=lower(?) AND id<>?",[name,id]))throw Error("An assumption scenario with that name already exists.");
- const inputValues=input.details?.overrides||{},overrides={};
- for(const key of PLANNING_ASSUMPTION_RATES){const n=inputValues[key],min=["ExpectedReturn","TaxableReturnsRate","RothReturnsRate"].includes(key)?-1:0;if(n==null){overrides[key]=null;continue;}if(typeof n!=="number"||!Number.isFinite(n)||n<min||n>1)throw Error("Invalid assumption: "+key);overrides[key]=n;}
+ const inputValues=input.details?.overrides||{},overrides={},defaults=planningAssumptionDefaults();
+ if(!base){const baseRow=no("SELECT details_json FROM mfp_planning_scenarios WHERE kind='assumptions' AND name IN (?,?,?) ORDER BY rowid LIMIT 1",baseNames);const baseValues=baseRow?JSON.parse(baseRow.details_json).overrides||{}:{};for(const key of Object.keys(defaults))if(Number.isFinite(baseValues[key]))defaults[key]=baseValues[key];}
+ for(const key of PLANNING_ASSUMPTION_RATES){const n=inputValues[key],min=["ExpectedReturn","TaxableReturnsRate","RothReturnsRate"].includes(key)?-1:0;if(n==null){overrides[key]=null;continue;}if(typeof n!=="number"||!Number.isFinite(n)||n<min||n>1)throw Error("Invalid assumption: "+key);overrides[key]=Math.round(n*1e8)===Math.round(defaults[key]*1e8)?null:n;}
  const margin=inputValues.IrmaaSafetyMargin,age=inputValues.RmdStartAge;
  if(margin!=null&&(typeof margin!=="number"||!Number.isFinite(margin)||margin<0))throw Error("Enter a valid IRMAA safety margin.");
  if(age!=null&&(!Number.isInteger(age)||age<73||age>115))throw Error("Enter an RMD start age from 73 to 115.");
- overrides.IrmaaSafetyMargin=margin==null?null:Math.round(margin*100)/100;overrides.RmdStartAge=age??null;
+ overrides.IrmaaSafetyMargin=margin==null||Math.round(margin*100)===Math.round(defaults.IrmaaSafetyMargin*100)?null:Math.round(margin*100)/100;overrides.RmdStartAge=age==null||age===defaults.RmdStartAge?null:age;
  const details={...(existing?JSON.parse(existing.details_json):{}),source:"troutfin",overrides,reviewed:true};
  const result=commitWorkingCopy(()=>{
   nx("INSERT INTO mfp_planning_scenarios(id,name,kind,details_json) VALUES(?,?,'assumptions',?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,details_json=excluded.details_json",[id,name,JSON.stringify(details)]);
