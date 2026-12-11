@@ -2,7 +2,7 @@
 (function(){
  "use strict";
  const scriptURL=document.currentScript.src;
- const pages={"Planning":{parent:null},"General Settings":{parent:"Planning"},"Scenarios":{parent:"Planning"},"Income Scenarios":{parent:"Scenarios"},"Edit Income Scenario":{parent:"Income Scenarios"},"Expense Scenarios":{parent:"Scenarios"},"Edit Expense Scenario":{parent:"Expense Scenarios"},"Assumption Scenarios":{parent:"Scenarios"},"Edit Assumption Scenario":{parent:"Assumption Scenarios"},"Strategy Scenarios":{parent:"Scenarios"},"Edit Strategy Scenario":{parent:"Strategy Scenarios"},"Plans":{parent:"Planning"}};
+ const pages={"Planning":{parent:null},"General Settings":{parent:"Planning"},"Scenarios":{parent:"Planning"},"Income Scenarios":{parent:"Scenarios"},"Edit Income Scenario":{parent:"Income Scenarios"},"Expense Scenarios":{parent:"Scenarios"},"Edit Expense Scenario":{parent:"Expense Scenarios"},"Assumption Scenarios":{parent:"Scenarios"},"Edit Assumption Scenario":{parent:"Assumption Scenarios"},"Strategy Scenarios":{parent:"Scenarios"},"Edit Strategy Scenario":{parent:"Strategy Scenarios"},"Household Scenarios":{parent:"Scenarios"},"Edit Household Scenario":{parent:"Household Scenarios"},"Plans":{parent:"Planning"}};
  const sections=[["General Settings","⚙️","Personal and household information"],["Scenarios","📋","Income, expenses, assumptions and strategies"],["Plans","📁","Select scenarios for a financial projection"]];
  const labels={income:"Income",expense:"Expense",assumptions:"Economic Assumptions",strategies:"Strategies",household:"Household",assets:"Assets & Liabilities"};
  function isPage(page){return Object.prototype.hasOwnProperty.call(pages,page);}
@@ -134,7 +134,8 @@
  const baseExpenseName="Base Expense Scenario",isBaseExpense=s=>["Base Expense Scenario","Base Expenses","Default Expenses"].includes(s.name);
  const baseAssumptionName="Base Economic Assumptions",isBaseAssumption=s=>["Base Economic Assumptions","Default Economic Assumptions","Base Assumption Scenario"].includes(s.name);
  const baseStrategyName="Base Strategies",isBaseStrategy=s=>["Base Strategies","Default Strategies"].includes(s.name);
- const scenarioName=s=>s.kind==="strategies"&&isBaseStrategy(s)?baseStrategyName:s.kind==="income"&&isBaseIncome(s)?baseIncomeName:s.kind==="expense"&&isBaseExpense(s)?baseExpenseName:s.kind==="assumptions"&&isBaseAssumption(s)?baseAssumptionName:s.name;
+ const baseHouseholdName="Base Household",isBaseHousehold=s=>["Base Household","Default Household"].includes(s.name);
+ const scenarioName=s=>s.kind==="household"&&isBaseHousehold(s)?baseHouseholdName:s.kind==="strategies"&&isBaseStrategy(s)?baseStrategyName:s.kind==="income"&&isBaseIncome(s)?baseIncomeName:s.kind==="expense"&&isBaseExpense(s)?baseExpenseName:s.kind==="assumptions"&&isBaseAssumption(s)?baseAssumptionName:s.name;
  const expenseTypes=["Living","Medical","Donations"];
  const expenseSourceLabels={budgetMonth:"Budget month × 12",budgetYear:"Budget year",history:"Average historical expenses",none:"None"};
  function defaultBudgetMonth(){const d=new Date();d.setDate(1);d.setMonth(d.getMonth()+1);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");}
@@ -150,8 +151,8 @@
  function scenarios(root,data,open){
   const menu=el("div",null,"mfp-import-source-grid mfp-report-menu");
   for(const [kind,label] of Object.entries(labels)){
-   const b=el("button",null,"mfp-import-source-card");b.type="button";b.append(el("span",kind==="income"?"💵":"📋","mfp-import-source-icon"),el("span",(kind==="strategies"?"Strategy":label)+" Scenarios","mfp-import-source-name"),el("span",data.scenarios.filter(s=>s.kind===kind).length+" scenario(s)"+(["income","expense","assumptions","strategies"].includes(kind)?"":" · maintenance coming soon"),"mfp-import-source-detail"));
-   b.disabled=!["income","expense","assumptions","strategies"].includes(kind);b.onclick=()=>open(kind==="strategies"?"Strategy Scenarios":kind==="assumptions"?"Assumption Scenarios":kind==="expense"?"Expense Scenarios":"Income Scenarios");menu.append(b);
+   const b=el("button",null,"mfp-import-source-card");b.type="button";b.append(el("span",kind==="income"?"💵":"📋","mfp-import-source-icon"),el("span",(kind==="strategies"?"Strategy":label)+" Scenarios","mfp-import-source-name"),el("span",data.scenarios.filter(s=>s.kind===kind).length+" scenario(s)"+(["income","expense","assumptions","strategies","household"].includes(kind)?"":" · maintenance coming soon"),"mfp-import-source-detail"));
+   b.disabled=!["income","expense","assumptions","strategies","household"].includes(kind);b.onclick=()=>open(kind==="household"?"Household Scenarios":kind==="strategies"?"Strategy Scenarios":kind==="assumptions"?"Assumption Scenarios":kind==="expense"?"Expense Scenarios":"Income Scenarios");menu.append(b);
   }root.append(menu);
  }
  const pencil='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20H4v-8M15 5l4 4M8 16l1-4L19 2l4 4-10 10-5 1z"/></svg>';
@@ -172,7 +173,7 @@
   return {api,grid,setRows(next){api.setGridOption("rowData",next);grid.style.height="clamp(110px,"+(34+next.length*29)+"px,52dvh)";},focus(id){const node=api.getRowNode(String(id));if(node?.rowIndex!=null){api.ensureIndexVisible(node.rowIndex);api.setFocusedCell(node.rowIndex,"edit");}}};
  }
  function scenarioList(root,data,open,options,kind){
-  const expense=kind==="expense",assumptions=kind==="assumptions",strategies=kind==="strategies",label=strategies?"Strategy":assumptions?"Assumption":expense?"Expense":"Income",isBase=strategies?isBaseStrategy:assumptions?isBaseAssumption:expense?isBaseExpense:isBaseIncome;
+  const expense=kind==="expense",assumptions=kind==="assumptions",strategies=kind==="strategies",household=kind==="household",label=household?"Household":strategies?"Strategy":assumptions?"Assumption":expense?"Expense":"Income",isBase=household?isBaseHousehold:strategies?isBaseStrategy:assumptions?isBaseAssumption:expense?isBaseExpense:isBaseIncome;
   let current=data,busy=false,grid;const all=()=>current.scenarios.filter(s=>s.kind===kind).sort((a,b)=>Number(isBase(b))-Number(isBase(a)));
   const edit=(s,base=false)=>{if(root.isConnected&&!busy)open("Edit "+label+" Scenario",{planningScenario:{id:s?.id||null,base:base||!!s&&isBase(s)}});};
   const add=()=>edit(null,!all().length);
@@ -184,11 +185,11 @@
    if(busy||isBase(r.scenario))return;
    if(!confirm("Delete "+label.toLowerCase()+" scenario "+r.name+"?"))return;
    busy=true;addControl.disabled=true;status.textContent="Deleting…";
-   try{const index=rows().findIndex(x=>x.id===r.id);await window.MFPInstalledDatabase[strategies?"deleteStrategyScenario":assumptions?"deleteAssumptionScenario":expense?"deleteExpenseScenario":"deleteIncomeScenario"](r.id,current._occ);current=await window.MFPInstalledDatabase.loadPlanning();if(root.isConnected){const next=rows();grid?.setRows(next);status.textContent="";const focus=next[Math.min(index,next.length-1)];if(focus)grid?.focus(focus.id);else addControl.focus();}}
+   try{const index=rows().findIndex(x=>x.id===r.id);await window.MFPInstalledDatabase[household?"deleteHouseholdScenario":strategies?"deleteStrategyScenario":assumptions?"deleteAssumptionScenario":expense?"deleteExpenseScenario":"deleteIncomeScenario"](r.id,current._occ);current=await window.MFPInstalledDatabase.loadPlanning();if(root.isConnected){const next=rows();grid?.setRows(next);status.textContent="";const focus=next[Math.min(index,next.length-1)];if(focus)grid?.focus(focus.id);else addControl.focus();}}
    catch(e){status.textContent=e.message;if(e.code==="MFP_OCC"){try{current=await window.MFPInstalledDatabase.loadPlanning();if(root.isConnected)grid?.setRows(rows());}catch{}}}
    finally{busy=false;addControl.disabled=false;}
   }
-  grid=makeGrid(root,host,[{field:"name",headerName:"Scenario",flex:1,minWidth:160},...(expense?[{field:"baseline",headerName:"Baseline",width:170}]:[]),...(!assumptions&&!strategies?[{field:"sources",headerName:"Sources",width:86}]:[])],rows(),r=>edit(r.scenario),add,remove,r=>!isBase(r.scenario));
+  grid=makeGrid(root,host,[{field:"name",headerName:"Scenario",flex:1,minWidth:160},...(expense?[{field:"baseline",headerName:"Baseline",width:170}]:[]),...(!assumptions&&!strategies&&!household?[{field:"sources",headerName:"Sources",width:86}]:[])],rows(),r=>edit(r.scenario),add,remove,r=>!isBase(r.scenario));
   const list=all();if(!options.fromHistory){if(list.length===0)edit(null,true);else if(list.length===1&&isBase(list[0]))edit(list[0]);}
  }
  function sourceDialog(initial,onSave,onDelete,onClose,expense=false){
@@ -333,6 +334,61 @@
   form.onsubmit=async e=>{e.preventDefault();if(saving)return;saving=true;save.disabled=cancel.disabled=reset.disabled=true;status.textContent="Saving…";try{const v=draft();await api.saveStrategyScenario({id:s?.id||null,base,name:v.name.trim(),details:{overrides:v.overrides}},data._occ);original=JSON.stringify(draft());saving=false;if(root.isConnected){root._canLeave=()=>true;root._dirty=()=>false;if(options.returnToList)options.returnToList();else document.getElementById("back")?.click();}}catch(err){status.textContent=err.message+(err.code==="MFP_OCC"?" Return to the scenario list and reopen before retrying.":"");}finally{saving=false;save.disabled=cancel.disabled=reset.disabled=false;}};
   (base?rothType:name).focus({preventScroll:true});
  }
+
+ function editHousehold(root,data,options){
+  const api=window.MFPInstalledDatabase,selection=options.planningScenario||{},s=data.scenarios.find(x=>x.kind==="household"&&x.id===selection.id),base=!!selection.base||!!s&&isBaseHousehold(s);
+  if(selection.id&&!s){root.append(el("p","Scenario no longer exists."));return;}
+  const saved=s?.details?.overrides||{},baseValues=base?{}:data.scenarios.find(x=>x.kind==="household"&&isBaseHousehold(x))?.details?.overrides||{},defaults={...data.general};
+  for(const [key,value] of Object.entries(baseValues))if(value!=null)defaults[key]=value;
+  const form=el("form",null,"transaction-form");form.style.cssText="display:grid;gap:12px;min-width:0;padding:8px 4px;box-sizing:border-box";root.append(form);
+  const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseHouseholdName:s?.name||"";name.readOnly=base;compactControl(name,"24em");nameLabel.append(name);form.append(nameLabel);
+  const note=el("p","Leave fields unchanged to inherit General Settings or the Base Household. The first explicit override in plan priority order wins. Changes apply from the start of the projection, not to your actual household.");note.style.cssText="margin:0;color:#526575;font-size:.9rem";form.append(note);
+  const controls={},benefits={};
+  const group=heading=>{const g=el("fieldset");g.style.cssText="display:grid;gap:10px;min-width:0;margin:0;padding:12px;border:1px solid #b9cbd8;border-radius:8px";g.append(el("legend",heading));form.append(g);return g;};
+  const field=(g,label,input,width)=>{const l=el("label",label);l.style.cssText="display:grid;gap:4px;min-width:0";compactControl(input,width);l.append(input);g.append(l);return l;};
+  const select=opts=>{const a=el("select");for(const [value,label] of opts)a.add(new Option(label,value));return a;};
+  const defaultText=(key,opts)=>{const val=defaults[key];return val==null||val===""?"Not set":opts?.find(x=>x[0]===String(val))?.[1]||String(val);};
+  function add(g,key,label,type,opts){
+   let input;
+   if(type==="select"){input=select([["","Inherit ("+defaultText(key,opts)+")"],...opts]);input.value=saved[key]==null?"":String(saved[key]);}
+   else{input=el("input");input.type=type;input.value=saved[key]??"";if(type==="date")input.max=today();else{input.min="18";input.max="100";input.step="1";input.placeholder=defaults[key]??"";}}
+   const l=field(g,label,input,type==="date"?"11em":type==="number"?"8em":"24em");if(type!=="select"){const desc=el("small","Inherited: "+defaultText(key));desc.style.color="#526575";l.append(desc);}
+   controls[key]={input,type};
+  }
+  const states="AL:Alabama|AK:Alaska|AZ:Arizona|AR:Arkansas|CA:California|CO:Colorado|CT:Connecticut|DE:Delaware|DC:District of Columbia|FL:Florida|GA:Georgia|HI:Hawaii|ID:Idaho|IL:Illinois|IN:Indiana|IA:Iowa|KS:Kansas|KY:Kentucky|LA:Louisiana|ME:Maine|MD:Maryland|MA:Massachusetts|MI:Michigan|MN:Minnesota|MS:Mississippi|MO:Missouri|MT:Montana|NE:Nebraska|NV:Nevada|NH:New Hampshire|NJ:New Jersey|NM:New Mexico|NY:New York|NC:North Carolina|ND:North Dakota|OH:Ohio|OK:Oklahoma|OR:Oregon|PA:Pennsylvania|RI:Rhode Island|SC:South Carolina|SD:South Dakota|TN:Tennessee|TX:Texas|UT:Utah|VT:Vermont|VA:Virginia|WA:Washington|WV:West Virginia|WI:Wisconsin|WY:Wyoming".split("|").map(x=>x.split(":"));
+  const pair=arr=>arr.map(x=>[x,x]),bool=[["true","Yes"],["false","No"]];
+  const household=group("Household");
+  add(household,"birthDate","Your birth date","date");
+  add(household,"maritalStatus","Marital status","select",pair(["Single","Married","Divorced","Widowed"]));
+  add(household,"filingStatus","Tax filing status","select",pair(["Single","Married Filing Jointly","Married Filing Separately","Head of Household","Qualifying Surviving Spouse"]));
+  add(household,"state","State of residence","select",states);
+  const retirement=group("Retirement");
+  add(retirement,"retired","Already retired","select",bool);add(retirement,"retirementAge","Planned retirement age","number");
+  const spouse=group("Spouse");
+  add(spouse,"spouseBirthDate","Spouse birth date","date");add(spouse,"spouseRetired","Spouse already retired","select",bool);add(spouse,"spouseRetirementAge","Spouse planned retirement age","number");
+  spouse.append(el("small","Spouse fields are used only for an applicable household. Review income, expenses and tax filing status when changing marital status."));
+  const social=group("Social Security Income");
+  function benefit(key,label,person){
+   const prior=defaults[key]??(data.general.socialSecurity?.mode==="estimate"?{mode:"estimate"}:data.general.socialSecurity?.[person]??{mode:"none"});
+   const priorLabel=prior.mode==="estimate"?"Estimated in General Settings":prior.mode==="none"?"No benefit":prior.mode+" — $"+Number(prior.monthly||0).toLocaleString("en-US")+"/mo";
+   const old=saved[key]||{},mode=select([["","Inherit ("+priorLabel+")"],["receiving","Already receiving"],["known","Expected future benefit"],["none","No benefit"]]);mode.value=old.mode||"";
+   field(social,label,mode,"28em");
+   const amt=el("input");amt.type="number";amt.min="0";amt.step=".01";amt.value=old.monthly??prior.monthly??"";const amountRow=field(social,label+" gross monthly benefit ($)",amt,"10em");
+   const start=el("input");start.type="date";start.value=old.beginDate??prior.beginDate??"";const dateRow=field(social,label+" benefit starting date",start,"11em");
+   const update=()=>{const show=mode.value==="receiving"||mode.value==="known";amountRow.style.display=show?"grid":"none";amt.disabled=!show;amt.required=show;dateRow.style.display=mode.value==="known"?"grid":"none";start.disabled=mode.value!=="known";start.required=!start.disabled;};mode.onchange=update;update();benefits[key]={mode,amt,start,update,prior};
+  }
+  benefit("primarySocialSecurity","Your Social Security","primary");benefit("spouseSocialSecurity","Spouse Social Security","spouse");
+  social.append(el("small","Inherited estimates remain in General Settings. If a scenario changes the household or claiming assumptions, supply revised benefit amounts or review the estimate before running the plan."));
+  const values=()=>{const overrides={};for(const [key,{input,type}] of Object.entries(controls)){const v=input.value;overrides[key]=v===""?null:type==="number"?Number(v):key==="retired"||key==="spouseRetired"?v==="true":v;}
+   for(const [key,{mode,amt,start}] of Object.entries(benefits))overrides[key]=!mode.value?null:mode.value==="none"?{mode:"none"}:{mode:mode.value,monthly:amt.value===""?null:Number(amt.value),beginDate:mode.value==="known"?start.value:null,cola:true};return overrides;};
+  const draft=()=>JSON.stringify({name:name.value,overrides:values()});let original=draft(),saving=false;root._planningHistory={...history.state};root._dirty=()=>draft()!==original;root._canLeave=()=>!saving&&(!root._dirty()||confirm("Abandon your unsaved changes?"));
+  const status=el("p");status.setAttribute("role","status");status.style.margin="0";
+  const actions=el("div",null,"editor-actions"),reset=button("Reset to Defaults",()=>{if(saving)return;for(const {input} of Object.values(controls))input.value="";for(const {mode,amt,start,update,prior} of Object.values(benefits)){mode.value="";amt.value=prior.monthly??"";start.value=prior.beginDate??"";update();}}),cancel=button("Cancel",()=>document.getElementById("back")?.click()),save=el("button","Save","editor-primary");
+  reset.className=cancel.className="editor-secondary";save.type="submit";actions.style.cssText="display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap";actions.append(reset,cancel,save);form.append(status,actions);
+  form.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();form.requestSubmit();}});
+  form.onsubmit=async e=>{e.preventDefault();if(saving)return;saving=true;save.disabled=cancel.disabled=reset.disabled=true;status.textContent="Saving…";try{await api.saveHouseholdScenario({id:s?.id||null,base,name:name.value.trim(),details:{overrides:values()}},data._occ);original=draft();saving=false;if(root.isConnected){root._canLeave=()=>true;root._dirty=()=>false;if(options.returnToList)options.returnToList();else document.getElementById("back")?.click();}}catch(err){status.textContent=err.message+(err.code==="MFP_OCC"?" Return to the scenario list and reopen before retrying.":"");}finally{saving=false;save.disabled=cancel.disabled=reset.disabled=false;}};
+  (base?controls.maritalStatus.input:name).focus({preventScroll:true});
+ }
  function plans(root,data){root.append(el("p","Projections will start on the current date and run until available funds are depleted or age 115 is reached, whichever comes first."));for(const p of data.plans){root.append(el("h3",p.name));const selected=new Set(p.scenarioIds);table(root,["Use","Type","Scenario"],data.scenarios.map(s=>[selected.has(s.id)?"✓":"",labels[s.kind]||s.kind,scenarioName(s)]));const b=button("Run Projection",()=>{});b.disabled=true;root.append(b);}root.append(el("p","Plan maintenance and the projection engine are not yet available."));}
  async function render(host,page,open,options={}){
   if(!isPage(page))return;const root=el("section",null,"mfp-planning");host.append(root);root.append(el("p","Loading planning settings…"));
@@ -340,7 +396,7 @@
    if(page==="Planning")menu(root,data,open);
    else if(page==="General Settings")general(root,data,open);
    else if(!data.general){root.append(el("p","Complete General Settings first."),button("General Settings",()=>open("General Settings")));}
-   else if(page==="Scenarios")scenarios(root,data,open);else if(page==="Income Scenarios"||page==="Expense Scenarios"||page==="Assumption Scenarios")scenarioList(root,data,open,options,page==="Assumption Scenarios"?"assumptions":page==="Expense Scenarios"?"expense":"income");else if(page==="Strategy Scenarios")scenarioList(root,data,open,options,"strategies");else if(page==="Edit Strategy Scenario")editStrategies(root,data,options);else if(page==="Edit Assumption Scenario")editAssumptions(root,data,options);else if(page==="Edit Income Scenario"||page==="Edit Expense Scenario")editScenario(root,data,options,page==="Edit Expense Scenario"?"expense":"income");else plans(root,data);
+   else if(page==="Scenarios")scenarios(root,data,open);else if(page==="Income Scenarios"||page==="Expense Scenarios"||page==="Assumption Scenarios")scenarioList(root,data,open,options,page==="Assumption Scenarios"?"assumptions":page==="Expense Scenarios"?"expense":"income");else if(page==="Household Scenarios")scenarioList(root,data,open,options,"household");else if(page==="Edit Household Scenario")editHousehold(root,data,options);else if(page==="Strategy Scenarios")scenarioList(root,data,open,options,"strategies");else if(page==="Edit Strategy Scenario")editStrategies(root,data,options);else if(page==="Edit Assumption Scenario")editAssumptions(root,data,options);else if(page==="Edit Income Scenario"||page==="Edit Expense Scenario")editScenario(root,data,options,page==="Edit Expense Scenario"?"expense":"income");else plans(root,data);
    if(!document.querySelector("dialog[open]")&&!host.contains(document.activeElement))root.querySelector("button:not([disabled]),input:not([disabled])")?.focus({preventScroll:true});
   }catch(e){if(root.isConnected)root.textContent=e.message;}
  }
