@@ -2,7 +2,7 @@
 (function(){
  "use strict";
  const scriptURL=document.currentScript.src;
- const pages={"Planning":{parent:null},"General Settings":{parent:"Planning"},"Scenarios":{parent:"Planning"},"Income Scenarios":{parent:"Scenarios"},"Edit Income Scenario":{parent:"Income Scenarios"},"Expense Scenarios":{parent:"Scenarios"},"Edit Expense Scenario":{parent:"Expense Scenarios"},"Assumption Scenarios":{parent:"Scenarios"},"Edit Assumption Scenario":{parent:"Assumption Scenarios"},"Plans":{parent:"Planning"}};
+ const pages={"Planning":{parent:null},"General Settings":{parent:"Planning"},"Scenarios":{parent:"Planning"},"Income Scenarios":{parent:"Scenarios"},"Edit Income Scenario":{parent:"Income Scenarios"},"Expense Scenarios":{parent:"Scenarios"},"Edit Expense Scenario":{parent:"Expense Scenarios"},"Assumption Scenarios":{parent:"Scenarios"},"Edit Assumption Scenario":{parent:"Assumption Scenarios"},"Strategy Scenarios":{parent:"Scenarios"},"Edit Strategy Scenario":{parent:"Strategy Scenarios"},"Plans":{parent:"Planning"}};
  const sections=[["General Settings","⚙️","Personal and household information"],["Scenarios","📋","Income, expenses, assumptions and strategies"],["Plans","📁","Select scenarios for a financial projection"]];
  const labels={income:"Income",expense:"Expense",assumptions:"Economic Assumptions",strategies:"Strategies",household:"Household",assets:"Assets & Liabilities"};
  function isPage(page){return Object.prototype.hasOwnProperty.call(pages,page);}
@@ -133,7 +133,8 @@
  const isBaseIncome=s=>["Base Income Scenario","Base Income","Default Income"].includes(s.name);
  const baseExpenseName="Base Expense Scenario",isBaseExpense=s=>["Base Expense Scenario","Base Expenses","Default Expenses"].includes(s.name);
  const baseAssumptionName="Base Economic Assumptions",isBaseAssumption=s=>["Base Economic Assumptions","Default Economic Assumptions","Base Assumption Scenario"].includes(s.name);
- const scenarioName=s=>s.kind==="income"&&isBaseIncome(s)?baseIncomeName:s.kind==="expense"&&isBaseExpense(s)?baseExpenseName:s.kind==="assumptions"&&isBaseAssumption(s)?baseAssumptionName:s.name;
+ const baseStrategyName="Base Strategies",isBaseStrategy=s=>["Base Strategies","Default Strategies"].includes(s.name);
+ const scenarioName=s=>s.kind==="strategies"&&isBaseStrategy(s)?baseStrategyName:s.kind==="income"&&isBaseIncome(s)?baseIncomeName:s.kind==="expense"&&isBaseExpense(s)?baseExpenseName:s.kind==="assumptions"&&isBaseAssumption(s)?baseAssumptionName:s.name;
  const expenseTypes=["Living","Medical","Donations"];
  const expenseSourceLabels={budgetMonth:"Budget month × 12",budgetYear:"Budget year",history:"Average historical expenses",none:"None"};
  function defaultBudgetMonth(){const d=new Date();d.setDate(1);d.setMonth(d.getMonth()+1);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");}
@@ -149,8 +150,8 @@
  function scenarios(root,data,open){
   const menu=el("div",null,"mfp-import-source-grid mfp-report-menu");
   for(const [kind,label] of Object.entries(labels)){
-   const b=el("button",null,"mfp-import-source-card");b.type="button";b.append(el("span",kind==="income"?"💵":"📋","mfp-import-source-icon"),el("span",label+" Scenarios","mfp-import-source-name"),el("span",data.scenarios.filter(s=>s.kind===kind).length+" scenario(s)"+(["income","expense","assumptions"].includes(kind)?"":" · maintenance coming soon"),"mfp-import-source-detail"));
-   b.disabled=!["income","expense","assumptions"].includes(kind);b.onclick=()=>open(kind==="assumptions"?"Assumption Scenarios":kind==="expense"?"Expense Scenarios":"Income Scenarios");menu.append(b);
+   const b=el("button",null,"mfp-import-source-card");b.type="button";b.append(el("span",kind==="income"?"💵":"📋","mfp-import-source-icon"),el("span",(kind==="strategies"?"Strategy":label)+" Scenarios","mfp-import-source-name"),el("span",data.scenarios.filter(s=>s.kind===kind).length+" scenario(s)"+(["income","expense","assumptions","strategies"].includes(kind)?"":" · maintenance coming soon"),"mfp-import-source-detail"));
+   b.disabled=!["income","expense","assumptions","strategies"].includes(kind);b.onclick=()=>open(kind==="strategies"?"Strategy Scenarios":kind==="assumptions"?"Assumption Scenarios":kind==="expense"?"Expense Scenarios":"Income Scenarios");menu.append(b);
   }root.append(menu);
  }
  const pencil='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20H4v-8M15 5l4 4M8 16l1-4L19 2l4 4-10 10-5 1z"/></svg>';
@@ -171,7 +172,7 @@
   return {api,grid,setRows(next){api.setGridOption("rowData",next);grid.style.height="clamp(110px,"+(34+next.length*29)+"px,52dvh)";},focus(id){const node=api.getRowNode(String(id));if(node?.rowIndex!=null){api.ensureIndexVisible(node.rowIndex);api.setFocusedCell(node.rowIndex,"edit");}}};
  }
  function scenarioList(root,data,open,options,kind){
-  const expense=kind==="expense",assumptions=kind==="assumptions",label=assumptions?"Assumption":expense?"Expense":"Income",isBase=assumptions?isBaseAssumption:expense?isBaseExpense:isBaseIncome;
+  const expense=kind==="expense",assumptions=kind==="assumptions",strategies=kind==="strategies",label=strategies?"Strategy":assumptions?"Assumption":expense?"Expense":"Income",isBase=strategies?isBaseStrategy:assumptions?isBaseAssumption:expense?isBaseExpense:isBaseIncome;
   let current=data,busy=false,grid;const all=()=>current.scenarios.filter(s=>s.kind===kind).sort((a,b)=>Number(isBase(b))-Number(isBase(a)));
   const edit=(s,base=false)=>{if(root.isConnected&&!busy)open("Edit "+label+" Scenario",{planningScenario:{id:s?.id||null,base:base||!!s&&isBase(s)}});};
   const add=()=>edit(null,!all().length);
@@ -183,11 +184,11 @@
    if(busy||isBase(r.scenario))return;
    if(!confirm("Delete "+label.toLowerCase()+" scenario "+r.name+"?"))return;
    busy=true;addControl.disabled=true;status.textContent="Deleting…";
-   try{const index=rows().findIndex(x=>x.id===r.id);await window.MFPInstalledDatabase[assumptions?"deleteAssumptionScenario":expense?"deleteExpenseScenario":"deleteIncomeScenario"](r.id,current._occ);current=await window.MFPInstalledDatabase.loadPlanning();if(root.isConnected){const next=rows();grid?.setRows(next);status.textContent="";const focus=next[Math.min(index,next.length-1)];if(focus)grid?.focus(focus.id);else addControl.focus();}}
+   try{const index=rows().findIndex(x=>x.id===r.id);await window.MFPInstalledDatabase[strategies?"deleteStrategyScenario":assumptions?"deleteAssumptionScenario":expense?"deleteExpenseScenario":"deleteIncomeScenario"](r.id,current._occ);current=await window.MFPInstalledDatabase.loadPlanning();if(root.isConnected){const next=rows();grid?.setRows(next);status.textContent="";const focus=next[Math.min(index,next.length-1)];if(focus)grid?.focus(focus.id);else addControl.focus();}}
    catch(e){status.textContent=e.message;if(e.code==="MFP_OCC"){try{current=await window.MFPInstalledDatabase.loadPlanning();if(root.isConnected)grid?.setRows(rows());}catch{}}}
    finally{busy=false;addControl.disabled=false;}
   }
-  grid=makeGrid(root,host,[{field:"name",headerName:"Scenario",flex:1,minWidth:160},...(expense?[{field:"baseline",headerName:"Baseline",width:170}]:[]),...(!assumptions?[{field:"sources",headerName:"Sources",width:86}]:[])],rows(),r=>edit(r.scenario),add,remove,r=>!isBase(r.scenario));
+  grid=makeGrid(root,host,[{field:"name",headerName:"Scenario",flex:1,minWidth:160},...(expense?[{field:"baseline",headerName:"Baseline",width:170}]:[]),...(!assumptions&&!strategies?[{field:"sources",headerName:"Sources",width:86}]:[])],rows(),r=>edit(r.scenario),add,remove,r=>!isBase(r.scenario));
   const list=all();if(!options.fromHistory){if(list.length===0)edit(null,true);else if(list.length===1&&isBase(list[0]))edit(list[0]);}
  }
  function sourceDialog(initial,onSave,onDelete,onClose,expense=false){
@@ -295,6 +296,43 @@
   form.onsubmit=async e=>{e.preventDefault();if(saving)return;const overrides={};for(const [key,input] of Object.entries(controls)){if(input.value===""){overrides[key]=null;continue;}const n=Number(input.value);if(!Number.isFinite(n)){status.textContent="Enter a valid value or leave the assumption blank.";return;}overrides[key]=matchesDefault(key,n)?null:isRate(key)?n/100:n;}saving=true;save.disabled=cancel.disabled=reset.disabled=true;status.textContent="Saving…";try{await api.saveAssumptionScenario({id:s?.id||null,base,name:name.value.trim(),details:{overrides}},data._occ);original=draft();saving=false;if(root.isConnected)document.getElementById("back")?.click();}catch(err){status.textContent=err.message+(err.code==="MFP_OCC"?" Return to the scenario list and reopen before retrying.":"");}finally{saving=false;save.disabled=cancel.disabled=reset.disabled=false;}};
   reset.title="Clear all overrides and inherit scenario or application defaults";(base?controls.CpiU:name).focus({preventScroll:true});
  }
+
+ const rothStrategyOptions={"None":"No Roth conversions","BracketFill":"Fill current tax bracket","BracketFill_IRMAA":"Fill bracket, respect IRMAA","BracketFill_ACA_Ignore":"Fill bracket, ignore ACA limits","BracketFill_IgnoreAllLimits":"Fill bracket, ignore IRMAA and ACA limits","IRMAA_TargetTier":"Target IRMAA tier","IRMAA_Ignore":"Ignore IRMAA","RMD_Only":"RMD-sized conversion","RMD_PlusBracket":"RMD-sized amount plus bracket headroom","PreSocialSecurity":"Before Social Security","PreRMD":"Before RMD age","TargetRothBalance":"Target Roth balance","SmoothSpending":"Smooth spendable income"};
+ const qcdStrategyOptions={"None":"No QCD","PlannedOnly":"Planned giving only","MaxAllowed":"Maximum allowed (or RMD if smaller)","OptimizeToRMD":"Reduce taxable RMD","OptimizeToIRMAA":"Reduce MAGI up to planned giving","PlannedPlusOptimize":"Planned giving plus optimization"};
+ function editStrategies(root,data,options){
+  const api=window.MFPInstalledDatabase,selection=options.planningScenario||{},s=data.scenarios.find(x=>x.kind==="strategies"&&x.id===selection.id),base=!!selection.base||!!s&&isBaseStrategy(s);
+  if(selection.id&&!s){root.append(el("p","Scenario no longer exists."));return;}
+  const saved=s?.details?.overrides||{},baseValues=base?{}:data.scenarios.find(x=>x.kind==="strategies"&&isBaseStrategy(x))?.details?.overrides||{};
+  const baseRoth=baseValues.roth||{type:"None",intensity:1,targetIrmaaTier:0,targetRothPercent:1},baseQcd=baseValues.qcd||{type:"None"};
+  const form=el("form",null,"transaction-form");form.style.cssText="display:grid;gap:12px;min-width:0;padding:8px 4px;box-sizing:border-box";root.append(form);
+  const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseStrategyName:s?.name||"";name.readOnly=base;compactControl(name,"24em");nameLabel.append(name);form.append(nameLabel);
+  const note=el("p","The first selected scenario that sets each strategy takes precedence. Inherit uses the next scenario or Base; No explicitly disables the strategy.");note.style.cssText="margin:0;color:#526575;font-size:.9rem";form.append(note);
+  const group=heading=>{const g=el("fieldset");g.style.cssText="display:grid;gap:10px;min-width:0;margin:0;padding:12px;border:1px solid #b9cbd8;border-radius:8px";g.append(el("legend",heading));form.append(g);return g;};
+  const field=(g,label,control,width)=>{const l=el("label",label);l.style.cssText="display:grid;gap:4px;min-width:0";compactControl(control,width);l.append(control);g.append(l);return l;};
+  const select=(opts,value)=>{const a=el("select");for(const [k,v] of Object.entries(opts)){const o=el("option",v);o.value=k;a.append(o);}a.value=value;return a;};
+  const num=(v,min,max,step)=>{const n=el("input");n.type="number";n.min=String(min);n.max=String(max);n.step=String(step);n.required=true;n.value=String(v);return n;};
+  const roth=group("Roth Conversions");
+  const rothType=select({...(!base?{"":"Inherit (Base: "+rothStrategyOptions[baseRoth.type]+")"}:{"":"Default (No Roth conversions)"}),...rothStrategyOptions},saved.roth?.type||"");
+  field(roth,"Roth conversion strategy",rothType,"30em");
+  const intensity=num((saved.roth?.intensity??baseRoth.intensity??1)*100,0,200,.01),intensityRow=field(roth,"Conversion intensity (%)",intensity,"9em");
+  const tier=select(Object.fromEntries(Array.from({length:6},(_,i)=>[i,"Tier "+i])),String(saved.roth?.targetIrmaaTier??baseRoth.targetIrmaaTier??0)),tierRow=field(roth,"Target IRMAA tier",tier,"12em");
+  const target=num((saved.roth?.targetRothPercent??baseRoth.targetRothPercent??1)*100,0,100,.01),targetRow=field(roth,"Target Roth share of assets (%)",target,"9em");
+  const help=el("small","Intensity adjusts the calculated conversion amount. RMD-sized strategies use the RMD as a sizing reference only; the required distribution itself cannot be converted.");help.style.color="#526575";roth.append(help);
+  const update=()=>{const active=rothType.value!==""&&rothType.value!=="None";for(const [row,control,visible] of [[intensityRow,intensity,active],[tierRow,tier,rothType.value==="IRMAA_TargetTier"],[targetRow,target,rothType.value==="TargetRothBalance"]]){row.style.display=visible?"grid":"none";control.disabled=!visible;}};
+  rothType.onchange=update;update();
+  const qcd=group("Qualified Charitable Distributions (QCD)");
+  const qcdType=select({...(!base?{"":"Inherit (Base: "+qcdStrategyOptions[baseQcd.type]+")"}:{"":"Default (No QCD)"}),...qcdStrategyOptions},saved.qcd?.type||"");
+  field(qcd,"QCD pattern",qcdType,"30em");
+  const giving=el("small","Planned annual giving comes from selected Expense Scenarios (Donations). The projection will apply the QCD pattern without counting planned giving twice.");giving.style.color="#526575";qcd.append(giving);
+  const draft=()=>({name:name.value,overrides:{roth:rothType.value?{type:rothType.value,intensity:intensity.disabled?1:Number(intensity.value)/100,targetIrmaaTier:tier.disabled?null:Number(tier.value),targetRothPercent:target.disabled?null:Number(target.value)/100}:null,qcd:qcdType.value?{type:qcdType.value}:null}});
+  let original=JSON.stringify(draft()),saving=false;root._planningHistory={...history.state};root._dirty=()=>JSON.stringify(draft())!==original;root._canLeave=()=>!saving&&(!root._dirty()||confirm("Abandon your unsaved changes?"));
+  const status=el("p");status.setAttribute("role","status");status.style.margin="0";
+  const actions=el("div",null,"editor-actions"),reset=button("Reset to Defaults",()=>{if(saving)return;rothType.value=qcdType.value="";intensity.value=String((baseRoth.intensity??1)*100);tier.value=String(baseRoth.targetIrmaaTier??0);target.value=String((baseRoth.targetRothPercent??1)*100);update();}),cancel=button("Cancel",()=>document.getElementById("back")?.click()),save=el("button","Save","editor-primary");
+  reset.className=cancel.className="editor-secondary";save.type="submit";actions.style.cssText="display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap";actions.append(reset,cancel,save);form.append(status,actions);
+  form.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();form.requestSubmit();}});
+  form.onsubmit=async e=>{e.preventDefault();if(saving)return;saving=true;save.disabled=cancel.disabled=reset.disabled=true;status.textContent="Saving…";try{const v=draft();await api.saveStrategyScenario({id:s?.id||null,base,name:v.name.trim(),details:{overrides:v.overrides}},data._occ);original=JSON.stringify(draft());saving=false;if(root.isConnected)document.getElementById("back")?.click();}catch(err){status.textContent=err.message+(err.code==="MFP_OCC"?" Return to the scenario list and reopen before retrying.":"");}finally{saving=false;save.disabled=cancel.disabled=reset.disabled=false;}};
+  (base?rothType:name).focus({preventScroll:true});
+ }
  function plans(root,data){root.append(el("p","Projections will start on the current date and run until available funds are depleted or age 115 is reached, whichever comes first."));for(const p of data.plans){root.append(el("h3",p.name));const selected=new Set(p.scenarioIds);table(root,["Use","Type","Scenario"],data.scenarios.map(s=>[selected.has(s.id)?"✓":"",labels[s.kind]||s.kind,scenarioName(s)]));const b=button("Run Projection",()=>{});b.disabled=true;root.append(b);}root.append(el("p","Plan maintenance and the projection engine are not yet available."));}
  async function render(host,page,open,options={}){
   if(!isPage(page))return;const root=el("section",null,"mfp-planning");host.append(root);root.append(el("p","Loading planning settings…"));
@@ -302,7 +340,7 @@
    if(page==="Planning")menu(root,data,open);
    else if(page==="General Settings")general(root,data,open);
    else if(!data.general){root.append(el("p","Complete General Settings first."),button("General Settings",()=>open("General Settings")));}
-   else if(page==="Scenarios")scenarios(root,data,open);else if(page==="Income Scenarios"||page==="Expense Scenarios"||page==="Assumption Scenarios")scenarioList(root,data,open,options,page==="Assumption Scenarios"?"assumptions":page==="Expense Scenarios"?"expense":"income");else if(page==="Edit Assumption Scenario")editAssumptions(root,data,options);else if(page==="Edit Income Scenario"||page==="Edit Expense Scenario")editScenario(root,data,options,page==="Edit Expense Scenario"?"expense":"income");else plans(root,data);
+   else if(page==="Scenarios")scenarios(root,data,open);else if(page==="Income Scenarios"||page==="Expense Scenarios"||page==="Assumption Scenarios")scenarioList(root,data,open,options,page==="Assumption Scenarios"?"assumptions":page==="Expense Scenarios"?"expense":"income");else if(page==="Strategy Scenarios")scenarioList(root,data,open,options,"strategies");else if(page==="Edit Strategy Scenario")editStrategies(root,data,options);else if(page==="Edit Assumption Scenario")editAssumptions(root,data,options);else if(page==="Edit Income Scenario"||page==="Edit Expense Scenario")editScenario(root,data,options,page==="Edit Expense Scenario"?"expense":"income");else plans(root,data);
    if(!document.querySelector("dialog[open]")&&!host.contains(document.activeElement))root.querySelector("button:not([disabled]),input:not([disabled])")?.focus({preventScroll:true});
   }catch(e){if(root.isConnected)root.textContent=e.message;}
  }
