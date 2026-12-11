@@ -345,6 +345,14 @@ function saveHouseholdScenario(input,baseline){
  for(const key of ["retired","spouseRetired"]){const v=vals[key];if(v!=null&&typeof v!=="boolean")throw Error("Invalid retirement status.");overrides[key]=v??null;}
  for(const key of ["retirementAge","spouseRetirementAge"]){const v=vals[key];if(v!=null&&(!Number.isInteger(v)||v<18||v>100))throw Error("Enter a retirement age from 18 to 100.");overrides[key]=v??null;}
  for(const key of ["primarySocialSecurity","spouseSocialSecurity"]){const v=vals[key];if(v==null){overrides[key]=null;continue;}if(!["receiving","known","none"].includes(v.mode))throw Error("Invalid Social Security benefit status.");if(v.mode==="none"){overrides[key]={mode:"none"};continue;}if(typeof v.monthly!=="number"||!Number.isFinite(v.monthly)||v.monthly<0)throw Error("Enter a valid gross monthly Social Security benefit.");if(v.mode==="known"&&!realDate(v.beginDate))throw Error("Enter a valid benefit starting date.");overrides[key]={mode:v.mode,monthly:Math.round(v.monthly*100)/100,beginDate:v.mode==="known"?v.beginDate:null,cola:true};}
+ const estimate=vals.socialSecurityEstimate;
+ if(estimate!=null){
+  const inputs=estimate.inputs,selected=estimate.selection;
+  if(estimate.mode!=="estimate"||!inputs||!realDate(inputs.birthDate)||inputs.birthDate>today||!choices.maritalStatus.includes(inputs.filingStatus)||inputs.filingStatus==="Married"&&(!realDate(inputs.spouseBirthDate)||inputs.spouseBirthDate>today)||!selected||!Array.isArray(selected.cumulativeByYear)||!selected.cumulativeByYear.length||selected.cumulativeByYear.some(r=>!Number.isInteger(r.year)||!Number.isFinite(r.primaryIncome)||!Number.isFinite(r.spouseIncome)||r.primaryIncome<0||r.spouseIncome<0))throw Error("Run the Social Security calculator and select a valid alternative.");
+  for(const key of ["annualEarnings","spouseAnnualEarnings"])if((key==="annualEarnings"||inputs.filingStatus!=="Single")&&(typeof inputs[key]!=="number"||!Number.isFinite(inputs[key])||inputs[key]<0))throw Error("Invalid calculator earnings.");
+  if(overrides.primarySocialSecurity!=null||overrides.spouseSocialSecurity!=null)throw Error("Choose either a household estimate or manual benefit overrides.");
+  overrides.socialSecurityEstimate={mode:"estimate",inputs,selection:selected,reference:estimate.reference,cola:true};
+ }else overrides.socialSecurityEstimate=null;
  const details={overrides,reviewed:true};
  const result=commitWorkingCopy(()=>{
   nx("INSERT INTO mfp_planning_scenarios(id,name,kind,details_json) VALUES(?,?,'household',?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,details_json=excluded.details_json",[id,name,JSON.stringify(details)]);
