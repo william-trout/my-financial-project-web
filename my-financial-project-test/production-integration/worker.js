@@ -1,5 +1,5 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261210-486";
-import {createDispatcher} from "./service-contract.js?v=20261210-503";
+import {createDispatcher} from "./service-contract.js?v=20261211-509";
 import "./empower-preview-core.js?v=20261209-414";
 import "./schedule-core.js?v=20261209-447";
 
@@ -297,7 +297,7 @@ function saveStrategyScenario(input,baseline){
  if(input.id&&(!existing||existing.kind!=="strategies"))throw Error("Strategy scenario not found.");
  if(existing&&base!==!!existingBase||base&&name!==baseNames[0]||!base&&baseNames.some(x=>x.toLowerCase()===name.toLowerCase()))throw Error("The Base Strategies name is reserved.");
  if(base&&!existing&&no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE kind='strategies' AND name IN (?,?,?)",baseNames))throw Error("Base Strategies already exists.");
- if(no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE kind='strategies' AND lower(name)=lower(?) AND id<>?",[name,id]))throw Error("An strategy scenario with that name already exists.");
+ if(no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE kind='strategies' AND lower(name)=lower(?) AND id<>?",[name,id]))throw Error("A strategy scenario with that name already exists.");
  const inputValues=input.details?.overrides||{},overrides={roth:null,qcd:null};
  const roth=inputValues.roth,qcd=inputValues.qcd;
  if(roth!=null){
@@ -310,6 +310,8 @@ function saveStrategyScenario(input,baseline){
   overrides.roth={type:roth.type,intensity,targetIrmaaTier:tier,targetRothPercent:target};
  }
  if(qcd!=null){if(!["None","PlannedOnly","MaxAllowed","OptimizeToRMD","OptimizeToIRMAA","PlannedPlusOptimize"].includes(qcd.type))throw Error("Invalid QCD strategy.");overrides.qcd={type:qcd.type};}
+ if(base&&overrides.roth?.type==="SmoothSpending"&&overrides.roth.intensity===1)overrides.roth=null;
+ if(base&&overrides.qcd?.type==="PlannedOnly")overrides.qcd=null;
  const details={overrides,reviewed:true};
  const result=commitWorkingCopy(()=>{
   nx("INSERT INTO mfp_planning_scenarios(id,name,kind,details_json) VALUES(?,?,'strategies',?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,details_json=excluded.details_json",[id,name,JSON.stringify(details)]);
