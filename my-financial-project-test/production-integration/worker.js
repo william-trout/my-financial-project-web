@@ -149,8 +149,10 @@ function savePlanningGeneral(input,baseline){
  v.birthDate=date("birthDate",true);v.maritalStatus=String(input.maritalStatus??"");if(!["Single","Married","Divorced","Widowed"].includes(v.maritalStatus))throw Error("Choose marital status.");
  v.filingStatus=String(input.filingStatus??"");if(!["Single","Married Filing Jointly","Married Filing Separately","Head of Household","Qualifying Surviving Spouse"].includes(v.filingStatus))throw Error("Choose filing status.");
  v.state=String(input.state??"");if(!/^(AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)$/.test(v.state))throw Error("Choose state of residence.");
- v.retired=input.retired===true;v.retirementAge=integer("retirementAge",18,100,!v.retired);v.endAge=integer("endAge",18,120,true);if(v.retirementAge!=null&&v.endAge<v.retirementAge)throw Error("Ending age must not precede retirement age.");
- v.startDate=String(input.startDate??"");if(!realDate(v.startDate))throw Error("Choose a valid projection start date.");if(v.startDate<v.birthDate||Number(v.startDate.slice(0,4))-Number(v.birthDate.slice(0,4))>v.endAge)throw Error("Invalid projection age range.");
+ v.retired=input.retired===true;v.retirementAge=integer("retirementAge",18,100,!v.retired);
+ // Projection horizon is a run option, not household data. Preserve any legacy preferences until plan-run maintenance is implemented.
+ const priorGeneralRow=no("SELECT settings_json FROM mfp_planning_general WHERE id=1");
+ if(priorGeneralRow){const priorGeneral=JSON.parse(priorGeneralRow.settings_json);for(const key of ["startDate","endAge"])if(priorGeneral[key]!=null)v[key]=priorGeneral[key];}
  v.annualEarnings=earnings("annualEarnings");v.earningsYear=integer("earningsYear",1900,Number(today.slice(0,4)),v.annualEarnings!==null);
  const married=v.maritalStatus==="Married";v.spouseBirthDate=date("spouseBirthDate",married);v.spouseRetired=input.spouseRetired===true;v.spouseRetirementAge=integer("spouseRetirementAge",18,100,married&&!v.spouseRetired);v.spouseAnnualEarnings=earnings("spouseAnnualEarnings");v.spouseEarningsYear=integer("spouseEarningsYear",1900,Number(today.slice(0,4)),v.spouseAnnualEarnings!==null);
  if(!married){v.spouseBirthDate=null;v.spouseRetired=false;v.spouseRetirementAge=null;v.spouseAnnualEarnings=null;v.spouseEarningsYear=null;}
