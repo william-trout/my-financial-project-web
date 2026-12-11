@@ -417,7 +417,7 @@ function savePlanningPlan(input,baseline){
   const existing=no("SELECT id,name FROM mfp_planning_plans WHERE id=?",[id]);
   if(input.id&&!existing)throw Error("Plan no longer exists.");
   if(existing&&["Base Plan","My Financial Plan"].includes(existing.name)&&name!==existing.name)throw Error("The Base Plan cannot be renamed.");
-  if(!existing&&["base plan","my financial plan"].includes(name.toLowerCase()))throw Error("Choose a different Plan name.");
+  if(!["Base Plan","My Financial Plan"].includes(existing?.name)&&["base plan","my financial plan"].includes(name.toLowerCase()))throw Error("Choose a different Plan name.");
   if(no("SELECT 1 AS ok FROM mfp_planning_plans WHERE lower(name)=lower(?) AND id<>?",[name,id]))throw Error("A Plan with that name already exists.");
   for(const scenarioId of ids)if(!no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE id=?",[scenarioId]))throw Error("A selected scenario no longer exists.");
   nx("INSERT INTO mfp_planning_plans(id,name) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name",[id,name]);
