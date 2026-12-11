@@ -1,14 +1,15 @@
 /* Shared database integrity checks, identical for live database and immutable snapshots. */
-const SCHEMA=8;
+const SCHEMA=9;
 function bindArgs(args=[]){return args.map(v=>v===undefined?null:v);}
 function execOptions(sql,args=[],extra={}){const bind=bindArgs(args);return bind.length?{sql,...extra,bind}:{sql,...extra};}
 function rows(db,sql,bind=[]){return db.exec(execOptions(sql,bind,{rowMode:"object",returnValue:"resultRows"}));}
 function one(db,sql,bind=[]){return rows(db,sql,bind)[0];}
 export function verify(db,full=true){
- if(![5,6,7,SCHEMA].includes(one(db,"PRAGMA user_version").user_version))throw Error("Schema 5, 6, 7 or 8 SQLite file required.");
+ if(![5,6,7,8,SCHEMA].includes(one(db,"PRAGMA user_version").user_version))throw Error("Schema 5 through 9 SQLite file required.");
  for(const t of ["accounts","transactions","categories","payees","category_groups","transaction_splits","monthly_budgets","monthly_allocations","mfp_monthly_activity","mfp_monthly_balances","mfp_monthly_summary"])if(!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Missing required table "+t);
  if(one(db,"PRAGMA user_version").user_version>=7){for(const t of ["mfp_payee_groups","mfp_payee_group_members"])if(!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Missing required table "+t);}
- if(one(db,"PRAGMA user_version").user_version===8){for(const t of ["scheduled_transactions","mfp_scheduled_occurrences"])if(!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Missing required table "+t);}
+ if(one(db,"PRAGMA user_version").user_version>=8){for(const t of ["scheduled_transactions","mfp_scheduled_occurrences"])if(!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Missing required table "+t);}
+ if(one(db,"PRAGMA user_version").user_version===9){for(const t of ["mfp_planning_general","mfp_planning_scenarios","mfp_planning_plans","mfp_planning_plan_scenarios","mfp_planning_reference_data"])if(!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Missing required table "+t);for(const t of ["accounts","categories","category_groups"])if(!rows(db,"PRAGMA table_info("+t+")").some(c=>c.name==="planning_class"))throw Error("Missing classification column "+t);if(one(db,"SELECT value FROM mfp_s6_settings WHERE key='planning-schema-revision'")?.value!=="1")throw Error("Outdated DS9 development database. Use a fresh DS8 test copy.");}
  if(full&&Object.values(one(db,"PRAGMA integrity_check"))[0]!=="ok")throw Error("Database integrity check failed.");
  return Object.fromEntries(["accounts","transactions","categories","monthly_allocations"].map(t=>[t,one(db,"SELECT COUNT(*) AS n FROM "+t).n]));
 }
