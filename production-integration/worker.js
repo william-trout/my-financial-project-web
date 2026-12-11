@@ -1,5 +1,5 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261210-486";
-import {prepareInputs,monthAt} from "./mfp-plan-engine.js?v=20261211-527";
+import {prepareInputs,monthAt} from "./mfp-plan-engine.js?v=20261211-528";
 import {createDispatcher} from "./service-contract.js?v=20261211-521";
 import "./empower-preview-core.js?v=20261209-414";
 import "./schedule-core.js?v=20261209-447";
@@ -42,7 +42,7 @@ async function init(){
  progress("Initialize private OPFS pool");pool=await sqlite.installOpfsSAHPoolVfs({name:"mfp-opfs-production-integration-v1",directory:".mfp-opfs-production-integration-v1",initialCapacity:6,clearOnInit:false,preserveOnInitFailure:true});
 }
 
-const TRACKED=["transactions","transaction_splits","mfp_split_transfers","payees","mfp_transaction_notes","mfp_invalid_categories","monthly_budgets","monthly_allocations","categories","category_groups","mfp_category_order","accounts","mfp_closed_accounts","mfp_s6_account_order","mfp_import_configuration","mfp_s6_reconciliation_statement","mfp_payee_groups","mfp_payee_group_members","scheduled_transactions","mfp_scheduled_occurrences","mfp_planning_general","mfp_planning_scenarios","mfp_planning_plans","mfp_planning_plan_scenarios","mfp_planning_loan_terms"];
+const TRACKED=["transactions","transaction_splits","mfp_split_transfers","payees","mfp_transaction_notes","mfp_invalid_categories","monthly_budgets","monthly_allocations","categories","category_groups","mfp_category_order","accounts","mfp_closed_accounts","mfp_s6_account_order","mfp_import_configuration","mfp_s6_reconciliation_statement","mfp_payee_groups","mfp_payee_group_members","scheduled_transactions","mfp_scheduled_occurrences","mfp_planning_general","mfp_planning_scenarios","mfp_planning_plans","mfp_planning_plan_scenarios","mfp_planning_loan_terms","mfp_planning_debt_repayment"];
 const qi=n=>'"'+String(n).replaceAll('"','""')+'"';
 const qs=n=>"'"+String(n).replaceAll("'","''")+"'";
 function nx(sql,bind=[]){return native.exec(execOptions(sql,bind));}
@@ -99,7 +99,7 @@ function checkedClass(value,allowed){if(value==null||value==="")return null;if(!
 function defaultAccountClass(type){const k=String(type??"").toLowerCase().replace(/[\s_\-/&]+/g,"");if(["checking","savings","cash","paypal","merchantaccount","bank","bankaccount","cashbanking","moneymarket","moneymarketaccount"].includes(k))return "Taxable";if(["credit","creditcard","lineofcredit","revolvingcredit","heloc","mortgage","otherliability","liability","loan","installmentloan"].includes(k))return "Liability";if(["otherasset","asset"].includes(k))return "Other Asset";return null;}
 function installSchema9(){
  const v=no("PRAGMA user_version").user_version;
- if(v===9){if(no("SELECT value FROM mfp_s6_settings WHERE key='planning-schema-revision'")?.value!=="1")throw Error("Outdated DS9 development database. Start with a fresh DS8 test copy.");if(!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_planning_loan_terms'"))tx(()=>{nx("CREATE TABLE mfp_planning_loan_terms(account_id TEXT PRIMARY KEY,annual_rate REAL NOT NULL,term_months INTEGER NOT NULL)");nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[crypto.randomUUID()]);});return;}
+ if(v===9){if(no("SELECT value FROM mfp_s6_settings WHERE key='planning-schema-revision'")?.value!=="1")throw Error("Outdated DS9 development database. Start with a fresh DS8 test copy.");const missingLoan=!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_planning_loan_terms'"),missingRepay=!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_planning_debt_repayment'");if(missingLoan||missingRepay)tx(()=>{if(missingLoan)nx("CREATE TABLE mfp_planning_loan_terms(account_id TEXT PRIMARY KEY,annual_rate REAL NOT NULL,term_months INTEGER NOT NULL)");if(missingRepay)nx("CREATE TABLE mfp_planning_debt_repayment(account_id TEXT PRIMARY KEY,mode TEXT NOT NULL CHECK(mode IN ('monthly','amortized','carry')),payment_account_id TEXT)");nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[crypto.randomUUID()]);});return;}
  if(v!==8)throw Error("Schema 8 required for planning upgrade.");
  progress("Upgrade budget to schema 9 — planning tables and classifications");
  tx(()=>{
@@ -107,7 +107,7 @@ function installSchema9(){
   // DS8 row-image history is not compatible with the additional columns.
   // User approved starting DS9 with empty undo/redo; financial rows remain.
   nx("DELETE FROM mfp_s6_history");
-  nx("CREATE TABLE mfp_planning_general(id INTEGER PRIMARY KEY CHECK(id=1),settings_json TEXT NOT NULL); CREATE TABLE mfp_planning_scenarios(id TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('income','expense','assumptions','strategies','household','assets')),details_json TEXT NOT NULL); CREATE TABLE mfp_planning_plans(id TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL); CREATE TABLE mfp_planning_plan_scenarios(plan_id TEXT NOT NULL REFERENCES mfp_planning_plans(id),scenario_id TEXT NOT NULL REFERENCES mfp_planning_scenarios(id),position INTEGER NOT NULL,PRIMARY KEY(plan_id,scenario_id)); CREATE TABLE mfp_planning_reference_data(id TEXT PRIMARY KEY NOT NULL,payload_json TEXT NOT NULL,version TEXT NOT NULL,fetched_at TEXT NOT NULL); CREATE TABLE mfp_planning_loan_terms(account_id TEXT PRIMARY KEY,annual_rate REAL NOT NULL,term_months INTEGER NOT NULL);");
+  nx("CREATE TABLE mfp_planning_general(id INTEGER PRIMARY KEY CHECK(id=1),settings_json TEXT NOT NULL); CREATE TABLE mfp_planning_scenarios(id TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('income','expense','assumptions','strategies','household','assets')),details_json TEXT NOT NULL); CREATE TABLE mfp_planning_plans(id TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL); CREATE TABLE mfp_planning_plan_scenarios(plan_id TEXT NOT NULL REFERENCES mfp_planning_plans(id),scenario_id TEXT NOT NULL REFERENCES mfp_planning_scenarios(id),position INTEGER NOT NULL,PRIMARY KEY(plan_id,scenario_id)); CREATE TABLE mfp_planning_reference_data(id TEXT PRIMARY KEY NOT NULL,payload_json TEXT NOT NULL,version TEXT NOT NULL,fetched_at TEXT NOT NULL); CREATE TABLE mfp_planning_loan_terms(account_id TEXT PRIMARY KEY,annual_rate REAL NOT NULL,term_months INTEGER NOT NULL); CREATE TABLE mfp_planning_debt_repayment(account_id TEXT PRIMARY KEY,mode TEXT NOT NULL CHECK(mode IN ('monthly','amortized','carry')),payment_account_id TEXT);");
   nx("INSERT INTO mfp_s6_settings(key,value) VALUES('planning-schema-revision','1')");
   nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[crypto.randomUUID()]);
   nx("PRAGMA user_version=9");
@@ -947,7 +947,7 @@ const accountOrder=new Map(rows("SELECT account_id,position FROM mfp_s6_account_
 const closedIds=new Set(rows("SELECT name FROM sqlite_master WHERE type='table' AND name='mfp_closed_accounts'").length?rows("SELECT account_id FROM mfp_closed_accounts").map(r=>r.account_id):[]);
 const lastReconciled=new Map(rows("SELECT account_id,statement_date FROM mfp_s6_reconciliation_statement").map(r=>[String(r.account_id),r.statement_date]));
 const balances=rows("SELECT account_id,balance FROM mfp_s6_account_balance");
-const byBalance=new Map(balances.map(r=>[r.account_id,r.balance]));const loanTerms=new Map(rows("SELECT account_id,annual_rate,term_months FROM mfp_planning_loan_terms").map(r=>[String(r.account_id),{annualRate:r.annual_rate,termMonths:r.term_months}]));
+const byBalance=new Map(balances.map(r=>[r.account_id,r.balance]));const loanTerms=new Map(rows("SELECT account_id,annual_rate,term_months FROM mfp_planning_loan_terms").map(r=>[String(r.account_id),{annualRate:r.annual_rate,termMonths:r.term_months}]));const debtRepayment=new Map(rows("SELECT account_id,mode,payment_account_id FROM mfp_planning_debt_repayment").map(r=>[String(r.account_id),{mode:r.mode,paymentAccountId:r.payment_account_id}]));
 const byAccount=new Map(accounts.map(r=>[r.id,r.name]));
 const categoryRows=rows("SELECT * FROM categories");
 const categoryColumns=new Set(categoryRows.length?Object.keys(categoryRows[0]):[]);
@@ -983,7 +983,7 @@ if(options.metadataOnly){
  return {payeeNames:[...new Set(payees.values())].filter(Boolean),
  categoryNames:[...new Set(categories.values())],
  visibleCategoryNames:[...categoryVisible],
- accounts:accounts.map(a=>({_occ:occToken(saved),id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),planningClass:a.planningClass??null,effectivePlanningClass:a.planningClass??defaultAccountClass(a.type),loanTerms:loanTerms.get(String(a.id))??null,onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:accountBalanceCents(Number(byBalance.get(a.id))||0)/100,rawBalance:Number(byBalance.get(a.id))||0,lastReconciled:lastReconciled.get(String(a.id))??null})),
+ accounts:accounts.map(a=>({_occ:occToken(saved),id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),planningClass:a.planningClass??null,effectivePlanningClass:a.planningClass??defaultAccountClass(a.type),loanTerms:loanTerms.get(String(a.id))??null,repaymentMode:debtRepayment.get(String(a.id))?.mode??(loanTerms.has(String(a.id))?"amortized":/^(credit|creditcard|lineofcredit|revolvingcredit|heloc)$/.test(String(a.type??"").toLowerCase().replace(/[\s_\-/&]+/g,""))?"monthly":"carry"),paymentAccountId:debtRepayment.get(String(a.id))?.paymentAccountId??null,onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:accountBalanceCents(Number(byBalance.get(a.id))||0)/100,rawBalance:Number(byBalance.get(a.id))||0,lastReconciled:lastReconciled.get(String(a.id))??null})),
  transactions:[]};
 }
 
@@ -1846,17 +1846,20 @@ function maintainAccount(id,values,baseline){
  if(old&&(!!old.on_budget!==onBudget||String(old.account_type||"other").toLowerCase()!==type)&&accountHasHistory(id))throw Error("Account type and budget status cannot change when transaction history exists.");
  const noteCol=nr("PRAGMA table_info(accounts)").find(c=>["note","notes","memo"].includes(c.name)).name;
  const hasTerms=Object.hasOwn(values,"loanTerms"),terms=values.loanTerms;if(hasTerms&&terms!=null&&(defaultAccountClass(type)!=="Liability"||typeof terms.annualRate!=="number"||!Number.isFinite(terms.annualRate)||terms.annualRate<0||terms.annualRate>1||!Number.isInteger(terms.termMonths)||terms.termMonths<1||terms.termMonths>600))throw Error("Enter a valid APR and remaining term (1–600 months).");
+ const hasRepay=Object.hasOwn(values,"repaymentMode"),mode=values.repaymentMode,paymentId=values.paymentAccountId==null||values.paymentAccountId===""?null:String(values.paymentAccountId);
+ if(hasRepay&&mode!=null){if(defaultAccountClass(type)!=="Liability"||!["monthly","amortized","carry"].includes(mode))throw Error("Invalid repayment method.");if(mode==="amortized"&&!terms)throw Error("Enter loan terms.");if(mode!=="amortized"&&terms)throw Error("Loan terms require Amortized Loan.");if(paymentId!=null){if(mode!=="monthly"||paymentId===String(id))throw Error("Choose a separate bank payment account.");const pay=no("SELECT entity_id,account_type,planning_class FROM accounts WHERE CAST(entity_id AS TEXT)=? AND COALESCE(deleted,0)=0",[paymentId]);if(!pay||defaultAccountClass(pay.account_type)!=="Taxable"||(pay.planning_class??defaultAccountClass(pay.account_type))!=="Taxable"||no("SELECT 1 AS ok FROM mfp_closed_accounts WHERE account_id=?",[paymentId]))throw Error("Choose an open Taxable bank account.");}}
+ const saveRepayment=accountId=>{if(!hasRepay)return;if(mode==null)nx("DELETE FROM mfp_planning_debt_repayment WHERE account_id=?",[String(accountId)]);else nx("INSERT INTO mfp_planning_debt_repayment(account_id,mode,payment_account_id) VALUES(?,?,?) ON CONFLICT(account_id) DO UPDATE SET mode=excluded.mode,payment_account_id=excluded.payment_account_id",[String(accountId),mode,paymentId]);};
  const saveTerms=accountId=>{if(!hasTerms)return;if(terms==null)nx("DELETE FROM mfp_planning_loan_terms WHERE account_id=?",[String(accountId)]);else nx("INSERT INTO mfp_planning_loan_terms(account_id,annual_rate,term_months) VALUES(?,?,?) ON CONFLICT(account_id) DO UPDATE SET annual_rate=excluded.annual_rate,term_months=excluded.term_months",[String(accountId),terms.annualRate,terms.termMonths]);};
  return commitWorkingCopy(db=>{
   if(old){
    nx("UPDATE accounts SET name=?,account_type=?,on_budget=?,"+qi(noteCol)+"=? WHERE entity_id=?",[name,String(old.account_type||"other").toLowerCase()===type?old.account_type:type,Number(onBudget),note,id]);
    if(Object.prototype.hasOwnProperty.call(values,"planningClass"))nx("UPDATE accounts SET planning_class=? WHERE entity_id=?",[checkedClass(values.planningClass,ACCOUNT_CLASSES),id]);
     if(closed&&!old.closed)nx("INSERT INTO mfp_closed_accounts(account_id) VALUES(?)",[id]);
-   if(!closed&&old.closed){nx("DELETE FROM mfp_closed_accounts WHERE account_id=?",[id]);nx("UPDATE accounts SET hidden=0 WHERE entity_id=?",[id]);}saveTerms(id);
+   if(!closed&&old.closed){nx("DELETE FROM mfp_closed_accounts WHERE account_id=?",[id]);nx("UPDATE accounts SET hidden=0 WHERE entity_id=?",[id]);}saveTerms(id);saveRepayment(id);
   }else{
    const data={entity_id:freshEntity("accounts"),name,account_type:type,on_budget:Number(onBudget),hidden:0,deleted:0,planning_class:checkedClass(values.planningClass,ACCOUNT_CLASSES),[noteCol]:note};
    const columns=new Set(nr("PRAGMA table_info(accounts)").map(c=>c.name)),keys=Object.keys(data).filter(k=>columns.has(k));
-   nx("INSERT INTO accounts("+keys.map(qi).join(",")+") VALUES("+keys.map(()=>"?").join(",")+")",keys.map(k=>data[k]));saveTerms(data.entity_id);
+   nx("INSERT INTO accounts("+keys.map(qi).join(",")+") VALUES("+keys.map(()=>"?").join(",")+")",keys.map(k=>data[k]));saveTerms(data.entity_id);saveRepayment(data.entity_id);
   }
  },(old?"Edit account: ":"Add account: ")+name,null,null,false,{kind:"account",baseline});
 }
