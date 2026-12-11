@@ -1,5 +1,5 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261210-486";
-import {prepareInputs,monthAt} from "./mfp-plan-engine.js?v=20261211-525";
+import {prepareInputs,monthAt} from "./mfp-plan-engine.js?v=20261211-526";
 import {createDispatcher} from "./service-contract.js?v=20261211-521";
 import "./empower-preview-core.js?v=20261209-414";
 import "./schedule-core.js?v=20261209-447";
@@ -414,13 +414,13 @@ function deleteAssetsScenario(id,baseline){
 async function loadPlanningPreparation(planId,start){
  const initial=revision,data=loadPlanning(),plan=data.plans.find(p=>p.id===planId);if(!plan)throw Error("Plan not found.");
  const selected=new Set(plan.scenarioIds),expenses=data.scenarios.filter(s=>selected.has(s.id)&&s.kind==="expense"&&s.details.source!=="none");if(expenses.length>1)throw Error("Select only one imported expense baseline.");
- const metadata=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog(),classes=new Map(catalog.categories.map(c=>[String(c.id),c.effectivePlanningClass])),baselines={};
- for(const s of expenses){const d=s.details,b={Living:0,Medical:0,Donations:0},add=(id,value)=>{const k=classes.get(String(id));if(Object.hasOwn(b,k))b[k]+=value;};
- if(d.source==="budgetMonth"||d.source==="budgetYear"){const month=d.source==="budgetMonth"?d.budgetMonth:String(d.budgetYear)+"-01";if(!/^\d{4}-\d{2}$/.test(month||""))throw Error("Review expense baseline: "+s.name);const n=d.source==="budgetMonth"?1:12,months=Array.from({length:n},(_,i)=>monthAt(month+"-01",i).slice(0,7)),win=await loadBudgetWindow(months);for(const map of win.monthMaps)for(const [id,row] of map)add(id,Number(row.budgeted)/100*(n===1?12:1));}
+ const metadata=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog(),categoryRows=nr("SELECT CAST(c.entity_id AS TEXT) id,c.name name,g.name groupName,COALESCE(NULLIF(c.planning_class,\'\'),NULLIF(g.planning_class,\'\'),\'Living\') class FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(c.deleted,0)=0"),classes=new Map(categoryRows.map(c=>[c.id,c.class])),baselines={},baselineDetails=[];
+ for(const s of expenses){const d=s.details,b={Living:0,Medical:0,Donations:0},totals=new Map(),add=(id,value)=>{id=String(id);const k=classes.get(id);if(Object.hasOwn(b,k))b[k]+=value;if(value!==0)totals.set(id,(totals.get(id)||0)+value);};
+ if(d.source==="budgetMonth"||d.source==="budgetYear"){const month=d.source==="budgetMonth"?d.budgetMonth:String(d.budgetYear)+"-01";if(!/^\d{4}-\d{2}$/.test(month||""))throw Error("Review expense baseline: "+s.name);const n=d.source==="budgetMonth"?1:12,from=month+"-01",to=monthAt(from,n);for(const row of nr("SELECT CAST(a.category_id AS TEXT) categoryId,SUM(CAST(ROUND(COALESCE(a.budgeted_milliunits,0)*100) AS INTEGER)) cents FROM monthly_allocations a JOIN monthly_budgets m ON m.entity_id=a.monthly_budget_id WHERE date(m.month,'start of month')>=? AND date(m.month,'start of month')<? GROUP BY a.category_id",[from,to]))add(row.categoryId,Number(row.cents)/100*(n===1?12:1));}
  else if(d.source==="history"){const from=d.historyStart,n=d.historyMonths;if(!from||!Number.isInteger(n)||n<1)throw Error("Review historical baseline: "+s.name);const to=new Date(Date.parse(monthAt(from,n))-86400000).toISOString().slice(0,10);if(to>=start)throw Error("Historical baseline must end before projection start.");const categoryIds=[...classes].filter(([id,k])=>Object.hasOwn(b,k)).map(([id])=>id),accountIds=metadata.accounts.filter(a=>a.onBudget).map(a=>String(a.id));for(const row of loadReportPostings({from,to,categoryIds,accountIds}))add(row.categoryId,-row.cents/100*12/n);}
- else throw Error("Unsupported baseline");baselines[s.id]=b;
+ else throw Error("Unsupported baseline");baselines[s.id]=b;for(const [id,amount] of totals){const c=categoryRows.find(x=>x.id===id);baselineDetails.push({scenario:s.name,category:c?.name||id,group:c?.groupName||"",classification:c?.class||"Unclassified",annualAmount:Math.round(amount*100)/100,included:Object.hasOwn(b,c?.class)});}
  }if(initial!==revision)throw Error("Budget changed during preparation. Retry.");
- return prepareInputs({data,planId,accounts:metadata.accounts,baselines,defaults:planningAssumptionDefaults(),reference:loadPlanningReference(),start});
+ const prepared=prepareInputs({data,planId,accounts:metadata.accounts,baselines,defaults:planningAssumptionDefaults(),reference:loadPlanningReference(),start});return {...prepared,baselineDetails,baselineTotals:Object.values(baselines)[0]??{Living:0,Medical:0,Donations:0}};
 }
 function savePlanningPlan(input,baseline){
  const id=input.id||crypto.randomUUID(),name=String(input.name||"").trim(),ids=input.scenarioIds;
