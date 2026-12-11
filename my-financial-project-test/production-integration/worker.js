@@ -1,5 +1,5 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261210-486";
-import {prepareInputs,monthAt} from "./mfp-plan-engine.js?v=20261211-526";
+import {prepareInputs,monthAt} from "./mfp-plan-engine.js?v=20261211-527";
 import {createDispatcher} from "./service-contract.js?v=20261211-521";
 import "./empower-preview-core.js?v=20261209-414";
 import "./schedule-core.js?v=20261209-447";
@@ -420,7 +420,7 @@ async function loadPlanningPreparation(planId,start){
  else if(d.source==="history"){const from=d.historyStart,n=d.historyMonths;if(!from||!Number.isInteger(n)||n<1)throw Error("Review historical baseline: "+s.name);const to=new Date(Date.parse(monthAt(from,n))-86400000).toISOString().slice(0,10);if(to>=start)throw Error("Historical baseline must end before projection start.");const categoryIds=[...classes].filter(([id,k])=>Object.hasOwn(b,k)).map(([id])=>id),accountIds=metadata.accounts.filter(a=>a.onBudget).map(a=>String(a.id));for(const row of loadReportPostings({from,to,categoryIds,accountIds}))add(row.categoryId,-row.cents/100*12/n);}
  else throw Error("Unsupported baseline");baselines[s.id]=b;for(const [id,amount] of totals){const c=categoryRows.find(x=>x.id===id);baselineDetails.push({scenario:s.name,category:c?.name||id,group:c?.groupName||"",classification:c?.class||"Unclassified",annualAmount:Math.round(amount*100)/100,included:Object.hasOwn(b,c?.class)});}
  }if(initial!==revision)throw Error("Budget changed during preparation. Retry.");
- const prepared=prepareInputs({data,planId,accounts:metadata.accounts,baselines,defaults:planningAssumptionDefaults(),reference:loadPlanningReference(),start});return {...prepared,baselineDetails,baselineTotals:Object.values(baselines)[0]??{Living:0,Medical:0,Donations:0}};
+ const projectionReference=loadPlanningReference(),prepared=prepareInputs({data,planId,accounts:metadata.accounts,baselines,defaults:planningAssumptionDefaults(),reference:projectionReference,start});return {...prepared,projectionReference,baselineDetails,baselineTotals:Object.values(baselines)[0]??{Living:0,Medical:0,Donations:0}};
 }
 function savePlanningPlan(input,baseline){
  const id=input.id||crypto.randomUUID(),name=String(input.name||"").trim(),ids=input.scenarioIds;
