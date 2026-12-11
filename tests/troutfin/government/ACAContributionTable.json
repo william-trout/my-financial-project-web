@@ -1,0 +1,38 @@
+[
+  {
+    "FPL_Pct_Lower": 0,
+    "FPL_Pct_Upper": 150,
+    "Rate_Min": 0.00,
+    "Rate_Max": 0.00
+  },
+  {
+    "FPL_Pct_Lower": 150,
+    "FPL_Pct_Upper": 200,
+    "Rate_Min": 0.00,
+    "Rate_Max": 0.02
+  },
+  {
+    "FPL_Pct_Lower": 200,
+    "FPL_Pct_Upper": 250,
+    "Rate_Min": 0.02,
+    "Rate_Max": 0.04
+  },
+  {
+    "FPL_Pct_Lower": 250,
+    "FPL_Pct_Upper": 300,
+    "Rate_Min": 0.04,
+    "Rate_Max": 0.06
+  },
+  {
+    "FPL_Pct_Lower": 300,
+    "FPL_Pct_Upper": 400,
+    "Rate_Min": 0.06,
+    "Rate_Max": 0.085
+  },
+  {
+    "FPL_Pct_Lower": 400,
+    "FPL_Pct_Upper": 999,
+    "Rate_Min": 0.085,
+    "Rate_Max": 0.085
+  }
+]

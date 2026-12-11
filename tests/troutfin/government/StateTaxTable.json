@@ -1,0 +1,402 @@
+[
+  {
+    "Rank": 1,
+    "State": "Hawaii",
+    "TotalTaxBurden": 13.30,
+    "PropertyTaxBurden": 2.62,
+    "IndividualIncomeTaxBurden": 3.20,
+    "TotalSalesExciseTaxBurden": 7.48
+  },
+  {
+    "Rank": 2,
+    "State": "New York",
+    "TotalTaxBurden": 12.39,
+    "PropertyTaxBurden": 4.22,
+    "IndividualIncomeTaxBurden": 4.65,
+    "TotalSalesExciseTaxBurden": 3.53
+  },
+  {
+    "Rank": 3,
+    "State": "Vermont",
+    "TotalTaxBurden": 11.10,
+    "PropertyTaxBurden": 4.89,
+    "IndividualIncomeTaxBurden": 2.75,
+    "TotalSalesExciseTaxBurden": 3.46
+  },
+  {
+    "Rank": 4,
+    "State": "New Mexico",
+    "TotalTaxBurden": 10.75,
+    "PropertyTaxBurden": 2.22,
+    "IndividualIncomeTaxBurden": 2.25,
+    "TotalSalesExciseTaxBurden": 6.28
+  },
+  {
+    "Rank": 5,
+    "State": "Maine",
+    "TotalTaxBurden": 10.01,
+    "PropertyTaxBurden": 3.95,
+    "IndividualIncomeTaxBurden": 2.71,
+    "TotalSalesExciseTaxBurden": 3.35
+  },
+  {
+    "Rank": 6,
+    "State": "Illinois",
+    "TotalTaxBurden": 9.92,
+    "PropertyTaxBurden": 3.75,
+    "IndividualIncomeTaxBurden": 2.40,
+    "TotalSalesExciseTaxBurden": 3.77
+  },
+  {
+    "Rank": 7,
+    "State": "Maryland",
+    "TotalTaxBurden": 9.70,
+    "PropertyTaxBurden": 2.54,
+    "IndividualIncomeTaxBurden": 4.28,
+    "TotalSalesExciseTaxBurden": 2.88
+  },
+  {
+    "Rank": 8,
+    "State": "New Jersey",
+    "TotalTaxBurden": 9.52,
+    "PropertyTaxBurden": 4.38,
+    "IndividualIncomeTaxBurden": 2.42,
+    "TotalSalesExciseTaxBurden": 2.72
+  },
+  {
+    "Rank": 9,
+    "State": "Oregon",
+    "TotalTaxBurden": 9.46,
+    "PropertyTaxBurden": 2.96,
+    "IndividualIncomeTaxBurden": 4.76,
+    "TotalSalesExciseTaxBurden": 1.74
+  },
+  {
+    "Rank": 10,
+    "State": "Rhode Island",
+    "TotalTaxBurden": 9.29,
+    "PropertyTaxBurden": 3.67,
+    "IndividualIncomeTaxBurden": 2.16,
+    "TotalSalesExciseTaxBurden": 3.47
+  },
+  {
+    "Rank": 11,
+    "State": "California",
+    "TotalTaxBurden": 9.24,
+    "PropertyTaxBurden": 2.89,
+    "IndividualIncomeTaxBurden": 3.03,
+    "TotalSalesExciseTaxBurden": 3.32
+  },
+  {
+    "Rank": 12,
+    "State": "Iowa",
+    "TotalTaxBurden": 9.21,
+    "PropertyTaxBurden": 3.32,
+    "IndividualIncomeTaxBurden": 2.36,
+    "TotalSalesExciseTaxBurden": 3.53
+  },
+  {
+    "Rank": 13,
+    "State": "Kansas",
+    "TotalTaxBurden": 9.20,
+    "PropertyTaxBurden": 2.92,
+    "IndividualIncomeTaxBurden": 2.40,
+    "TotalSalesExciseTaxBurden": 3.87
+  },
+  {
+    "Rank": 14,
+    "State": "Indiana",
+    "TotalTaxBurden": 9.12,
+    "PropertyTaxBurden": 2.15,
+    "IndividualIncomeTaxBurden": 3.05,
+    "TotalSalesExciseTaxBurden": 3.91
+  },
+  {
+    "Rank": 15,
+    "State": "Minnesota",
+    "TotalTaxBurden": 9.08,
+    "PropertyTaxBurden": 2.47,
+    "IndividualIncomeTaxBurden": 3.34,
+    "TotalSalesExciseTaxBurden": 3.27
+  },
+  {
+    "Rank": 16,
+    "State": "Ohio",
+    "TotalTaxBurden": 9.05,
+    "PropertyTaxBurden": 2.62,
+    "IndividualIncomeTaxBurden": 2.54,
+    "TotalSalesExciseTaxBurden": 3.88
+  },
+  {
+    "Rank": 17,
+    "State": "Connecticut",
+    "TotalTaxBurden": 9.00,
+    "PropertyTaxBurden": 3.66,
+    "IndividualIncomeTaxBurden": 2.69,
+    "TotalSalesExciseTaxBurden": 2.65
+  },
+  {
+    "Rank": 18,
+    "State": "West Virginia",
+    "TotalTaxBurden": 8.89,
+    "PropertyTaxBurden": 2.10,
+    "IndividualIncomeTaxBurden": 2.87,
+    "TotalSalesExciseTaxBurden": 3.92
+  },
+  {
+    "Rank": 19,
+    "State": "Utah",
+    "TotalTaxBurden": 8.87,
+    "PropertyTaxBurden": 2.21,
+    "IndividualIncomeTaxBurden": 2.92,
+    "TotalSalesExciseTaxBurden": 3.73
+  },
+  {
+    "Rank": 20,
+    "State": "Mississippi",
+    "TotalTaxBurden": 8.84,
+    "PropertyTaxBurden": 2.59,
+    "IndividualIncomeTaxBurden": 1.65,
+    "TotalSalesExciseTaxBurden": 4.60
+  },
+  {
+    "Rank": 21,
+    "State": "Massachusetts",
+    "TotalTaxBurden": 8.82,
+    "PropertyTaxBurden": 3.33,
+    "IndividualIncomeTaxBurden": 3.45,
+    "TotalSalesExciseTaxBurden": 2.04
+  },
+  {
+    "Rank": 22,
+    "State": "Louisiana",
+    "TotalTaxBurden": 8.82,
+    "PropertyTaxBurden": 1.84,
+    "IndividualIncomeTaxBurden": 1.73,
+    "TotalSalesExciseTaxBurden": 5.25
+  },
+  {
+    "Rank": 23,
+    "State": "Kentucky",
+    "TotalTaxBurden": 8.76,
+    "PropertyTaxBurden": 1.95,
+    "IndividualIncomeTaxBurden": 3.15,
+    "TotalSalesExciseTaxBurden": 3.66
+  },
+  {
+    "Rank": 24,
+    "State": "Pennsylvania",
+    "TotalTaxBurden": 8.47,
+    "PropertyTaxBurden": 2.59,
+    "IndividualIncomeTaxBurden": 2.65,
+    "TotalSalesExciseTaxBurden": 3.23
+  },
+  {
+    "Rank": 25,
+    "State": "Washington",
+    "TotalTaxBurden": 8.47,
+    "PropertyTaxBurden": 2.47,
+    "IndividualIncomeTaxBurden": 0.13,
+    "TotalSalesExciseTaxBurden": 5.87
+  },
+  {
+    "Rank": 26,
+    "State": "Arkansas",
+    "TotalTaxBurden": 8.44,
+    "PropertyTaxBurden": 1.59,
+    "IndividualIncomeTaxBurden": 1.81,
+    "TotalSalesExciseTaxBurden": 5.04
+  },
+  {
+    "Rank": 27,
+    "State": "Nevada",
+    "TotalTaxBurden": 8.37,
+    "PropertyTaxBurden": 2.09,
+    "IndividualIncomeTaxBurden": 0.00,
+    "TotalSalesExciseTaxBurden": 6.28
+  },
+  {
+    "Rank": 28,
+    "State": "Virginia",
+    "TotalTaxBurden": 8.26,
+    "PropertyTaxBurden": 2.92,
+    "IndividualIncomeTaxBurden": 2.58,
+    "TotalSalesExciseTaxBurden": 2.75
+  },
+  {
+    "Rank": 29,
+    "State": "Nebraska",
+    "TotalTaxBurden": 8.16,
+    "PropertyTaxBurden": 3.22,
+    "IndividualIncomeTaxBurden": 2.11,
+    "TotalSalesExciseTaxBurden": 2.82
+  },
+  {
+    "Rank": 30,
+    "State": "Georgia",
+    "TotalTaxBurden": 8.15,
+    "PropertyTaxBurden": 2.68,
+    "IndividualIncomeTaxBurden": 2.51,
+    "TotalSalesExciseTaxBurden": 2.97
+  },
+  {
+    "Rank": 31,
+    "State": "Wisconsin",
+    "TotalTaxBurden": 8.12,
+    "PropertyTaxBurden": 2.84,
+    "IndividualIncomeTaxBurden": 2.39,
+    "TotalSalesExciseTaxBurden": 2.89
+  },
+  {
+    "Rank": 32,
+    "State": "Michigan",
+    "TotalTaxBurden": 7.98,
+    "PropertyTaxBurden": 2.99,
+    "IndividualIncomeTaxBurden": 2.00,
+    "TotalSalesExciseTaxBurden": 2.99
+  },
+  {
+    "Rank": 33,
+    "State": "Alabama",
+    "TotalTaxBurden": 7.93,
+    "PropertyTaxBurden": 1.40,
+    "IndividualIncomeTaxBurden": 2.17,
+    "TotalSalesExciseTaxBurden": 4.36
+  },
+  {
+    "Rank": 34,
+    "State": "Missouri",
+    "TotalTaxBurden": 7.84,
+    "PropertyTaxBurden": 2.35,
+    "IndividualIncomeTaxBurden": 2.38,
+    "TotalSalesExciseTaxBurden": 3.11
+  },
+  {
+    "Rank": 35,
+    "State": "North Carolina",
+    "TotalTaxBurden": 7.81,
+    "PropertyTaxBurden": 1.92,
+    "IndividualIncomeTaxBurden": 2.49,
+    "TotalSalesExciseTaxBurden": 3.41
+  },
+  {
+    "Rank": 36,
+    "State": "Texas",
+    "TotalTaxBurden": 7.69,
+    "PropertyTaxBurden": 3.43,
+    "IndividualIncomeTaxBurden": 0.00,
+    "TotalSalesExciseTaxBurden": 4.27
+  },
+  {
+    "Rank": 37,
+    "State": "Colorado",
+    "TotalTaxBurden": 7.56,
+    "PropertyTaxBurden": 2.77,
+    "IndividualIncomeTaxBurden": 1.43,
+    "TotalSalesExciseTaxBurden": 3.36
+  },
+  {
+    "Rank": 38,
+    "State": "South Carolina",
+    "TotalTaxBurden": 7.49,
+    "PropertyTaxBurden": 2.56,
+    "IndividualIncomeTaxBurden": 1.86,
+    "TotalSalesExciseTaxBurden": 3.07
+  },
+  {
+    "Rank": 39,
+    "State": "Montana",
+    "TotalTaxBurden": 7.29,
+    "PropertyTaxBurden": 3.04,
+    "IndividualIncomeTaxBurden": 3.05,
+    "TotalSalesExciseTaxBurden": 1.20
+  },
+  {
+    "Rank": 40,
+    "State": "Arizona",
+    "TotalTaxBurden": 7.24,
+    "PropertyTaxBurden": 1.95,
+    "IndividualIncomeTaxBurden": 1.01,
+    "TotalSalesExciseTaxBurden": 4.28
+  },
+  {
+    "Rank": 41,
+    "State": "Oklahoma",
+    "TotalTaxBurden": 7.05,
+    "PropertyTaxBurden": 1.78,
+    "IndividualIncomeTaxBurden": 1.78,
+    "TotalSalesExciseTaxBurden": 3.50
+  },
+  {
+    "Rank": 42,
+    "State": "Idaho",
+    "TotalTaxBurden": 7.04,
+    "PropertyTaxBurden": 1.92,
+    "IndividualIncomeTaxBurden": 1.84,
+    "TotalSalesExciseTaxBurden": 3.29
+  },
+  {
+    "Rank": 43,
+    "State": "North Dakota",
+    "TotalTaxBurden": 7.02,
+    "PropertyTaxBurden": 2.23,
+    "IndividualIncomeTaxBurden": 0.88,
+    "TotalSalesExciseTaxBurden": 3.91
+  },
+  {
+    "Rank": 44,
+    "State": "Wyoming",
+    "TotalTaxBurden": 6.70,
+    "PropertyTaxBurden": 3.42,
+    "IndividualIncomeTaxBurden": 0.00,
+    "TotalSalesExciseTaxBurden": 3.28
+  },
+  {
+    "Rank": 45,
+    "State": "South Dakota",
+    "TotalTaxBurden": 6.38,
+    "PropertyTaxBurden": 2.32,
+    "IndividualIncomeTaxBurden": 0.00,
+    "TotalSalesExciseTaxBurden": 4.06
+  },
+  {
+    "Rank": 46,
+    "State": "Delaware",
+    "TotalTaxBurden": 6.28,
+    "PropertyTaxBurden": 1.67,
+    "IndividualIncomeTaxBurden": 3.62,
+    "TotalSalesExciseTaxBurden": 0.98
+  },
+  {
+    "Rank": 47,
+    "State": "Florida",
+    "TotalTaxBurden": 6.27,
+    "PropertyTaxBurden": 2.52,
+    "IndividualIncomeTaxBurden": 0.00,
+    "TotalSalesExciseTaxBurden": 3.74
+  },
+  {
+    "Rank": 48,
+    "State": "Tennessee",
+    "TotalTaxBurden": 6.21,
+    "PropertyTaxBurden": 1.60,
+    "IndividualIncomeTaxBurden": 0.00,
+    "TotalSalesExciseTaxBurden": 4.61
+  },
+  {
+    "Rank": 49,
+    "State": "New Hampshire",
+    "TotalTaxBurden": 5.38,
+    "PropertyTaxBurden": 4.33,
+    "IndividualIncomeTaxBurden": 0.13,
+    "TotalSalesExciseTaxBurden": 0.91
+  },
+  {
+    "Rank": 50,
+    "State": "Alaska",
+    "TotalTaxBurden": 4.92,
+    "PropertyTaxBurden": 3.32,
+    "IndividualIncomeTaxBurden": 0.00,
+    "TotalSalesExciseTaxBurden": 1.60
+  }
+]
