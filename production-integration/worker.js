@@ -1,5 +1,5 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261210-486";
-import {prepareInputs,monthAt} from "./mfp-plan-engine.js?v=20261211-534";
+import {prepareInputs,monthAt} from "./mfp-plan-engine.js?v=20261211-538";
 import {actualIncomePeriod,aggregateActualIncome} from "./mfp-actual-income.js?v=20261211-534";
 import {createDispatcher} from "./service-contract.js?v=20261211-534";
 import "./empower-preview-core.js?v=20261209-414";
@@ -141,9 +141,26 @@ function savePlanningReference(snapshot,checkoutId){
 function loadPlanning(){
  if(!native)throw Error("Load a budget first.");
  const row=no("SELECT settings_json FROM mfp_planning_general WHERE id=1"),general=row?JSON.parse(row.settings_json):null;
- return {general,scenarios:nr("SELECT id,name,kind,details_json FROM mfp_planning_scenarios ORDER BY rowid").map(({details_json,...s})=>({...s,details:JSON.parse(details_json)})),plans:nr("SELECT id,name FROM mfp_planning_plans ORDER BY rowid").map(p=>({...p,useHistoricalActuals:general?.actualIncomePlanOptions?.[p.id]!==false,scenarioIds:nr("SELECT scenario_id FROM mfp_planning_plan_scenarios WHERE plan_id=? ORDER BY position",[p.id]).map(x=>x.scenario_id)})),_occ:occToken(revision)};
+ return {general,householdReady:!!(general?.birthDate&&general?.maritalStatus&&general?.filingStatus&&general?.state&&general?.socialSecurity),scenarios:nr("SELECT id,name,kind,details_json FROM mfp_planning_scenarios ORDER BY rowid").map(({details_json,...s})=>({...s,details:JSON.parse(details_json)})),plans:nr("SELECT id,name FROM mfp_planning_plans ORDER BY rowid").map(p=>({...p,useHistoricalActuals:general?.actualIncomePlanOptions?.[p.id]!==false,scenarioIds:nr("SELECT scenario_id FROM mfp_planning_plan_scenarios WHERE plan_id=? ORDER BY position",[p.id]).map(x=>x.scenario_id)})),_occ:occToken(revision)};
+}
+function ensurePlanningBase(v){
+  const specs=[["household","Base Household",{overrides:{}}],["assets","Base Assets & Liabilities",{rows:[]}],["income","Base Income Scenario",{rows:[],reviewed:false,socialSecurity:v.socialSecurity??null}],["expense","Base Expense Scenario",{source:"budgetMonth",rows:[]}],["assumptions","Base Economic Assumptions",{source:"troutfin",overrides:{}}],["strategies","Base Strategies",{overrides:{roth:null,qcd:null}}]];
+  let createdPlan=false;let plan=no("SELECT id,name FROM mfp_planning_plans WHERE name IN ('My Financial Plan','Base Plan') ORDER BY rowid LIMIT 1");
+  if(!plan){createdPlan=true;plan={id:crypto.randomUUID(),name:"Base Plan"};nx("INSERT INTO mfp_planning_plans(id,name) VALUES(?,?)",[plan.id,plan.name]);}
+  if(plan){
+   if(plan.name==="My Financial Plan")nx("UPDATE mfp_planning_plans SET name='Base Plan' WHERE id=?",[plan.id]);
+   const legacy={income:"Default Income",expense:"Default Expenses",assumptions:"Default Economic Assumptions",strategies:"Default Strategies",household:"Default Household",assets:"Default Assets & Liabilities"};
+   for(const [kind,name,details] of specs){
+    let row=no("SELECT id,name,details_json FROM mfp_planning_scenarios WHERE kind=? AND name IN (?,?,?) ORDER BY rowid LIMIT 1",[kind,name,legacy[kind]??name,kind==="income"?"Base Income":kind==="expense"?"Base Expenses":kind==="assumptions"?"Base Assumption Scenario":name]);
+    const createdScenario=!row;if(!row){row={id:crypto.randomUUID(),name,details_json:JSON.stringify(details)};nx("INSERT INTO mfp_planning_scenarios(id,name,kind,details_json) VALUES(?,?,?,?)",[row.id,name,kind,row.details_json]);}
+    else if(row.name!==name)nx("UPDATE mfp_planning_scenarios SET name=? WHERE id=?",[name,row.id]);
+    if(kind==="income"&&v.socialSecurity){const prior=JSON.parse(row.details_json);prior.socialSecurity=v.socialSecurity;nx("UPDATE mfp_planning_scenarios SET details_json=? WHERE id=?",[JSON.stringify(prior),row.id]);}
+    if((createdPlan||createdScenario||kind==="household")&&!no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE plan_id=? AND scenario_id=?",[plan.id,row.id]))nx("INSERT INTO mfp_planning_plan_scenarios(plan_id,scenario_id,position) VALUES(?,?,?)",[plan.id,row.id,no("SELECT COALESCE(MAX(position),-1)+1 AS n FROM mfp_planning_plan_scenarios WHERE plan_id=?",[plan.id]).n]);
+   }
+  }
 }
 function savePlanningGeneral(input,baseline){
+ if(input?.initializeOnly===true)return commitWorkingCopy(()=>{nx("INSERT OR IGNORE INTO mfp_planning_general(id,settings_json) VALUES(1,'{}')");ensurePlanningBase(JSON.parse(no("SELECT settings_json FROM mfp_planning_general WHERE id=1").settings_json));},"Initialize planning workspace",null,null,true,{kind:"catalog",baseline});
  const v={};const today=new Date().toISOString().slice(0,10);
  function date(key,required){const x=String(input[key]??"");if(!x&&!required)return null;if(!realDate(x)||x>today)throw Error("Enter a valid "+key+".");return x;}
  function integer(key,min,max,required){const x=input[key];if((x==null||x==="")&&!required)return null;const n=Number(x);if(x==null||x===""||!Number.isInteger(n)||n<min||n>max)throw Error("Invalid "+key+".");return n;}
@@ -176,20 +193,8 @@ function savePlanningGeneral(input,baseline){
  }
  return commitWorkingCopy(()=>{
   nx("INSERT INTO mfp_planning_general(id,settings_json) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET settings_json=excluded.settings_json",[JSON.stringify(v)]);
-  const specs=[["household","Base Household",{overrides:{}}],["assets","Base Assets & Liabilities",{rows:[]}],["income","Base Income Scenario",{rows:[],reviewed:false,socialSecurity:v.socialSecurity}],["expense","Base Expense Scenario",{source:"budgetMonth",rows:[]}],["assumptions","Base Economic Assumptions",{source:"troutfin",overrides:{}}],["strategies","Base Strategies",{overrides:{roth:null,qcd:null}}]];
-  let plan=no("SELECT id,name FROM mfp_planning_plans WHERE name IN ('My Financial Plan','Base Plan') ORDER BY rowid LIMIT 1");
-  if(!plan&&!no("SELECT 1 AS ok FROM mfp_planning_plans LIMIT 1")){plan={id:crypto.randomUUID(),name:"Base Plan"};nx("INSERT INTO mfp_planning_plans(id,name) VALUES(?,?)",[plan.id,plan.name]);}
-  if(plan){
-   if(plan.name==="My Financial Plan")nx("UPDATE mfp_planning_plans SET name='Base Plan' WHERE id=?",[plan.id]);
-   const legacy={income:"Default Income",expense:"Default Expenses",assumptions:"Default Economic Assumptions",strategies:"Default Strategies"};
-   for(const [kind,name,details] of specs){
-    let row=no("SELECT id,name,details_json FROM mfp_planning_scenarios WHERE kind=? AND name IN (?,?,?) ORDER BY rowid LIMIT 1",[kind,name,legacy[kind]??name,kind==="income"?"Base Income":kind==="expense"?"Base Expenses":kind==="assumptions"?"Base Assumption Scenario":name]);
-    if(!row){row={id:crypto.randomUUID(),name,details_json:JSON.stringify(details)};nx("INSERT INTO mfp_planning_scenarios(id,name,kind,details_json) VALUES(?,?,?,?)",[row.id,name,kind,row.details_json]);}
-    else if(row.name!==name)nx("UPDATE mfp_planning_scenarios SET name=? WHERE id=?",[name,row.id]);
-    if(kind==="income"){const prior=JSON.parse(row.details_json);prior.socialSecurity=v.socialSecurity;nx("UPDATE mfp_planning_scenarios SET details_json=? WHERE id=?",[JSON.stringify(prior),row.id]);}
-    if(!no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE plan_id=? AND scenario_id=?",[plan.id,row.id]))nx("INSERT INTO mfp_planning_plan_scenarios(plan_id,scenario_id,position) VALUES(?,?,?)",[plan.id,row.id,no("SELECT COALESCE(MAX(position),-1)+1 AS n FROM mfp_planning_plan_scenarios WHERE plan_id=?",[plan.id]).n]);
-   }
-  }
+  ensurePlanningBase(v);
+  const household=no("SELECT id,details_json FROM mfp_planning_scenarios WHERE kind='household' AND name='Base Household'");if(household){const details=JSON.parse(household.details_json);details.overrides={};details.reviewed=true;nx("UPDATE mfp_planning_scenarios SET details_json=? WHERE id=?",[JSON.stringify(details),household.id]);}
  },"Save planning general settings",null,null,true,{kind:"catalog",baseline});
 }
 const ACTUAL_INCOME_TYPES=["Social Security","Self-Employment","W2 Wages","Pension","Interest","Dividends","Capital Gains","Other Taxable","Traditional Distribution","Roth Conversion","Non-Taxable","Ignore"];
@@ -225,12 +230,13 @@ function saveIncomeScenario(input,baseline){
   if(base){const plan=no("SELECT id FROM mfp_planning_plans WHERE name IN ('Base Plan','My Financial Plan') ORDER BY rowid LIMIT 1");if(plan&&!no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE plan_id=? AND scenario_id=?",[plan.id,id]))nx("INSERT INTO mfp_planning_plan_scenarios(plan_id,scenario_id,position) VALUES(?,?,?)",[plan.id,id,no("SELECT COALESCE(MAX(position),-1)+1 AS n FROM mfp_planning_plan_scenarios WHERE plan_id=?",[plan.id]).n]);}
  },"Save income scenario",null,null,true,{kind:"catalog",baseline});return {...result,scenarioId:id};
 }
-function deleteIncomeScenario(id,baseline){
+function deleteIncomeScenario(id,baseline,currentPlanId=null){
  return commitWorkingCopy(()=>{
   const row=no("SELECT id,name,kind FROM mfp_planning_scenarios WHERE id=?",[id]);
   if(!row||row.kind!=="income")throw Error("Income scenario not found.");
   if(["Base Income Scenario","Base Income","Default Income"].includes(row.name))throw Error("The Base Income Scenario cannot be deleted.");
-  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("Remove this scenario from its financial plans before deleting it.");
+  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND (? IS NULL OR plan_id<>?) LIMIT 1",[id,currentPlanId,currentPlanId]))throw Error("This scenario is used by another Plan. Remove it from that Plan before deleting.");
+  if(currentPlanId)nx("DELETE FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND plan_id=?",[id,currentPlanId]);
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete income scenario",null,null,true,{kind:"catalog",baseline});
 }
@@ -258,12 +264,13 @@ function saveExpenseScenario(input,baseline){
   if(base){const plan=no("SELECT id FROM mfp_planning_plans WHERE name IN ('Base Plan','My Financial Plan') ORDER BY rowid LIMIT 1");if(plan&&!no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE plan_id=? AND scenario_id=?",[plan.id,id]))nx("INSERT INTO mfp_planning_plan_scenarios(plan_id,scenario_id,position) VALUES(?,?,?)",[plan.id,id,no("SELECT COALESCE(MAX(position),-1)+1 AS n FROM mfp_planning_plan_scenarios WHERE plan_id=?",[plan.id]).n]);}
  },"Save expense scenario",null,null,true,{kind:"catalog",baseline});return {...result,scenarioId:id};
 }
-function deleteExpenseScenario(id,baseline){
+function deleteExpenseScenario(id,baseline,currentPlanId=null){
  return commitWorkingCopy(()=>{
   const row=no("SELECT id,name,kind FROM mfp_planning_scenarios WHERE id=?",[id]);
   if(!row||row.kind!=="expense")throw Error("Expense scenario not found.");
   if(["Base Expense Scenario","Base Expenses","Default Expenses"].includes(row.name))throw Error("The Base Expense Scenario cannot be deleted.");
-  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("Remove this scenario from its financial plans before deleting it.");
+  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND (? IS NULL OR plan_id<>?) LIMIT 1",[id,currentPlanId,currentPlanId]))throw Error("This scenario is used by another Plan. Remove it from that Plan before deleting.");
+  if(currentPlanId)nx("DELETE FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND plan_id=?",[id,currentPlanId]);
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete expense scenario",null,null,true,{kind:"catalog",baseline});
 }
@@ -296,12 +303,13 @@ function saveAssumptionScenario(input,baseline){
   if(base){const plan=no("SELECT id FROM mfp_planning_plans WHERE name IN ('Base Plan','My Financial Plan') ORDER BY rowid LIMIT 1");if(plan&&!no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE plan_id=? AND scenario_id=?",[plan.id,id]))nx("INSERT INTO mfp_planning_plan_scenarios(plan_id,scenario_id,position) VALUES(?,?,?)",[plan.id,id,no("SELECT COALESCE(MAX(position),-1)+1 AS n FROM mfp_planning_plan_scenarios WHERE plan_id=?",[plan.id]).n]);}
  },"Save assumption scenario",null,null,true,{kind:"catalog",baseline});return {...result,scenarioId:id};
 }
-function deleteAssumptionScenario(id,baseline){
+function deleteAssumptionScenario(id,baseline,currentPlanId=null){
  return commitWorkingCopy(()=>{
   const row=no("SELECT id,name,kind FROM mfp_planning_scenarios WHERE id=?",[id]);
   if(!row||row.kind!=="assumptions")throw Error("Assumption scenario not found.");
   if(["Base Economic Assumptions","Default Economic Assumptions","Base Assumption Scenario"].includes(row.name))throw Error("The Base Economic Assumptions cannot be deleted.");
-  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("Remove this scenario from its financial plans before deleting it.");
+  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND (? IS NULL OR plan_id<>?) LIMIT 1",[id,currentPlanId,currentPlanId]))throw Error("This scenario is used by another Plan. Remove it from that Plan before deleting.");
+  if(currentPlanId)nx("DELETE FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND plan_id=?",[id,currentPlanId]);
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete assumption scenario",null,null,true,{kind:"catalog",baseline});
 }
@@ -335,12 +343,13 @@ function saveStrategyScenario(input,baseline){
   if(base){const plan=no("SELECT id FROM mfp_planning_plans WHERE name IN ('Base Plan','My Financial Plan') ORDER BY rowid LIMIT 1");if(plan&&!no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE plan_id=? AND scenario_id=?",[plan.id,id]))nx("INSERT INTO mfp_planning_plan_scenarios(plan_id,scenario_id,position) VALUES(?,?,?)",[plan.id,id,no("SELECT COALESCE(MAX(position),-1)+1 AS n FROM mfp_planning_plan_scenarios WHERE plan_id=?",[plan.id]).n]);}
  },"Save strategy scenario",null,null,true,{kind:"catalog",baseline});return {...result,scenarioId:id};
 }
-function deleteStrategyScenario(id,baseline){
+function deleteStrategyScenario(id,baseline,currentPlanId=null){
  return commitWorkingCopy(()=>{
   const row=no("SELECT id,name,kind FROM mfp_planning_scenarios WHERE id=?",[id]);
   if(!row||row.kind!=="strategies")throw Error("Strategy scenario not found.");
   if(["Base Strategies","Default Strategies","Base Strategies"].includes(row.name))throw Error("The Base Strategies cannot be deleted.");
-  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("Remove this scenario from its financial plans before deleting it.");
+  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND (? IS NULL OR plan_id<>?) LIMIT 1",[id,currentPlanId,currentPlanId]))throw Error("This scenario is used by another Plan. Remove it from that Plan before deleting.");
+  if(currentPlanId)nx("DELETE FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND plan_id=?",[id,currentPlanId]);
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete strategy scenario",null,null,true,{kind:"catalog",baseline});
 }
@@ -377,12 +386,13 @@ function saveHouseholdScenario(input,baseline){
   if(base){const plan=no("SELECT id FROM mfp_planning_plans WHERE name IN ('Base Plan','My Financial Plan') ORDER BY rowid LIMIT 1");if(plan&&!no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE plan_id=? AND scenario_id=?",[plan.id,id]))nx("INSERT INTO mfp_planning_plan_scenarios(plan_id,scenario_id,position) VALUES(?,?,?)",[plan.id,id,no("SELECT COALESCE(MAX(position),-1)+1 AS n FROM mfp_planning_plan_scenarios WHERE plan_id=?",[plan.id]).n]);}
  },"Save household scenario",null,null,true,{kind:"catalog",baseline});return {...result,scenarioId:id};
 }
-function deleteHouseholdScenario(id,baseline){
+function deleteHouseholdScenario(id,baseline,currentPlanId=null){
  return commitWorkingCopy(()=>{
   const row=no("SELECT id,name,kind FROM mfp_planning_scenarios WHERE id=?",[id]);
   if(!row||row.kind!=="household")throw Error("Household scenario not found.");
   if(["Base Household","Default Household","Base Household"].includes(row.name))throw Error("The Base Household cannot be deleted.");
-  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("Remove this scenario from its financial plans before deleting it.");
+  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND (? IS NULL OR plan_id<>?) LIMIT 1",[id,currentPlanId,currentPlanId]))throw Error("This scenario is used by another Plan. Remove it from that Plan before deleting.");
+  if(currentPlanId)nx("DELETE FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND plan_id=?",[id,currentPlanId]);
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete household scenario",null,null,true,{kind:"catalog",baseline});
 }
@@ -419,12 +429,13 @@ function saveAssetsScenario(input,baseline){
   if(base){const plan=no("SELECT id FROM mfp_planning_plans WHERE name IN ('Base Plan','My Financial Plan') ORDER BY rowid LIMIT 1");if(plan&&!no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE plan_id=? AND scenario_id=?",[plan.id,id]))nx("INSERT INTO mfp_planning_plan_scenarios(plan_id,scenario_id,position) VALUES(?,?,?)",[plan.id,id,no("SELECT COALESCE(MAX(position),-1)+1 AS n FROM mfp_planning_plan_scenarios WHERE plan_id=?",[plan.id]).n]);}
  },"Save assets and liabilities scenario",null,null,true,{kind:"catalog",baseline});return {...result,scenarioId:id};
 }
-function deleteAssetsScenario(id,baseline){
+function deleteAssetsScenario(id,baseline,currentPlanId=null){
  return commitWorkingCopy(()=>{
   const row=no("SELECT id,name,kind FROM mfp_planning_scenarios WHERE id=?",[id]);
   if(!row||row.kind!=="assets")throw Error("Assets and liabilities scenario not found.");
   if(["Base Assets & Liabilities","Default Assets & Liabilities","Base Assets & Liabilities"].includes(row.name))throw Error("The Base Assets & Liabilities cannot be deleted.");
-  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("Remove this scenario from its financial plans before deleting it.");
+  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND (? IS NULL OR plan_id<>?) LIMIT 1",[id,currentPlanId,currentPlanId]))throw Error("This scenario is used by another Plan. Remove it from that Plan before deleting.");
+  if(currentPlanId)nx("DELETE FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND plan_id=?",[id,currentPlanId]);
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete assets and liabilities scenario",null,null,true,{kind:"catalog",baseline});
 }
@@ -438,7 +449,7 @@ function readActualIncome(data,period){
  return {...period,...aggregateActualIncome(rows,period,ACTUAL_INCOME_TYPES,data.general.actualIncomeGroups?.[period.year]??{}),taxOverrides:data.general.actualTaxOverrides?.[period.year]??{}};
 }
 async function loadPlanningPreparation(planId,asOf,options={}){
- const initial=revision,data=loadPlanning(),plan=data.plans.find(p=>p.id===planId);if(!plan)throw Error("Plan not found.");if(!realDate(asOf))throw Error("Invalid plan date.");const actualYear=Number(asOf.slice(0,4)),completedYear=Object.hasOwn(data.general,"completedActionYear")?data.general.completedActionYear:2026,completed=completedYear===actualYear,start=completed?`${actualYear+1}-01-01`:asOf,openingCutoff=completed?new Date(Date.parse(asOf)+86400000).toISOString().slice(0,10):start,actualThrough=new Date(Date.parse(openingCutoff)-86400000).toISOString().slice(0,10),actualPeriod=actualIncomePeriod(asOf,completedYear,plan.useHistoricalActuals);
+ const initial=revision,data=loadPlanning(),plan=data.plans.find(p=>p.id===planId);if(!plan)throw Error("Plan not found.");if(!data.householdReady)throw Error("Complete the Base Household Scenario before running this Plan.");if(!realDate(asOf))throw Error("Invalid plan date.");const actualYear=Number(asOf.slice(0,4)),completedYear=Object.hasOwn(data.general,"completedActionYear")?data.general.completedActionYear:2026,completed=completedYear===actualYear,start=completed?`${actualYear+1}-01-01`:asOf,openingCutoff=completed?new Date(Date.parse(asOf)+86400000).toISOString().slice(0,10):start,actualThrough=new Date(Date.parse(openingCutoff)-86400000).toISOString().slice(0,10),actualPeriod=actualIncomePeriod(asOf,completedYear,plan.useHistoricalActuals);
  if(options.incomeOnly)return {actual:readActualIncome(data,actualPeriod),_occ:occToken(revision)};
  const selected=new Set(plan.scenarioIds),expenses=data.scenarios.filter(s=>selected.has(s.id)&&s.kind==="expense"&&s.details.source!=="none");if(expenses.length>1)throw Error("Select only one imported expense baseline.");
  const metadata=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog(),categoryRows=nr("SELECT CAST(c.entity_id AS TEXT) id,c.name name,g.name groupName,COALESCE(NULLIF(c.planning_class,\'\'),NULLIF(g.planning_class,\'\'),\'Living\') class FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(c.deleted,0)=0"),classes=new Map(categoryRows.map(c=>[c.id,c.class])),baselines={},baselineDetails=[];
@@ -466,6 +477,7 @@ function savePlanningPlan(input,baseline){
   if(existing&&["Base Plan","My Financial Plan"].includes(existing.name)&&name!==existing.name)throw Error("The Base Plan cannot be renamed.");
   if(!["Base Plan","My Financial Plan"].includes(existing?.name)&&["base plan","my financial plan"].includes(name.toLowerCase()))throw Error("Choose a different Plan name.");
   if(no("SELECT 1 AS ok FROM mfp_planning_plans WHERE lower(name)=lower(?) AND id<>?",[name,id]))throw Error("A Plan with that name already exists.");
+  const household=no("SELECT id FROM mfp_planning_scenarios WHERE kind='household' AND name IN ('Base Household','Default Household') ORDER BY rowid LIMIT 1");if(!household)throw Error("Base Household is missing.");if(!ids.includes(household.id))ids.unshift(household.id);
   for(const scenarioId of ids)if(!no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE id=?",[scenarioId]))throw Error("A selected scenario no longer exists.");
   nx("INSERT INTO mfp_planning_plans(id,name) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name",[id,name]);
   if(typeof input.useHistoricalActuals==="boolean"){const row=no("SELECT settings_json FROM mfp_planning_general WHERE id=1");if(!row)throw Error("Complete General Settings first.");const general=JSON.parse(row.settings_json);general.actualIncomePlanOptions={...general.actualIncomePlanOptions,[id]:input.useHistoricalActuals};nx("UPDATE mfp_planning_general SET settings_json=? WHERE id=1",[JSON.stringify(general)]);}
