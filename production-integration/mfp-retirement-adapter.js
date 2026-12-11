@@ -3,8 +3,8 @@ import {roundEven,taxableSocialSecurity,calculateRmd,optimizeForTaxes} from "./t
 import {DECIMAL_MAX,ACAPremiumTable} from "./troutfin-medicare.js";
 import {newResult,derive,clone,fillGovernment} from "./troutfin-engine-state.js";
 import {IncomeTable,ExpenseTable} from "./troutfin-year-engine.js";
-import {DeterministicYearEngine} from "./troutfin-deterministic-engine.js";
-import {openLedger,rmdRequirements,qcdCapacity,allocateAccounts,annualCash} from "./mfp-account-actions.js";
+import {DeterministicYearEngine} from "./troutfin-deterministic-engine.js?v=20261211-529";
+import {openLedger,rmdRequirements,qcdCapacity,allocateAccounts,annualCash} from "./mfp-account-actions.js?v=20261211-529";
 const STATE_NAMES={"AL":"Alabama","AK":"Alaska","AZ":"Arizona","AR":"Arkansas","CA":"California","CO":"Colorado","CT":"Connecticut","DE":"Delaware","FL":"Florida","GA":"Georgia","HI":"Hawaii","ID":"Idaho","IL":"Illinois","IN":"Indiana","IA":"Iowa","KS":"Kansas","KY":"Kentucky","LA":"Louisiana","ME":"Maine","MD":"Maryland","MA":"Massachusetts","MI":"Michigan","MN":"Minnesota","MS":"Mississippi","MO":"Missouri","MT":"Montana","NE":"Nebraska","NV":"Nevada","NH":"New Hampshire","NJ":"New Jersey","NM":"New Mexico","NY":"New York","NC":"North Carolina","ND":"North Dakota","OH":"Ohio","OK":"Oklahoma","OR":"Oregon","PA":"Pennsylvania","RI":"Rhode Island","SC":"South Carolina","SD":"South Dakota","TN":"Tennessee","TX":"Texas","UT":"Utah","VT":"Vermont","VA":"Virginia","WA":"Washington","WV":"West Virginia","WI":"Wisconsin","WY":"Wyoming"};
 function dollars(n){return roundEven(n);}
 
