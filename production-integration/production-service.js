@@ -1,12 +1,12 @@
 import {checkReferenceManifest,fetchReferenceSnapshot} from "./reference-data.js?v=20261210-497";
-import {DatabaseClient} from "./client.js?v=20261210-496";
+import {DatabaseClient} from "./client.js?v=20261210-499";
 import {LocalCheckout,isCloud,sameSource,snapshot,matches} from "./checkout.js?v=20261210-486";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261210-486";
 import {backupSettings} from "./backup-settings.js?v=20261210-487";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261210-496&slot=checkout",import.meta.url).href);
+const client=new DatabaseClient(new URL("./worker.js?v=20261210-499&slot=checkout",import.meta.url).href);
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,visibleGuards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionBusy=false,loadMessage="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
@@ -301,6 +301,7 @@ export const api=Object.freeze({
  refreshPlanningReference,
  savePlanningGeneral:(...args)=>write("savePlanningGeneral",args,{refresh:false}),
   saveIncomeScenario:(...args)=>write("saveIncomeScenario",args,{refresh:false}),
+  deleteIncomeScenario:(...args)=>write("deleteIncomeScenario",args,{refresh:false}),
  maintainScheduled:(...args)=>write("maintainScheduled",args,{refresh:false}),
  dashboardBackupStatus:()=>backups.dashboardStatus(),
  initializeStorage,

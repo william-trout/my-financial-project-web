@@ -1,5 +1,5 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261210-486";
-import {createDispatcher} from "./service-contract.js?v=20261210-496";
+import {createDispatcher} from "./service-contract.js?v=20261210-499";
 import "./empower-preview-core.js?v=20261209-414";
 import "./schedule-core.js?v=20261209-447";
 
@@ -189,6 +189,7 @@ function savePlanningGeneral(input,baseline){
   }
  },"Save planning general settings",null,null,true,{kind:"catalog",baseline});
 }
+const PLANNING_INCOME_TYPES=["W2 Wages","Self-Employment","Pension","Interest","Dividends","Capital Gains","Other Taxable","Non-Taxable"];
 function saveIncomeScenario(input,baseline){
  const name=String(input?.name??"").trim(),base=!!input?.base,id=input?.id?String(input.id):crypto.randomUUID();
  if(!name||name.length>120)throw Error("Enter a scenario name (1–120 characters).");
@@ -200,12 +201,21 @@ function saveIncomeScenario(input,baseline){
  if(base&&!existing&&no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE kind='income' AND name IN (?,?,?)",baseNames))throw Error("Base Income Scenario already exists.");
  if(no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE kind='income' AND lower(name)=lower(?) AND id<>?",[name,id]))throw Error("An income scenario with that name already exists.");
  const rows=input.details?.rows;if(!Array.isArray(rows)||rows.length>1000)throw Error("Invalid income sources.");
- const clean=rows.map(r=>{const description=String(r.description??"").trim(),amount=Number(r.amount),frequency=String(r.frequency),startDate=String(r.startDate??""),endDate=r.endDate?String(r.endDate):null;if(!description||description.length>500||!Number.isFinite(amount)||amount<0||!["Monthly","Quarterly","Annual","Once"].includes(frequency)||!realDate(startDate)||endDate&&(!realDate(endDate)||endDate<startDate))throw Error("Enter a valid description, gross amount, frequency and date range for every income source.");return {description,amount:Math.round(amount*100)/100,frequency,startDate,endDate};});
+ const clean=rows.map(r=>{const description=String(r.description??"").trim(),incomeType=String(r.incomeType??""),amount=Number(r.amount),frequency=String(r.frequency),startDate=String(r.startDate??""),endDate=r.endDate?String(r.endDate):null;if(!description||description.length>500||!PLANNING_INCOME_TYPES.includes(incomeType)||!Number.isFinite(amount)||amount<0||!["Monthly","Quarterly","Annual","Once"].includes(frequency)||!realDate(startDate)||endDate&&(!realDate(endDate)||endDate<startDate))throw Error("Enter a valid description, income type, gross amount, frequency and date range for every income source.");return {description,incomeType,amount:Math.round(amount*100)/100,frequency,startDate,endDate};});
  const details={...(existing?JSON.parse(existing.details_json):{}),rows:clean,reviewed:true,socialSecurity:JSON.parse(generalRow.settings_json).socialSecurity};
  const result=commitWorkingCopy(()=>{
   nx("INSERT INTO mfp_planning_scenarios(id,name,kind,details_json) VALUES(?,?,'income',?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,details_json=excluded.details_json",[id,name,JSON.stringify(details)]);
   if(base){const plan=no("SELECT id FROM mfp_planning_plans WHERE name IN ('Base Plan','My Financial Plan') ORDER BY rowid LIMIT 1");if(plan&&!no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE plan_id=? AND scenario_id=?",[plan.id,id]))nx("INSERT INTO mfp_planning_plan_scenarios(plan_id,scenario_id,position) VALUES(?,?,?)",[plan.id,id,no("SELECT COALESCE(MAX(position),-1)+1 AS n FROM mfp_planning_plan_scenarios WHERE plan_id=?",[plan.id]).n]);}
  },"Save income scenario",null,null,true,{kind:"catalog",baseline});return {...result,scenarioId:id};
+}
+function deleteIncomeScenario(id,baseline){
+ return commitWorkingCopy(()=>{
+  const row=no("SELECT id,name,kind FROM mfp_planning_scenarios WHERE id=?",[id]);
+  if(!row||row.kind!=="income")throw Error("Income scenario not found.");
+  if(["Base Income Scenario","Base Income","Default Income"].includes(row.name))throw Error("The Base Income Scenario cannot be deleted.");
+  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("Remove this scenario from its financial plans before deleting it.");
+  nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
+ },"Delete income scenario",null,null,true,{kind:"catalog",baseline});
 }
 const scheduleCore=globalThis.MFPScheduleCore;
 function scheduleCategoryId(label){const income=window.TransactionLookups.incomeCode(label);if(income)return income;const matches=nr("SELECT c.entity_id FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(c.deleted,0)=0 AND (CASE WHEN g.name IS NOT NULL AND g.name<>c.name THEN g.name||' → '||c.name ELSE c.name END)=?",[label||""]);return matches.length===1?String(matches[0].entity_id):null;}
@@ -2027,7 +2037,7 @@ function loadNetWorthActivity(filter){
  return nr("SELECT CAST(t.entity_id AS TEXT) id,t.txn_date date,a.name account,COALESCE(p.name,'') payee,CASE WHEN COALESCE(t.target_account_id,'')<>'' THEN 'Transfer : '||COALESCE(dest.name,'') WHEN EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) THEN 'Split' WHEN t.category_id='Category/__ImmediateIncome__' THEN 'Income Available This Month' WHEN t.category_id='Category/__DeferredIncome__' THEN 'Income Available Next Month' ELSE COALESCE(c.name,'') END category,CAST(ROUND(t.amount_milliunits*100) AS INTEGER) cents FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN accounts dest ON dest.entity_id=t.target_account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=t.category_id WHERE COALESCE(t.deleted,0)=0 AND COALESCE(a.deleted,0)=0 AND CAST(t.account_id AS TEXT) IN ("+ids.map(()=>"?").join(",")+")"+dateWhere+sign+" ORDER BY t.txn_date,t.entity_id",args);
 }
 
-const operations={loadPlanningReference,savePlanningReference,loadPlanning,savePlanningGeneral,saveIncomeScenario,loadScheduledTransactions,maintainScheduled,matchScheduledTransaction,loadNetWorth,loadNetWorthActivity,loadReportCatalog,loadReportPostings,loadPayeeCatalog,assignPayeeGroup,restoreCheckout,loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+const operations={loadPlanningReference,savePlanningReference,loadPlanning,savePlanningGeneral,saveIncomeScenario,deleteIncomeScenario,loadScheduledTransactions,maintainScheduled,matchScheduledTransaction,loadNetWorth,loadNetWorthActivity,loadReportCatalog,loadReportPostings,loadPayeeCatalog,assignPayeeGroup,restoreCheckout,loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);

@@ -140,37 +140,50 @@
   }root.append(menu);
  }
  const pencil='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20H4v-8M15 5l4 4M8 16l1-4L19 2l4 4-10 10-5 1z"/></svg>';
+ const incomeTypes=["W2 Wages","Self-Employment","Pension","Interest","Dividends","Capital Gains","Other Taxable","Non-Taxable"];
+ const trash='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>';
+ function defaultIncomeEnd(start){return start?String(Number(start.slice(0,4))+1)+"-12-31":"";}
  const plus='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
  function iconButton(label,svg,fn,cls){const b=button("",fn);b.className=cls;b.innerHTML=svg;b.title=label;b.setAttribute("aria-label",label);return b;}
  function addButton(label,fn){const b=iconButton(label,plus,fn,"editor-primary grid-add-button");b.style.cssText="display:flex;align-items:center;justify-content:center;width:36px;height:34px;min-width:36px;padding:0;margin:0;flex:0 0 auto";return b;}
- function editColumn(onEdit){return {colId:"edit",headerName:"",width:36,minWidth:32,maxWidth:48,sortable:false,filter:false,suppressMovable:true,lockPosition:"left",cellRenderer:p=>{if(!p.data)return "";const b=iconButton("Edit",pencil,()=>onEdit(p.data),"grid-icon-button");b.tabIndex=-1;b.style.cssText="display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:0;background:transparent;border:0;color:inherit;cursor:pointer";b.addEventListener("click",e=>e.stopPropagation());return b;}};}
- function makeGrid(root,host,columns,rows,onEdit,onAdd){
+ function actionColumn(id,label,svg,onAction,allowed=()=>true){return {colId:id,headerName:"",width:36,minWidth:32,maxWidth:48,sortable:false,filter:false,suppressMovable:true,lockPosition:"left",cellRenderer:p=>{if(!p.data||!allowed(p.data))return "";const b=iconButton(label,svg,()=>onAction(p.data),"grid-icon-button");b.tabIndex=-1;b.style.cssText="display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:0;background:transparent;border:0;color:inherit;cursor:pointer";b.addEventListener("click",e=>e.stopPropagation());return b;}};}
+ function makeGrid(root,host,columns,rows,onEdit,onAdd,onDelete,canDelete=()=>true){
   const grid=el("div",null,"ag-theme-quartz financial-grid");
   grid.style.cssText="width:100%;min-width:0;height:clamp(110px,"+(34+rows.length*29)+"px,52dvh);";host.append(grid);
   const create=window.MFPGridResize?.createGrid||window.agGrid?.createGrid;
   if(!create){grid.textContent="The grid could not load. Refresh the application.";return null;}
-  const api=create(grid,{theme:"legacy",rowData:rows,columnDefs:[editColumn(onEdit),...columns],getRowId:p=>String(p.data.id),rowHeight:29,headerHeight:29,defaultColDef:{resizable:true,sortable:true},onCellDoubleClicked:p=>{if(p.data&&p.column?.getColId()!=="edit")onEdit(p.data);},onCellKeyDown:p=>{const e=p.event;if(e.repeat)return;if(e.key==="Enter"||e.key===" "&&p.column?.getColId()==="edit"){e.preventDefault();e.stopPropagation();if(p.data)onEdit(p.data);}else if(e.key==="Insert"){e.preventDefault();e.stopPropagation();onAdd();}}});
+  const api=create(grid,{theme:"legacy",rowData:rows,columnDefs:[actionColumn("edit","Edit",pencil,onEdit),actionColumn("delete","Delete",trash,onDelete,canDelete),...columns],getRowId:p=>String(p.data.id),rowHeight:29,headerHeight:29,defaultColDef:{resizable:true,sortable:true},onCellDoubleClicked:p=>{if(p.data&&!["edit","delete"].includes(p.column?.getColId()))onEdit(p.data);},onCellKeyDown:p=>{const e=p.event;if(e.repeat)return;if(e.key==="Delete"||(["Enter"," "].includes(e.key)&&p.column?.getColId()==="delete")){e.preventDefault();e.stopPropagation();if(p.data&&canDelete(p.data))onDelete(p.data);}else if(e.key==="Enter"||e.key===" "&&p.column?.getColId()==="edit"){e.preventDefault();e.stopPropagation();if(p.data)onEdit(p.data);}else if(e.key==="Insert"){e.preventDefault();e.stopPropagation();onAdd();}}});
   grid._focusVisibleRow=()=>{if(api.getDisplayedRowCount())api.setFocusedCell(0,"edit");else host.parentElement?.querySelector(".grid-add-button")?.focus();};
   const observer=new MutationObserver(()=>{if(!root.isConnected){observer.disconnect();api.destroy();}});observer.observe(document.getElementById("accountContent")||document.body,{childList:true,subtree:true});
   return {api,grid,setRows(next){api.setGridOption("rowData",next);grid.style.height="clamp(110px,"+(34+next.length*29)+"px,52dvh)";},focus(id){const node=api.getRowNode(String(id));if(node?.rowIndex!=null){api.ensureIndexVisible(node.rowIndex);api.setFocusedCell(node.rowIndex,"edit");}}};
  }
  function incomeScenarios(root,data,open,options){
-  const all=data.scenarios.filter(s=>s.kind==="income").sort((a,b)=>Number(isBaseIncome(b))-Number(isBaseIncome(a)));
-  const edit=(s,base=false)=>{if(root.isConnected)open("Edit Income Scenario",{planningScenario:{id:s?.id||null,base:base||!!s&&isBaseIncome(s)}});};
-  const add=()=>edit(null,!all.length);
+  let current=data,busy=false,grid;const all=()=>current.scenarios.filter(s=>s.kind==="income").sort((a,b)=>Number(isBaseIncome(b))-Number(isBaseIncome(a)));
+  const edit=(s,base=false)=>{if(root.isConnected&&!busy)open("Edit Income Scenario",{planningScenario:{id:s?.id||null,base:base||!!s&&isBaseIncome(s)}});};
+  const add=()=>edit(null,!all().length);
   const toolbar=el("div");toolbar.style.cssText="display:flex;justify-content:flex-end;margin:0 0 6px";const addControl=addButton("New Income Scenario",add);toolbar.append(addControl);root.append(toolbar);
   const host=el("div");root.append(host);
-  const rows=all.map(s=>({id:s.id,name:scenarioName(s),sources:s.details?.rows?.length||0,scenario:s}));
-  makeGrid(root,host,[{field:"name",headerName:"Scenario",flex:1,minWidth:160},{field:"sources",headerName:"Sources",width:86}],rows,r=>edit(r.scenario),add);
-  if(!options.fromHistory){if(all.length===0)edit(null,true);else if(all.length===1&&isBaseIncome(all[0]))edit(all[0]);}
+  const status=el("p");status.setAttribute("role","status");root.append(status);
+  const rows=()=>all().map(s=>({id:s.id,name:scenarioName(s),sources:s.details?.rows?.length||0,scenario:s}));
+  async function remove(r){
+   if(busy||isBaseIncome(r.scenario))return;
+   if(!confirm("Delete income scenario "+r.name+"?"))return;
+   busy=true;addControl.disabled=true;status.textContent="Deleting…";
+   try{const index=rows().findIndex(x=>x.id===r.id);await window.MFPInstalledDatabase.deleteIncomeScenario(r.id,current._occ);current=await window.MFPInstalledDatabase.loadPlanning();if(root.isConnected){const next=rows();grid?.setRows(next);status.textContent="";const focus=next[Math.min(index,next.length-1)];if(focus)grid?.focus(focus.id);else addControl.focus();}}
+   catch(e){status.textContent=e.message;if(e.code==="MFP_OCC"){try{current=await window.MFPInstalledDatabase.loadPlanning();if(root.isConnected)grid?.setRows(rows());}catch{}}}
+   finally{busy=false;addControl.disabled=false;}
+  }
+  grid=makeGrid(root,host,[{field:"name",headerName:"Scenario",flex:1,minWidth:160},{field:"sources",headerName:"Sources",width:86}],rows(),r=>edit(r.scenario),add,remove,r=>!isBaseIncome(r.scenario));
+  const list=all();if(!options.fromHistory){if(list.length===0)edit(null,true);else if(list.length===1&&isBaseIncome(list[0]))edit(list[0]);}
  }
  function incomeSourceDialog(initial,onSave,onDelete,onClose){
   const overlay=el("div",null,"editor-overlay");overlay.id="mfp-income-source-overlay";overlay.style.cssText="box-sizing:border-box;max-width:100%;max-height:100dvh;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain";
   const dialog=el("section",null,"editor-dialog");dialog.style.cssText="box-sizing:border-box;width:min(100%,520px);max-width:100%;min-width:0;flex:0 1 auto";dialog.setAttribute("role","dialog");dialog.setAttribute("aria-modal","true");dialog.setAttribute("aria-label",initial?"Edit Income":"Add Income");
   dialog.append(el("h3",initial?"Edit Income":"Add Income"));const form=el("form",null,"transaction-form");form.style.minWidth="0";dialog.append(form);
-  const controls={};const values=initial||{description:"",amount:"",frequency:"Monthly",startDate:today(),endDate:""};
-  function field(key,label,type,width){const l=el("label",label),i=el(type==="select"?"select":"input");l.style.minWidth="0";if(type==="select"){for(const f of ["Monthly","Quarterly","Annual","Once"])i.add(new Option(f,f));}else i.type=type;if(type==="number"){i.min="0";i.step=".01";i.inputMode="decimal";}i.required=key!=="endDate";i.value=values[key]??"";compactControl(i,width);i.style.boxSizing="border-box";l.append(i);form.append(l);controls[key]=i;}
-  field("description","Description","text","100%");field("amount","Gross amount ($)","number","11em");field("frequency","Frequency","select","12em");field("startDate","Start date","date","12em");field("endDate","End date (optional)","date","12em");
+  const controls={};const start=today();const values=initial||{description:"",incomeType:"",amount:"",frequency:"Annual",startDate:start,endDate:defaultIncomeEnd(start)};
+  function field(key,label,type,width){const l=el("label",label),i=el(type==="select"?"select":"input");l.style.minWidth="0";if(type==="select"){if(key==="incomeType"){i.add(new Option("Select…",""));for(const t of incomeTypes)i.add(new Option(t,t));}else for(const f of ["Annual","Monthly","Quarterly","Once"])i.add(new Option(f,f));}else i.type=type;if(type==="number"){i.min="0";i.step=".01";i.inputMode="decimal";}i.required=key!=="endDate";i.value=values[key]??"";compactControl(i,width);i.style.boxSizing="border-box";l.append(i);form.append(l);controls[key]=i;}
+  field("description","Description","text","100%");field("incomeType","Income Type","select","17em");field("amount","Gross amount ($)","number","11em");field("frequency","Frequency","select","12em");field("startDate","Start date","date","12em");field("endDate","End date (optional)","date","12em");
+  let autoEnd=!initial||controls.endDate.value===defaultIncomeEnd(controls.startDate.value);controls.endDate.addEventListener("input",()=>{autoEnd=false;});controls.startDate.addEventListener("change",()=>{if(autoEnd)controls.endDate.value=defaultIncomeEnd(controls.startDate.value);});
   const status=el("div");status.setAttribute("role","alert");status.style.color="#b42318";form.append(status);
   const actions=el("div",null,"editor-actions");actions.style.cssText="flex-wrap:wrap;align-items:center;gap:8px";const cancel=button("Cancel",close);cancel.className="editor-secondary";const save=el("button","Save","editor-primary");save.type="submit";if(initial&&onDelete){const del=button("Delete",()=>{if(confirm("Delete this income source?")){onDelete();close();}});del.className="editor-secondary";del.style.marginRight="auto";actions.append(del);}actions.append(cancel,save);form.append(actions);
   let closed=false;function finish(){if(closed)return;closed=true;onClose?.();}
@@ -189,17 +202,18 @@
   let serial=0,active=false,saving=false,grid=null;const rows=(s?.details?.rows||[]).map(r=>({...r,id:String(++serial)}));
   const rowBar=el("div");rowBar.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0";const add=addButton("Add Income Source",()=>editRow(null));rowBar.append(el("strong","Other Income Sources"),add);form.append(rowBar);
   const host=el("div");host.style.minWidth="0";form.append(host);
-  const columns=[{field:"description",headerName:"Description",flex:1,minWidth:140},{field:"amount",headerName:"Gross Amount",width:115,valueFormatter:p=>Number(p.value).toLocaleString("en-US",{style:"currency",currency:"USD"}),cellStyle:{textAlign:"right"}},{field:"frequency",headerName:"Frequency",width:100},{field:"startDate",headerName:"Start Date",width:110},{field:"endDate",headerName:"End Date",width:110}];
+  const columns=[{field:"description",headerName:"Description",flex:1,minWidth:140},{field:"incomeType",headerName:"Income Type",width:135,valueFormatter:p=>p.value||"Unclassified"},{field:"amount",headerName:"Gross Amount",width:115,valueFormatter:p=>Number(p.value).toLocaleString("en-US",{style:"currency",currency:"USD"}),cellStyle:{textAlign:"right"}},{field:"frequency",headerName:"Frequency",width:100},{field:"startDate",headerName:"Start Date",width:110},{field:"endDate",headerName:"End Date",width:110}];
   function editRow(row){
    if(active||saving)return;active=true;let focusId=row?.id;
    incomeSourceDialog(row,next=>{if(row){Object.assign(row,next);}else{focusId=String(++serial);rows.push({...next,id:focusId});}grid?.setRows(rows.map(x=>({...x})));},row?()=>{const index=rows.findIndex(x=>x.id===row.id);if(index>=0)rows.splice(index,1);focusId=rows[Math.min(index,rows.length-1)]?.id;grid?.setRows(rows.map(x=>({...x})));}:null,()=>{active=false;requestAnimationFrame(()=>{if(!root.isConnected)return;if(focusId)grid?.focus(focusId);else add.focus();});});
   }
+  function deleteRow(row){if(active||saving||!confirm("Delete income source "+row.description+"?"))return;const index=rows.findIndex(x=>x.id===row.id);if(index<0)return;rows.splice(index,1);grid?.setRows(rows.map(x=>({...x})));const focus=rows[Math.min(index,rows.length-1)];if(focus)grid?.focus(focus.id);else add.focus();}
   // Grid rows are copies for reliable change detection; edit the draft source by its stable ID.
-  grid=makeGrid(root,host,columns,rows.map(x=>({...x})),row=>editRow(rows.find(x=>x.id===row.id)),()=>editRow(null));
+  grid=makeGrid(root,host,columns,rows.map(x=>({...x})),row=>editRow(rows.find(x=>x.id===row.id)),()=>editRow(null),deleteRow);
   const status=el("p");status.setAttribute("role","status");status.style.margin="0";const actions=el("div",null,"editor-actions");actions.style.cssText="flex-wrap:wrap;gap:8px";
   const cancel=button("Cancel",()=>document.getElementById("back")?.click());cancel.className="editor-secondary";const save=el("button","Save","editor-primary");save.type="submit";actions.append(cancel,save);form.append(status,actions);
   form.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();form.requestSubmit();}});
-  form.onsubmit=async e=>{e.preventDefault();if(saving||active)return;saving=true;save.disabled=cancel.disabled=add.disabled=true;status.textContent="Saving…";try{await api.saveIncomeScenario({id:s?.id||null,base,name:name.value.trim(),details:{rows:rows.map(({id,...r})=>r)}},data._occ);if(root.isConnected)document.getElementById("back")?.click();}catch(err){status.textContent=err.message+(err.code==="MFP_OCC"?" Return to Income Scenarios and reopen before retrying.":"");}finally{saving=false;save.disabled=cancel.disabled=add.disabled=false;}};
+  form.onsubmit=async e=>{e.preventDefault();if(saving||active)return;if(rows.some(r=>!incomeTypes.includes(r.incomeType))){status.textContent="Choose an Income Type for each income source before saving.";return;}saving=true;save.disabled=cancel.disabled=add.disabled=true;status.textContent="Saving…";try{await api.saveIncomeScenario({id:s?.id||null,base,name:name.value.trim(),details:{rows:rows.map(({id,...r})=>r)}},data._occ);if(root.isConnected)document.getElementById("back")?.click();}catch(err){status.textContent=err.message+(err.code==="MFP_OCC"?" Return to Income Scenarios and reopen before retrying.":"");}finally{saving=false;save.disabled=cancel.disabled=add.disabled=false;}};
   (base?add:name).focus({preventScroll:true});
  }
  function plans(root,data){root.append(el("p","Projections will start on the current date and run until available funds are depleted or age 115 is reached, whichever comes first."));for(const p of data.plans){root.append(el("h3",p.name));const selected=new Set(p.scenarioIds);table(root,["Use","Type","Scenario"],data.scenarios.map(s=>[selected.has(s.id)?"✓":"",labels[s.kind]||s.kind,scenarioName(s)]));const b=button("Run Projection",()=>{});b.disabled=true;root.append(b);}root.append(el("p","Plan maintenance and the projection engine are not yet available."));}
