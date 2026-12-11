@@ -1,4 +1,4 @@
-import {fetchReferenceSnapshot} from "./reference-data.js?v=20261210-496";
+import {checkReferenceManifest,fetchReferenceSnapshot} from "./reference-data.js?v=20261210-497";
 import {DatabaseClient} from "./client.js?v=20261210-496";
 import {LocalCheckout,isCloud,sameSource,snapshot,matches} from "./checkout.js?v=20261210-486";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
@@ -17,6 +17,8 @@ const background=new SnapshotSyncClient(log),provider=new LocalCheckout(rpc,log,
 let transferProgress=null;
 function stageExplanation(message){
  const m=String(message||"").toLowerCase();
+ if(m.includes("downloading planning reference data"))return "Downloading updated public tax, Social Security and other planning reference files.";
+ if(m.includes("validating and saving planning reference data"))return "Saving the verified reference snapshot to your local budget. Existing data is preserved if an update fails.";
  if(m.startsWith("downloading "))return "Reading the selected file from OneDrive.";
  if(m.startsWith("uploading "))return "Sending the file to OneDrive in upload-session chunks.";
  if(m.includes("verifying onedrive file version"))return "Checking that the file version did not change during the download.";
@@ -132,18 +134,35 @@ async function refreshPlanningReference(force=false){
  await initializeStorage();if(!active)throw Error("Open a budget in Settings.");
  const context=await exclusive(async()=>({id:(await rpc("checkoutIdentity")).id,cached:await rpc("loadPlanningReference")}));
  if(!context.id)throw Error("No checkout identity.");
- if(!force&&lastReferenceCheck?.id===context.id&&Date.now()-lastReferenceCheck.at<300000)return {...lastReferenceCheck.result,snapshot:context.cached};
+ if(!force&&lastReferenceCheck?.id===context.id)return {...lastReferenceCheck.result,snapshot:context.cached};
  if(referenceJob?.id===context.id)return referenceJob.promise;
  const job={id:context.id,promise:null};
  job.promise=(async()=>{
   let result;
   try{
-   const next=await fetchReferenceSnapshot(context.cached?.manifest);
-   const cached=await exclusive(async()=>{
-    if((await rpc("checkoutIdentity")).id!==context.id)throw Error("Budget changed during reference download.");
-    return next?await rpc("savePlanningReference",next,context.id):await rpc("loadPlanningReference");
-   });
-   result={snapshot:cached,status:next?"updated":"current",message:"Reference data "+cached.manifest.version+" · "+(next?"downloaded":"current")};
+   const manifestStarted=performance.now();
+   let manifest;
+   try{manifest=await checkReferenceManifest(context.cached?.manifest);}
+   finally{log("Planning reference manifest check · "+(performance.now()-manifestStarted).toFixed(1)+" ms");}
+   let cached=context.cached;
+   if(manifest){
+    cached=await processing("Downloading planning reference data…",async()=>{
+     const started=performance.now();let next;
+     try{next=await fetchReferenceSnapshot(manifest);}
+     finally{log("Planning reference download and validation · "+(performance.now()-started).toFixed(1)+" ms");}
+     stage("Validating and saving planning reference data…");
+     return exclusive(async()=>{
+      if((await rpc("checkoutIdentity")).id!==context.id)throw Error("Budget changed during reference download.");
+      return rpc("savePlanningReference",next,context.id);
+     });
+    });
+   }else{
+    cached=await exclusive(async()=>{
+     if((await rpc("checkoutIdentity")).id!==context.id)throw Error("Budget changed during reference check.");
+     return rpc("loadPlanningReference");
+    });
+   }
+   result={snapshot:cached,status:manifest?"updated":"current",message:"Reference data "+cached.manifest.version+" · "+(manifest?"downloaded":"current")};
    log(result.message);
   }catch(e){
    const cached=await exclusive(async()=>{if((await rpc("checkoutIdentity")).id!==context.id)throw Error("Budget changed during reference download.");return rpc("loadPlanningReference");});
