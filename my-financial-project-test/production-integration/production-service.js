@@ -1,4 +1,4 @@
-import {fetchReferenceSnapshot} from "./reference-data.js?v=20261210-488";
+import {fetchReferenceSnapshot} from "./reference-data.js?v=20261210-489";
 import {DatabaseClient} from "./client.js?v=20261210-488";
 import {LocalCheckout,isCloud,sameSource,snapshot,matches} from "./checkout.js?v=20261210-486test";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
@@ -147,7 +147,7 @@ async function refreshPlanningReference(force=false){
    log(result.message);
   }catch(e){
    const cached=await exclusive(async()=>{if((await rpc("checkoutIdentity")).id!==context.id)throw Error("Budget changed during reference download.");return rpc("loadPlanningReference");});
-   result={snapshot:cached,status:cached?"cached":"unavailable",message:cached?"Offline or update unavailable; using cached "+cached.manifest.version:"Reference download unavailable; calculator can use bundled 2026 values.",error:e.message};
+   result={snapshot:cached,status:cached?"cached":"unavailable",message:cached?"Offline or update unavailable; using cached "+cached.manifest.version:"Reference download unavailable; calculator can use bundled 2026–2027 values.",error:e.message};
    log("Planning reference: "+e.message);
   }
   lastReferenceCheck={id:context.id,at:Date.now(),result};return result;

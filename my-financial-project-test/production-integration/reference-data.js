@@ -1,6 +1,6 @@
 /* Public reference data only. Never send budget or household inputs. */
 const BASE="https://william-trout.github.io/troutfin-reference-data/";
-const REQUIRED=["Government/SocialSecurityIncomeCalculator.json","Inputs/InflationTable.json","Inputs/ReturnCurve.json"];
+const REQUIRED=["Government/SocialSecurityTable.json","Inputs/InflationTable.json","Inputs/ReturnCurve.json"];
 const MAX=2*1024*1024;
 function validManifest(m){
  if(!m||m.formatVersion!==1||typeof m.version!=="string"||!/^[A-Za-z0-9._-]{1,80}$/.test(m.version)||!Array.isArray(m.files)||!m.files.length||m.files.length>100)throw Error("Invalid reference manifest.");
@@ -19,7 +19,7 @@ async function download(path,signal,hash){
 }
 function validatePayload(path,p){
  if(!p||typeof p!=="object"||Array.isArray(p)&&!p.length)throw Error("Empty reference file: "+path);
- if(path===REQUIRED[0]&&!(Number.isFinite(p.BendPoint1)&&Number.isFinite(p.BendPoint2)&&Number.isFinite(p.TaxableMax??p.TotalMax)&&p.BendPoint1>0&&p.BendPoint2>p.BendPoint1&&(p.TaxableMax??p.TotalMax)>0))throw Error("Invalid Social Security reference values.");
+ if(path===REQUIRED[0]&&(!Array.isArray(p)||!p.length||p.some((r,i)=>!r||!Number.isInteger(r.Year)||r.Year<1979||r.Year>2200||i>0&&r.Year!==p[i-1].Year+1||!Number.isInteger(r.BendPoint1)||!Number.isInteger(r.BendPoint2)||!Number.isInteger(r.WageBase)||r.BendPoint1<=0||r.BendPoint2<=r.BendPoint1||r.WageBase<=0)))throw Error("Invalid or nonconsecutive Social Security table.");
  if(path===REQUIRED[1]&&(!Array.isArray(p)||p.some(x=>!Number.isInteger(x.Year)||!Number.isFinite(x.Cola))))throw Error("Invalid inflation reference values.");
  if(path===REQUIRED[2]&&(!Array.isArray(p)||p.some(x=>!Number.isInteger(x.Year)||!Number.isFinite(x.ExpectedReturn))))throw Error("Invalid return reference values.");
 }
