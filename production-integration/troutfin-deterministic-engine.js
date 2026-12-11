@@ -22,10 +22,10 @@ class DeterministicYearEngine{
 const p=this.inputs,G=p.Government,g=p.User.General,y=s.CalendarYear,status=g.FilingStatus;let r=newResult();
 for(const k of ["YearIndex","CalendarYear","YourAge","SpouseAge","CpiU","EarningsRate","SsGross","Pension","Interest","Dividends","CapitalGains","OtherIncome","SelfEmployed","TraditionalDeposit","RothDeposit","Start401k","StartRoth","StartTaxable"])r[k]=s[k];
 r.SpendingNeed=s.AnnualNeed;derive(r);const depletion=s.AnnualNeed>r.NonWithdrawalIncome+s.TotalLiquidAssets+(s.NonTaxableCash??0);
-Object.assign(r,calculateRmd(s.YourAge,s.Start401k,g.RmdStartAge,G.RMDTable));
+Object.assign(r,this.annualRmd?.(s)??calculateRmd(s.YourAge,s.Start401k,g.RmdStartAge,G.RMDTable));
 r.QcdPlanned=p.User.ExpenseTable.ForYear(y)?.Donations??0;
 const q=new QcdModule().Calculate(this.qcdInputs?.(s,r)??{StrategyType:g.QcdStrategyType,RmdBeforeQcd:r.Rmd,PlannedQcd:r.QcdPlanned,IndexedQcdLimit:G.QcdMaxTable.ForYear(y),MagiNoConv:g.TaxesOff?0:r.Magi_NoConversion,NextIrmaaThreshold:g.TaxesOff?DECIMAL_MAX:r.IRMAABracketUpper-g.IrmaaSafetyMargin,IrmaaSafetyMargin:g.TaxesOff?0:g.IrmaaSafetyMargin,Age:s.YourAge,SpouseAge:0,IraBalanceStart:s.Start401k});
-r.QcdOptimized=roundEven(q.QcdApplied);r.RmdAfterQcd=roundEven(q.RmdAfterQcd);r.CharitableGiving=Math.max(0,roundEven(r.QcdPlanned-r.QcdOptimized));
+r.QcdOptimized=roundEven(q.QcdApplied);r.RmdAfterQcd=roundEven(Math.max(0,r.Rmd-q.QcdApplied));r.CharitableGiving=Math.max(0,roundEven(r.QcdPlanned-r.QcdOptimized));
 this.ss(r,s,Math.max(0,roundEven(this.incomes(r)+r.RmdAfterQcd-r.TraditionalDeposit)));r.StateIncomeBase=r.SsGross+this.incomes(r)+r.RmdAfterQcd-r.TraditionalDeposit;r.StateTaxBurden=this.stateTax(r);this.payroll(r,s);
 r.Agi_NoConversion=Math.max(0,roundEven(r.TaxableSs+this.incomes(r)+r.RmdAfterQcd-r.TraditionalDeposit-r.SE_Deduction));r.StdDeduction=g.TaxesOff?0:roundEven(G.StandardDeductionTable.Calculate(y,status,s.YourAge,s.SpouseAge,r.Agi_NoConversion));r.TaxableIncome_NoConversion=roundEven(Math.max(0,r.Agi_NoConversion-r.StdDeduction));r.Magi_NoConversion=roundEven(r.Agi_NoConversion);
 const b=this.bracket(s,r.TaxableIncome_NoConversion);r.TaxBracketUpper=roundEven(b.Upper);r.TaxHeadRoom=roundEven(b.Upper-r.TaxableIncome_NoConversion);r.TaxHeadRoom_Adjusted=r.TaxHeadRoom;r.TaxesBeforeConversion=roundEven(G.TaxBracketTable.CalculateTax(r.TaxableIncome_NoConversion,y,status)+r.StateTaxBurden+r.TotalFica);
