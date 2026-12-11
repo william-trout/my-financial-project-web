@@ -21,10 +21,10 @@ class DeterministicYearEngine{
  RunYear(s,results){
 const p=this.inputs,G=p.Government,g=p.User.General,y=s.CalendarYear,status=g.FilingStatus;let r=newResult();
 for(const k of ["YearIndex","CalendarYear","YourAge","SpouseAge","CpiU","EarningsRate","SsGross","Pension","Interest","Dividends","CapitalGains","OtherIncome","SelfEmployed","TraditionalDeposit","RothDeposit","Start401k","StartRoth","StartTaxable"])r[k]=s[k];
-r.SpendingNeed=s.AnnualNeed;derive(r);const depletion=s.AnnualNeed>r.NonWithdrawalIncome+s.TotalLiquidAssets;
+r.SpendingNeed=s.AnnualNeed;derive(r);const depletion=s.AnnualNeed>r.NonWithdrawalIncome+s.TotalLiquidAssets+(s.NonTaxableCash??0);
 Object.assign(r,calculateRmd(s.YourAge,s.Start401k,g.RmdStartAge,G.RMDTable));
 r.QcdPlanned=p.User.ExpenseTable.ForYear(y)?.Donations??0;
-const q=new QcdModule().Calculate({StrategyType:g.QcdStrategyType,RmdBeforeQcd:r.Rmd,PlannedQcd:r.QcdPlanned,IndexedQcdLimit:G.QcdMaxTable.ForYear(y),MagiNoConv:g.TaxesOff?0:r.Magi_NoConversion,NextIrmaaThreshold:g.TaxesOff?DECIMAL_MAX:r.IRMAABracketUpper-g.IrmaaSafetyMargin,IrmaaSafetyMargin:g.TaxesOff?0:g.IrmaaSafetyMargin,Age:s.YourAge,SpouseAge:0,IraBalanceStart:s.Start401k});
+const q=new QcdModule().Calculate(this.qcdInputs?.(s,r)??{StrategyType:g.QcdStrategyType,RmdBeforeQcd:r.Rmd,PlannedQcd:r.QcdPlanned,IndexedQcdLimit:G.QcdMaxTable.ForYear(y),MagiNoConv:g.TaxesOff?0:r.Magi_NoConversion,NextIrmaaThreshold:g.TaxesOff?DECIMAL_MAX:r.IRMAABracketUpper-g.IrmaaSafetyMargin,IrmaaSafetyMargin:g.TaxesOff?0:g.IrmaaSafetyMargin,Age:s.YourAge,SpouseAge:0,IraBalanceStart:s.Start401k});
 r.QcdOptimized=roundEven(q.QcdApplied);r.RmdAfterQcd=roundEven(q.RmdAfterQcd);r.CharitableGiving=Math.max(0,roundEven(r.QcdPlanned-r.QcdOptimized));
 this.ss(r,s,Math.max(0,roundEven(this.incomes(r)+r.RmdAfterQcd-r.TraditionalDeposit)));r.StateIncomeBase=r.SsGross+this.incomes(r)+r.RmdAfterQcd-r.TraditionalDeposit;r.StateTaxBurden=this.stateTax(r);this.payroll(r,s);
 r.Agi_NoConversion=Math.max(0,roundEven(r.TaxableSs+this.incomes(r)+r.RmdAfterQcd-r.TraditionalDeposit-r.SE_Deduction));r.StdDeduction=g.TaxesOff?0:roundEven(G.StandardDeductionTable.Calculate(y,status,s.YourAge,s.SpouseAge,r.Agi_NoConversion));r.TaxableIncome_NoConversion=roundEven(Math.max(0,r.Agi_NoConversion-r.StdDeduction));r.Magi_NoConversion=roundEven(r.Agi_NoConversion);
@@ -41,7 +41,7 @@ const nextRate=this.EstimateNextYearBracketRate(s),futureBetter=nextRate<b.Rate|
 if(!futureBetter&&!depletion&&!g.TaxesOff){const strategy={StrategyType:g.RothStrategyType,TargetIRMAATier:r.TargetIRMAATier,RothIntensity:g.RothIntensity,CurrentAge:s.YourAge,SocialSecurityStartAge:g.SocialSecurityStartAge,RmdStartAge:g.RmdStartAge,TargetRothPercent:g.TargetRothPercent,Start401k:s.Start401k,StartRoth:s.StartRoth,StartTaxable:s.StartTaxable,CalendarYear:y,StdDeduction:r.StdDeduction,TaxBracketTable:G.TaxBracketTable,FilingStatus:status};r.RothConversion=Math.min(s.Start401k,roundEven(new RothConversionStrategy().Calculate(strategy,r.TaxHeadRoom_Adjusted,r.IRMAAHeadRoom_Adjusted,r.AcaHeadRoom_Adjusted,r.Rmd,r.Magi_NoConversion,r.TargetIRMAABracketUpper-g.IrmaaSafetyMargin)));}
 const baseline=this.ComputeFullYear(r.TotalWithdrawal,s,p,clone(r),1).YearResult;
 for(const [dest,src] of [["Agi_NoConversion","Agi"],["Magi_NoConversion","Magi"],["TaxableIncome_NoConversion","TaxableIncome"],["TaxesBeforeConversion","TotalTax"],["TaxHeadRoom","TaxHeadRoom"],["TaxHeadRoom_Adjusted","TaxHeadRoom_Adjusted"],["IRMAAHeadRoom","IRMAAHeadRoom"],["IRMAAHeadRoom_Adjusted","IRMAAHeadRoom_Adjusted"],["AcaHeadRoom_Adjusted","AcaHeadRoom_Adjusted"]])r[dest]=baseline[src];
-const candidate=Math.min(s.Start401k,r.RothConversion),netNeed=Math.max(0,s.AnnualNeed-r.NonWithdrawalIncome);
+const candidate=Math.min(s.Start401k,r.RothConversion),netNeed=Math.max(0,s.AnnualNeed-r.NonWithdrawalIncome-(s.NonTaxableCash??0));
 r.TaxAdjustedNeed=netNeed>0?this.withdrawal(netNeed,s,baseline,1):0;if(r.TaxAdjustedNeed===0)r.TaxAdjustedNeed=netNeed;r.TaxAdjustedNeed=roundEven(r.TaxAdjustedNeed);
 const forcedInput=clone(r);forcedInput.RothConversion=candidate;
 const forced=this.ComputeFullYear(0,s,p,forcedInput,3).YearResult,feasible=Math.max(0,roundEven(s.AnnualNeed-forced.SpendableIncome)),W=depletion?s.TotalLiquidAssets:this.withdrawal(feasible,s,forced,2),finalInput=clone(forced);
