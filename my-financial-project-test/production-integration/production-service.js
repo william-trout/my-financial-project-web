@@ -1,12 +1,12 @@
 import {checkReferenceManifest,fetchReferenceSnapshot} from "./reference-data.js?v=20261210-497";
-import {DatabaseClient} from "./client.js?v=20261211-515";
+import {DatabaseClient} from "./client.js?v=20261211-521";
 import {LocalCheckout,isCloud,sameSource,snapshot,matches} from "./checkout.js?v=20261210-486test";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261210-486";
 import {backupSettings} from "./backup-settings.js?v=20261210-487test";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261211-515test&slot=checkout",import.meta.url).href);
+const client=new DatabaseClient(new URL("./worker.js?v=20261211-521test&slot=checkout",import.meta.url).href);
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,visibleGuards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionBusy=false,loadMessage="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
@@ -222,7 +222,6 @@ function schemaNotice(title,message,question=false,actionLabel="Upgrade and Load
 async function switchTo(handle){
  if(!/\bTEST\b|TEST[_-]/i.test(handle?.name||""))throw Error("TEST site: select a disposable database with TEST in the filename.");
 
-
  const oldName=provider.record?.name||"current budget";
  const step=message=>loadStage(message);
  try{
@@ -298,7 +297,7 @@ export function installPanel(){
  render();
 }
 window.addEventListener("mfp-resume-onedrive",async e=>{await initializeStorage();installPanel();await $("mfp-database-storage")?._resumeOneDrive?.(e.detail.purpose);});
-const reads=["loadPlanning","loadScheduledTransactions","matchScheduledTransaction","loadNetWorth","loadNetWorthActivity","loadReportCatalog","loadReportPostings","loadPayeeCatalog","loadBudgetReconciliation","loadReconciliation","prepareBudgetFile","readImportConfiguration","readImportPreviewData","loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];
+const reads=["loadPlanning","loadPlanningPreparation","loadScheduledTransactions","matchScheduledTransaction","loadNetWorth","loadNetWorthActivity","loadReportCatalog","loadReportPostings","loadPayeeCatalog","loadBudgetReconciliation","loadReconciliation","prepareBudgetFile","readImportConfiguration","readImportPreviewData","loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];
 export const api=Object.freeze({
  refreshPlanningReference,
  savePlanningGeneral:(...args)=>write("savePlanningGeneral",args,{refresh:false}),
@@ -314,6 +313,8 @@ export const api=Object.freeze({
   deleteHouseholdScenario:(...args)=>write("deleteHouseholdScenario",args,{refresh:false}),
   saveAssetsScenario:(...args)=>write("saveAssetsScenario",args,{refresh:false}),
   deleteAssetsScenario:(...args)=>write("deleteAssetsScenario",args,{refresh:false}),
+  savePlanningPlan:(...args)=>write("savePlanningPlan",args,{refresh:false}),
+  deletePlanningPlan:(...args)=>write("deletePlanningPlan",args,{refresh:false}),
  maintainScheduled:(...args)=>write("maintainScheduled",args,{refresh:false}),
  dashboardBackupStatus:()=>backups.dashboardStatus(),
  initializeStorage,
