@@ -134,7 +134,7 @@
  const baseExpenseName="Base Expense Scenario",isBaseExpense=s=>["Base Expense Scenario","Base Expenses","Default Expenses"].includes(s.name);
  const scenarioName=s=>s.kind==="income"&&isBaseIncome(s)?baseIncomeName:s.kind==="expense"&&isBaseExpense(s)?baseExpenseName:s.name;
  const expenseTypes=["Living","Medical","Donations"];
- const expenseSourceLabels={budgetMonth:"Budget month × 12",budgetYear:"Budget year",history:"Average historical expenses"};
+ const expenseSourceLabels={budgetMonth:"Budget month × 12",budgetYear:"Budget year",history:"Average historical expenses",none:"None"};
  function defaultBudgetMonth(){const d=new Date();d.setDate(1);d.setMonth(d.getMonth()+1);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");}
  function expenseBaseline(details={}){
   const month=defaultBudgetMonth(),source=Object.hasOwn(expenseSourceLabels,details.source)?details.source:"budgetMonth";
@@ -218,16 +218,16 @@
   else{
    const group=el("fieldset");group.style.cssText="display:grid;gap:8px;border:1px solid #b9cbd8;border-radius:8px;padding:10px;min-width:0;margin:0";group.append(el("legend","Recurring Expense Baseline"));form.append(group);
    const choices=el("div");choices.style.cssText="display:grid;gap:8px";group.append(choices);
-   for(const [value,text] of Object.entries(expenseSourceLabels)){const l=el("label"),radio=el("input");radio.type="radio";radio.name="expenseBaseline";radio.value=value;radio.checked=baselineValues.source===value;radio.style.cssText="width:18px;min-width:18px;margin:0;padding:0;flex:0 0 18px";l.style.cssText="display:flex;align-items:center;gap:8px;text-align:left";l.append(radio,el("span",text));choices.append(l);radio.onchange=()=>{baselineValues.source=value;renderBaseline();};}
+   for(const [value,text] of Object.entries(expenseSourceLabels)){const l=el("label"),radio=el("input");radio.type="radio";radio.name="expenseBaseline";radio.value=value;radio.checked=baselineValues.source===value;radio.style.cssText="width:18px;min-width:18px;margin:0;padding:0;flex:0 0 18px";l.style.cssText="display:flex;align-items:center;gap:8px;text-align:left";l.append(radio,el("span",text));choices.append(l);radio.onchange=()=>{baselineValues.source=value;renderBaseline();expenseHeading.textContent=value==="none"?"Expenses":"Additional Expenses";};}
    const host=el("div");host.style.cssText="display:grid;gap:8px;min-width:0";group.append(host);
    function renderBaseline(){host.replaceChildren();baselineControls={};function field(key,title,type,width,min,max){const l=el("label",title),i=el("input");l.style.cssText="display:grid;gap:4px;min-width:0";i.type=type;i.required=true;i.value=baselineValues[key];if(min!=null)i.min=min;if(max!=null)i.max=max;if(type==="number")i.step="1";compactControl(i,width);i.oninput=()=>baselineValues[key]=i.value;l.append(i);host.append(l);baselineControls[key]=i;}
     if(baselineValues.source==="budgetMonth"){field("budgetMonth","Budget month","month","13em");host.append(el("small","Use the selected month’s budgeted expenses multiplied by 12."));}
     else if(baselineValues.source==="budgetYear"){field("budgetYear","Budget year","number","8em",1900,2200);host.append(el("small","Use all 12 months of budgeted expenses for the selected year."));}
-    else{field("historyStart","Starting month","month","13em");field("historyMonths","Number of months","number","8em",1,1200);host.append(el("small","Average actual expenses over the selected calendar months, then multiply by 12."));}
+    else if(baselineValues.source==="history"){field("historyStart","Starting month","month","13em");field("historyMonths","Number of months","number","8em",1,1200);host.append(el("small","Average actual expenses over the selected calendar months, then multiply by 12."));}else host.append(el("small","All expenses will be entered below."));
    }renderBaseline();
   }
   let serial=0,active=false,saving=false,grid=null;const rows=(s?.details?.rows||[]).map(r=>({...r,id:String(++serial)}));
-  const rowBar=el("div");rowBar.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0";const add=addButton("Add "+label,()=>editRow(null));rowBar.append(el("strong",expense?"Additional Expenses":"Other Income Sources"),add);form.append(rowBar);
+  const rowBar=el("div");rowBar.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0";const add=addButton("Add "+label,()=>editRow(null));const expenseHeading=el("strong",expense?(baselineValues.source==="none"?"Expenses":"Additional Expenses"):"Other Income Sources");rowBar.append(expenseHeading,add);form.append(rowBar);
   const host=el("div");host.style.minWidth="0";form.append(host);
   const columns=[{field:"description",headerName:"Description",flex:1,minWidth:140},{field:typeKey,headerName:label+" Type",width:135,valueFormatter:p=>p.value||"Unclassified"},{field:"amount",headerName:expense?"Amount":"Gross Amount",width:115,valueFormatter:p=>Number(p.value).toLocaleString("en-US",{style:"currency",currency:"USD"}),cellStyle:{textAlign:"right"}},{field:"frequency",headerName:"Frequency",width:100},{field:"startDate",headerName:"Start Date",width:110},{field:"endDate",headerName:"End Date",width:110}];
   function editRow(row){
