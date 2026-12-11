@@ -1,0 +1,70 @@
+{
+  "sourceRegression": {
+    "passed": 27,
+    "total": 27
+  },
+  "priorMfpChecks": [
+    {
+      "name": "Opening card paid from protected cash; no interest or duplicated spending",
+      "pass": true
+    },
+    {
+      "name": "Opening card paid from spendable cash; same net worth",
+      "pass": true
+    },
+    {
+      "name": "Non-taxable income retained as surplus, no income or payroll tax",
+      "pass": true
+    },
+    {
+      "name": "Cash purchase converts financial assets to non-liquid assets",
+      "pass": true
+    },
+    {
+      "name": "Other taxable income is not treated as wages",
+      "pass": true
+    },
+    {
+      "name": "Married household and RMD/QCD strategies produce finite balances",
+      "pass": true
+    },
+    {
+      "name": "Depletion stops without spending protected funds",
+      "pass": true
+    }
+  ],
+  "actionChecks": [
+    {
+      "name": "Owner-specific RMD, separate employer-plan distribution, younger spouse zero",
+      "pass": true
+    },
+    {
+      "name": "Optimized QCD above planned donations includes the planned amount exactly once",
+      "pass": true
+    },
+    {
+      "name": "Roth conversion comparison, cash/QCD separation and same-owner Roth deposit",
+      "pass": true
+    },
+    {
+      "name": "Medicare subtracted from gross Social Security, not counted as Medical expenses",
+      "pass": true
+    },
+    {
+      "name": "2026 RMD assumed met; next year uses projected December 31 balances",
+      "pass": true
+    },
+    {
+      "name": "ACA benchmark persists at 62-64, stops at 65, and subsidy reconciles",
+      "pass": true
+    },
+    {
+      "name": "ACA positive net premium at higher MAGI",
+      "pass": true
+    },
+    {
+      "name": "Account-level balances reconcile with each investment pool",
+      "pass": true
+    }
+  ]
+}
