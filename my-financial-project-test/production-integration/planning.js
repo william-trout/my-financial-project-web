@@ -221,7 +221,7 @@
   if(selection.id&&!s){root.append(el("p","Scenario no longer exists."));return;}
   const form=el("form",null,"transaction-form");form.style.cssText="display:grid;gap:10px;min-width:0;padding:8px 4px;box-sizing:border-box";root.append(form);
   const title=el("h3",base?baseName:(s?"Edit ":"New ")+label+" Scenario");title.style.cssText="margin:0;color:#173a59";form.append(title);
-  const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseName:s?.name||"";name.readOnly=base;compactControl(name,"24em");nameLabel.append(name);form.append(nameLabel);
+  const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseName:s?.name||"";name.readOnly=base;nameLabel.style.cssText="display:grid;grid-template-columns:minmax(0,1fr);min-width:0;width:100%;max-width:100%;box-sizing:border-box";compactControl(name,"100%");name.style.maxWidth="min(100%, 260px)";name.style.minWidth="0";nameLabel.append(name);form.append(nameLabel);
   let baselineValues=expenseBaseline(s?.details),baselineControls={};
   if(!expense){const ss=el("p","Social Security is taken from General Settings.");ss.style.cssText="margin:0;color:#526575;font-size:.9rem";form.append(ss);}
   else{
@@ -283,7 +283,7 @@
   const defaults=assumptionDefaults(data),saved=s?.details?.overrides||{},controls={};let saving=false;
   if(!base){const baseValues=data.scenarios.find(x=>x.kind==="assumptions"&&isBaseAssumption(x))?.details?.overrides||{};for(const key of Object.keys(defaults))if(Number.isFinite(baseValues[key]))defaults[key]=baseValues[key];}
   const form=el("form",null,"transaction-form");form.style.cssText="display:grid;gap:12px;min-width:0;padding:8px 4px;box-sizing:border-box";root.append(form);
-  const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseAssumptionName:s?.name||"";name.readOnly=base;compactControl(name,"24em");nameLabel.append(name);form.append(nameLabel);
+  const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseAssumptionName:s?.name||"";name.readOnly=base;nameLabel.style.cssText="display:grid;grid-template-columns:minmax(0,1fr);min-width:0;width:100%;max-width:100%;box-sizing:border-box";compactControl(name,"100%");name.style.maxWidth="min(100%, 260px)";name.style.minWidth="0";nameLabel.append(name);form.append(nameLabel);
   const note=el("p","Default values are used unless you change them. For each assumption, the plan uses the first non-default value in priority order.");note.style.cssText="margin:0;color:#526575;font-size:.9rem";form.append(note);
   const reset=button("Reset to Defaults",()=>{if(saving)return;for(const input of Object.values(controls))input.value="";});reset.className="editor-secondary";reset.style.cssText="width:auto;margin:0";
   if(base&&!data.reference?.snapshot){const ref=el("small","Using bundled defaults (reference data unavailable).");ref.style.cssText="color:#526575";form.append(ref);}
@@ -312,7 +312,7 @@
   const saved=s?.details?.overrides||{},baseValues=base?{}:data.scenarios.find(x=>x.kind==="strategies"&&isBaseStrategy(x))?.details?.overrides||{};
   const baseRoth=baseValues.roth||{type:"None",intensity:1,targetIrmaaTier:0,targetRothPercent:1},baseQcd=baseValues.qcd||{type:"None"};
   const form=el("form",null,"transaction-form");form.style.cssText="display:grid;gap:12px;min-width:0;padding:8px 4px;box-sizing:border-box";root.append(form);
-  const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseStrategyName:s?.name||"";name.readOnly=base;compactControl(name,"24em");nameLabel.append(name);form.append(nameLabel);
+  const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseStrategyName:s?.name||"";name.readOnly=base;nameLabel.style.cssText="display:grid;grid-template-columns:minmax(0,1fr);min-width:0;width:100%;max-width:100%;box-sizing:border-box";compactControl(name,"100%");name.style.maxWidth="min(100%, 260px)";name.style.minWidth="0";nameLabel.append(name);form.append(nameLabel);
   const note=el("p","The first selected scenario that sets each strategy takes precedence. Inherit uses the next scenario or Base; selecting No Roth conversions or No QCD explicitly disables that strategy.");note.style.cssText="margin:0;color:#526575;font-size:.9rem";form.append(note);
   const group=heading=>{const g=el("fieldset");g.style.cssText="display:grid;gap:10px;min-width:0;margin:0;padding:12px;border:1px solid #b9cbd8;border-radius:8px";g.append(el("legend",heading));form.append(g);return g;};
   const field=(g,label,control,width)=>{const l=el("label",label);l.style.cssText="display:grid;gap:4px;min-width:0";compactControl(control,width);l.append(control);g.append(l);return l;};
@@ -347,7 +347,7 @@
   const saved=s?.details?.overrides||{},baseValues=base?{}:data.scenarios.find(x=>x.kind==="household"&&isBaseHousehold(x))?.details?.overrides||{},defaults={...data.general};
   for(const [key,value] of Object.entries(baseValues))if(value!=null)defaults[key]=value;
   const form=el("form",null,"transaction-form");form.style.cssText="display:grid;gap:12px;min-width:0;padding:8px 4px;box-sizing:border-box";root.append(form);
-  const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseHouseholdName:s?.name||"";name.readOnly=base;compactControl(name,"24em");nameLabel.append(name);form.append(nameLabel);
+  const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseHouseholdName:s?.name||"";name.readOnly=base;nameLabel.style.cssText="display:grid;grid-template-columns:minmax(0,1fr);min-width:0;width:100%;max-width:100%;box-sizing:border-box";compactControl(name,"100%");name.style.maxWidth="min(100%, 260px)";name.style.minWidth="0";nameLabel.append(name);form.append(nameLabel);
   const note=el("p","Leave fields unchanged to inherit General Settings or the Base Household. The first explicit override in plan priority order wins. Changes apply from the start of the projection, not to your actual household.");note.style.cssText="margin:0;color:#526575;font-size:.9rem";form.append(note);
   const controls={},benefits={};
   const group=heading=>{const g=el("fieldset");g.style.cssText="display:grid;gap:10px;min-width:0;margin:0;padding:12px;border:1px solid #b9cbd8;border-radius:8px";g.append(el("legend",heading));form.append(g);return g;};
@@ -425,7 +425,7 @@
   const f=el("form",null,"transaction-form");f.style.cssText="display:grid;grid-template-columns:minmax(0,1fr);gap:9px;min-width:0";dialog.append(f);
   const controls={},add=(key,label,type,value,opts={})=>{const l=el("label",label);l.style.cssText="display:grid;gap:4px;min-width:0;font-size:.9rem;font-weight:600";let a;
    if(type==="select"){a=el("select");for(const [v,t] of opts.options)a.add(new Option(t,v));a.value=value??"";}else{a=el("input");a.type=type;a.value=value??"";if(type==="number"){a.step=opts.step||".01";if(opts.min!=null)a.min=opts.min;if(opts.max!=null)a.max=opts.max;}if(type==="text")a.maxLength=120;}
-   compactControl(a,type==="date"?"12em":type==="number"?"12em":"100%");l.append(a);f.append(l);controls[key]={a,l,required:!!opts.required};return a;};
+   compactControl(a,type==="date"?"10.5em":type==="number"?"12em":"100%");if(type==="date")a.style.padding="8px 5px";l.append(a);f.append(l);controls[key]={a,l,required:!!opts.required};return a;};
   const kind=add("kind","Change type","select",old.kind||"purchase",{options:Object.entries(assetEventLabels),required:true});
   const description=add("description","Description","text",old.description||"",{required:true});
   const date=add("date","Date","date",old.date||today(),{required:true});
@@ -434,13 +434,13 @@
   const amount=add("amount","Amount ($)","number",old.amount??"",{min:0,required:true});
   const openingBalance=add("openingBalance","Replace starting account balance ($; negative for debt)","number",old.openingBalance??"");
   const excluded=add("excluded","Include this account in the plan?","select",old.excluded==null?"":String(old.excluded),{options:[["","Inherit"],["false","Include"],["true","Exclude"]]});
-  const reserve=add("protectedCash","Protected cash reserve ($)","number",old.protectedCash??"",{min:0});
+  const reserve=add("protectedCash","Protected cash reserve ($)","number",old.protectedCash??"",{min:0});const reserveHint=el("small","Kept in net worth, not available to spend.");reserveHint.style.cssText="color:#526575;font-weight:400";controls.protectedCash.l.append(reserveHint);
   const loan=add("loanAmount","Loan principal ($)","number",old.loanAmount??0,{min:0});
   const rate=add("annualRate","Annual interest rate (%)","number",old.annualRate==null?0:old.annualRate*100,{min:0,max:100,step:".001"});
   const term=add("termMonths","Loan term (months)","number",old.termMonths??360,{min:1,max:600,step:1});
   const fees=add("fees","Closing costs ($)","number",old.fees??0,{min:0});
   const appreciation=add("appreciation","Annual appreciation / depreciation (%)","number",old.appreciation==null?"":old.appreciation*100,{min:-100,max:100,step:".01"});appreciation.placeholder="+ / − rate";
-  const pairRows=[];function pair(first,second){const row=el("div");row.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:start;min-width:0";const a=controls[first].l,b=controls[second].l;a.before(row);row.append(a,b);pairRows.push(row);}pair("date","amount");pair("loanAmount","fees");pair("annualRate","termMonths");const info=el("p");info.style.cssText="margin:0;color:#526575";f.append(info);
+  const pairRows=[];function pair(first,second){const row=el("div");row.style.cssText="display:grid;grid-template-columns:"+(first==="date"?"minmax(0,10.5em) minmax(0,12em)":"repeat(2,minmax(0,1fr))")+";column-gap:6px;align-items:start;min-width:0";const a=controls[first].l,b=controls[second].l;a.before(row);row.append(a,b);pairRows.push(row);}pair("date","amount");pair("loanAmount","fees");pair("annualRate","termMonths");const hint=el("small");hint.style.cssText="display:block;margin:0;color:#526575;font-size:.82rem;overflow-wrap:anywhere";controls.kind.l.after(hint);const info=el("p");info.style.cssText="margin:0;color:#526575;overflow-wrap:anywhere";f.append(info);
   const status=el("p");status.setAttribute("role","status");f.append(status);
   const visible=(key,yes,required=controls[key].required)=>{const {a,l}=controls[key];l.style.display=yes?"grid":"none";a.disabled=!yes;a.required=yes&&required;};
   function update(){const k=kind.value,a=accounts.find(x=>String(x.id)===account.value),opening=k==="opening",purchase=k==="purchase",financed=purchase&&Number(loan.value)>0,borrowing=k==="borrow",existing=["opening","sale","repay","revalue"].includes(k);
@@ -448,7 +448,9 @@
    controls.amount.l.firstChild.textContent=purchase?"Price ($)":k==="sale"?"Price ($)":k==="inherit"?"Value ($)":k==="revalue"?"Value ($)":borrowing?"Loan principal ($)":"Cash received ($)";
    for(const row of pairRows)row.style.display=[...row.children].some(x=>x.style.display!=="none")?"grid":"none";
    const n=Number(amount.value||0),p=purchase?Number(loan.value||0):borrowing?n:0,cost=Number(fees.value||0);
-   info.textContent=purchase?"Down payment: "+assetMoney(n-p)+" · Cash required (incl. closing costs): "+assetMoney(n-p+cost)+(p>0?" · Estimated monthly principal & interest: "+assetMoney(assetPayment(p,Number(rate.value||0)/100,Number(term.value||0))):"") :borrowing?"Net cash received: "+assetMoney(n-cost)+" · Monthly principal & interest: "+assetMoney(assetPayment(n,Number(rate.value||0)/100,Number(term.value||0))) :opening?"Blank values inherit the live account balance and other settings. Protected cash is retained in net worth but unavailable for routine withdrawals.":k==="sale"?"Sale removes the existing asset and adds proceeds less costs and any selected debt payoff.":k==="repay"?"Use the projected outstanding balance of the selected debt; cash decreases by that amount.":k==="revalue"?"Set the asset value without a cash flow.":k==="inherit"?"Adds a non-cash asset (e.g., a home). Enter a positive annual rate for appreciation or a negative rate for depreciation.":"Adds spendable cash to the taxable pool; tax treatment is not inferred.";
+   hint.textContent=({opening:"Blank fields inherit; the first override wins.",purchase:"Closing costs exclude down payment; put other expenses in Expense Scenarios.",inherit:"Adds property without using cash.",cashGift:"Adds spendable cash.",sale:"Adds proceeds less costs and any selected debt.",borrow:"Adds cash and a repayment schedule.",repay:"Pays off the projected outstanding debt.",revalue:"Changes value without a cash flow."})[k]||"";
+   reserve.title="Protected cash remains in net worth but cannot fund routine withdrawals.";
+   info.textContent=purchase?"Down payment: "+assetMoney(n-p)+" · Cash required: "+assetMoney(n-p+cost)+(p>0?" · Monthly P&I: "+assetMoney(assetPayment(p,Number(rate.value||0)/100,Number(term.value||0))):""):borrowing?"Net cash: "+assetMoney(n-cost)+" · Monthly P&I: "+assetMoney(assetPayment(n,Number(rate.value||0)/100,Number(term.value||0))):"";info.hidden=!info.textContent;
   }
   f.addEventListener("input",update);f.addEventListener("change",update);update();
   const actions=el("div",null,"editor-actions"),cancel=button("Cancel",close),save=el("button","Save","editor-primary");cancel.className="editor-secondary";save.type="submit";actions.append(cancel,save);f.append(actions);
@@ -466,11 +468,9 @@
   const accounts=(metadata.accounts||[]).filter(a=>!a.closed||Math.abs(a.balance)>.005),accountMap=new Map(accounts.map(a=>[String(a.id),a]));
   let rows=(s?.details?.rows||[]).map(r=>({...r})),saving=false;
   const form=el("form",null,"transaction-form");form.style.cssText="display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;width:100%;max-width:100%;padding:8px 4px;box-sizing:border-box;overflow-wrap:anywhere";root.append(form);
-  const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseAssetsName:s?.name||"";name.readOnly=base;compactControl(name,"28em");nameLabel.append(name);form.append(nameLabel);
-  form.append(el("p","The plan starts with existing MFP account balances and planning classifications once, not once per scenario. Add only changes for this scenario. Starting-account overrides use the first value per account and field in plan priority order. Dated changes are additive."));
+  const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseAssetsName:s?.name||"";name.readOnly=base;nameLabel.style.cssText="display:grid;grid-template-columns:minmax(0,1fr);min-width:0;width:100%;max-width:100%;box-sizing:border-box";compactControl(name,"100%");name.style.maxWidth="min(100%, 260px)";name.style.minWidth="0";nameLabel.append(name);form.append(nameLabel);
   const current=el("details");current.append(el("summary","Current accounts and planning classifications ("+accounts.length+")"));
   table(current,["Account","Class","Balance"],accounts.map(a=>[a.name,a.effectivePlanningClass||"Needs classification",assetMoney(a.balance)]));current.style.minWidth="0";current.querySelector("table").style.tableLayout="fixed";form.append(current);
-  const note=el("small","Purchases and sales are balance-sheet events, not ordinary income or expenses. Loan payments calculated here are principal and interest only; put taxes, insurance, maintenance and other living costs in Expense Scenarios. Do not duplicate loan payments or purchase cash flows there.");note.style.color="#526575";form.append(note);
   const toolbar=el("div");toolbar.style.cssText="display:flex;justify-content:flex-end";const host=el("div");host.style.cssText="width:100%;min-width:0;max-width:100%;overflow:hidden";let grid;
   const display=()=>rows.map(r=>({...r,kindLabel:assetEventLabels[r.kind],label:r.kind==="opening"?(accountMap.get(r.accountId)?.name||"Missing account"):r.description,when:r.date||"Start",amountLabel:r.kind==="opening"?(r.openingBalance==null?"Inherit":assetMoney(r.openingBalance)):r.kind==="repay"?"Outstanding":assetMoney(r.amount),loanLabel:r.kind==="purchase"&&r.loanAmount?assetMoney(r.loanAmount):r.kind==="borrow"?assetMoney(r.amount):""}));
   const refresh=id=>{grid?.setRows(display());if(id)grid?.focus(id);};
