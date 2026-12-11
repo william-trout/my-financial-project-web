@@ -23,12 +23,24 @@ function validatePayload(path,p){
  if(path===REQUIRED[1]&&(!Array.isArray(p)||p.some(x=>!Number.isInteger(x.Year)||!Number.isFinite(x.Cola))))throw Error("Invalid inflation reference values.");
  if(path===REQUIRED[2]&&(!Array.isArray(p)||p.some(x=>!Number.isInteger(x.Year)||!Number.isFinite(x.ExpectedReturn))))throw Error("Invalid return reference values.");
 }
-export async function fetchReferenceSnapshot(previous){
- const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
- try{
-  const manifest=validManifest(await download("manifest.json",controller.signal));
+// Separate network budgets: checking for an update never uses the download allowance.
+async function withDeadline(ms,label,fn){
+ const controller=new AbortController();let timer;
+ const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{reject(Error(label+" timed out after "+ms/1000+" seconds."));controller.abort();},ms);});
+ try{return await Promise.race([fn(controller.signal),timeout]);}
+ finally{clearTimeout(timer);controller.abort();}
+}
+export async function checkReferenceManifest(previous){
+ return withDeadline(5000,"Reference manifest check",async signal=>{
+  const manifest=validManifest(await download("manifest.json",signal));
   if(previous?.version===manifest.version&&JSON.stringify(previous.files)===JSON.stringify(manifest.files))return null;
-  const files=await Promise.all(manifest.files.map(async f=>{const payload=await download(f.path,controller.signal,f.gitBlobSha);validatePayload(f.path,payload);return {id:f.path,payload};}));
+  return manifest;
+ });
+}
+export async function fetchReferenceSnapshot(manifest){
+ validManifest(manifest);
+ return withDeadline(30000,"Reference data download",async signal=>{
+  const files=await Promise.all(manifest.files.map(async f=>{const payload=await download(f.path,signal,f.gitBlobSha);validatePayload(f.path,payload);return {id:f.path,payload};}));
   return {manifest,files,fetchedAt:new Date().toISOString()};
- }finally{clearTimeout(timer);controller.abort();}
+ });
 }
