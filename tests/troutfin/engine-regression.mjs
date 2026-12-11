@@ -1,0 +1,5 @@
+import {readFile} from "node:fs/promises";
+import {fixtureInputs} from "../../production-integration/troutfin-engine-state.js";
+import {DeterministicYearEngine} from "../../production-integration/troutfin-deterministic-engine.js";
+import {checkCase} from "./regression.mjs";
+const cases=JSON.parse(await readFile(new URL("./TestCases.json",import.meta.url),"utf8"));const files=JSON.parse(await readFile(new URL("./government-fixtures.json",import.meta.url),"utf8"));const report=[];for(const test of cases){try{const inputs=fixtureInputs(test,files),projection=new DeterministicYearEngine(inputs).Run(),result=projection.Results[0];for(const year of projection.Results)for(const key of ["SpendableIncome","Agi","End401k","EndTaxable","EndRoth","TotalAssets"])if(!Number.isFinite(year[key]))throw Error("Non-finite "+key+" in "+year.CalendarYear);report.push({...checkCase(test,result,inputs.User,inputs.Government),years:projection.Results.length});}catch(e){report.push({name:test.name,pass:false,error:e.message});}}console.log(JSON.stringify({total:report.length,passed:report.filter(r=>r.pass).length,results:report},null,2));if(report.some(r=>!r.pass))process.exitCode=1;
