@@ -32,11 +32,10 @@
   add(household,"filingStatus","Tax filing status","select",{required:true,options:["Single","Married Filing Jointly","Married Filing Separately","Head of Household","Qualifying Surviving Spouse"]});
   const states="AL:Alabama|AK:Alaska|AZ:Arizona|AR:Arkansas|CA:California|CO:Colorado|CT:Connecticut|DE:Delaware|DC:District of Columbia|FL:Florida|GA:Georgia|HI:Hawaii|ID:Idaho|IL:Illinois|IN:Indiana|IA:Iowa|KS:Kansas|KY:Kentucky|LA:Louisiana|ME:Maine|MD:Maryland|MA:Massachusetts|MI:Michigan|MN:Minnesota|MS:Mississippi|MO:Missouri|MT:Montana|NE:Nebraska|NV:Nevada|NH:New Hampshire|NJ:New Jersey|NM:New Mexico|NY:New York|NC:North Carolina|ND:North Dakota|OH:Ohio|OK:Oklahoma|OR:Oregon|PA:Pennsylvania|RI:Rhode Island|SC:South Carolina|SD:South Dakota|TN:Tennessee|TX:Texas|UT:Utah|VT:Vermont|VA:Virginia|WA:Washington|WV:West Virginia|WI:Wisconsin|WY:Wyoming".split("|").map(x=>x.split(":"));
   add(household,"state","State of residence","select",{required:true,options:states});
-  const retirement=group("Retirement & Projection");
+  const retirement=group("Retirement");
   const retired=add(retirement,"retired","Already retired","checkbox");
   const age=add(retirement,"retirementAge","Planned retirement age","number",{min:18,max:100,step:1});
-  add(retirement,"startDate","Projection starting date","date",{required:true,defaultValue:today()});
-  add(retirement,"endAge","Projection ending age","number",{required:true,min:18,max:120,step:1,defaultValue:95});
+
   const spouse=group("Spouse");
   const spouseBirth=add(spouse,"spouseBirthDate","Spouse birth date","date",{max:today()});
   const spouseRetired=add(spouse,"spouseRetired","Spouse already retired","checkbox");
@@ -49,7 +48,7 @@
   const ssRadio=new Map();
   for(const [key,label] of methods){const l=el("label"),r=el("input");r.type="radio";r.name="ssMode";r.value=key;r.checked=ssMode===key;l.style.cssText="display:flex;gap:8px;align-items:center;justify-content:flex-start;text-align:left;min-width:0";r.style.cssText="width:18px;min-width:18px;height:18px;flex:0 0 18px;margin:0;padding:0";const labelText=el("span",label);labelText.style.cssText="flex:1 1 auto;min-width:0;text-align:left";l.append(r,labelText);ssChoices.append(l);ssRadio.set(key,r);r.onchange=()=>{ssMode=key;renderSS();if(key==="estimate")openCalculator();};}
   let primaryDraft={...(prior.primary||{})},spouseDraft={...(prior.spouse||{})};
-  function manualFields(host,person,mode){if(mode==="none")return;const l=el("label","Gross monthly benefit ($)"),amt=el("input");amt.type="number";amt.min="0";amt.step=".01";amt.required=true;amt.value=person.monthly??"";amt.oninput=()=>person.monthly=amt.value;l.append(amt);host.append(l);if(mode==="known"){const l=el("label","Benefit starting date"),date=el("input");date.type="date";date.required=true;date.value=person.beginDate??"";date.oninput=()=>person.beginDate=date.value;l.append(date);host.append(l);}host.append(el("p","Future increases calculated automatically using COLA."));}
+  function manualFields(host,person,mode){if(mode==="none")return;const l=el("label","Gross monthly benefit ($)"),amt=el("input");l.style.cssText="display:grid;gap:3px;margin-top:12px";amt.type="number";amt.min="0";amt.step=".01";amt.required=true;amt.value=person.monthly??"";amt.oninput=()=>person.monthly=amt.value;l.append(amt);host.append(l);if(mode==="known"){const l=el("label","Benefit starting date"),date=el("input");date.type="date";date.required=true;date.value=person.beginDate??"";date.oninput=()=>person.beginDate=date.value;l.append(date);host.append(l);}host.append(el("p","Future increases calculated automatically using COLA."));}
   function renderSS(){
    details.replaceChildren();
    if(ssMode==="estimate"){
