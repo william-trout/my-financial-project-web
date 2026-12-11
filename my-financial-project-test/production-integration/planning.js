@@ -67,7 +67,7 @@
   }
   const money=x=>Number(x||0).toLocaleString("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0});
   function openCalculator(){
-   if(!controls.birthDate.value||!marital.value||marital.value==="Married"&&!spouseBirth.value){alert("Enter birth date, marital status and spouse birth date (if married) first.");return;}
+   if(!marital.value){alert("Choose marital status first.");marital.focus();return;}
    const reference=data.reference?.snapshot?.files?.["Government/SocialSecurityTable.json"];
    const referenceVersion=data.reference?.snapshot?.manifest?.version;
    const status=marital.value,former=["Divorced","Widowed"].includes(status),married=status==="Married",two=former||married;
@@ -76,8 +76,10 @@
    const f=el("form");f.style.cssText="display:grid;gap:8px";
    const last=selection?.inputs||{},now=new Date().getFullYear();
    const fields={};function field(key,label,type,value,min,max){const l=el("label",label),i=el("input");i.type=type;i.required=true;i.value=value??"";if(min!=null)i.min=min;if(max!=null)i.max=max;if(type==="number")i.step=key.toLowerCase().includes("year")?"1":".01";l.style.cssText="display:grid;gap:3px";compactControl(i,type==="date"?"11em":key.toLowerCase().includes("year")?"7em":"11em");l.append(i);f.append(l);fields[key]=i;return i;}
+   field("birthDate","Your birth date","date",controls.birthDate.value,null,today());
    field("annualEarnings","Your annual earnings ($)","number",last.annualEarnings??v.annualEarnings,0);
    field("earningsYear","Your earnings reference year","number",last.earningsYear??v.earningsYear??now-1,1900,now);
+   if(married)field("spouseBirthDate","Spouse birth date","date",spouseBirth.value,null,today());
    if(former)field("formerBirthDate",status==="Divorced"?"Former spouse birth date":"Deceased spouse birth date","date",last.formerBirthDate,null,today());
    if(two){field("spouseAnnualEarnings",former?"Former/deceased spouse annual earnings ($)":"Spouse annual earnings ($)","number",last.spouseAnnualEarnings??v.spouseAnnualEarnings,0);field("spouseEarningsYear","Spouse earnings reference year","number",last.spouseEarningsYear??v.spouseEarningsYear??now-1,1900,now);}
    if(former)f.append(el("p","This reproduces Troutfin's simplified divorced/widowed model. Eligibility, marriage duration and actual survivor benefit rules must be confirmed with SSA."));
@@ -89,7 +91,7 @@
    dialog.onclose=()=>{worker?.terminate();dialog.remove();};
    dialog.addEventListener("cancel",e=>{if(showingAlternatives){e.preventDefault();backToInputs();}});
    function backButton(){const b=button("Back",backToInputs);b.className="editor-secondary";b.style.cssText="margin:0;padding:5px 12px;min-height:30px";return b;}
-   f.onsubmit=e=>{e.preventDefault();calc.disabled=true;result.textContent="Calculating…";const inputs={birthDate:controls.birthDate.value,filingStatus:status,spouseBirthDate:married?spouseBirth.value:null,annualEarnings:Number(fields.annualEarnings.value),earningsYear:Number(fields.earningsYear.value),spouseAnnualEarnings:two?Number(fields.spouseAnnualEarnings.value):null,spouseEarningsYear:two?Number(fields.spouseEarningsYear.value):null,formerBirthDate:former?fields.formerBirthDate.value:null};
+   f.onsubmit=e=>{e.preventDefault();calc.disabled=true;result.textContent="Calculating…";const inputs={birthDate:fields.birthDate.value,filingStatus:status,spouseBirthDate:married?fields.spouseBirthDate.value:null,annualEarnings:Number(fields.annualEarnings.value),earningsYear:Number(fields.earningsYear.value),spouseAnnualEarnings:two?Number(fields.spouseAnnualEarnings.value):null,spouseEarningsYear:two?Number(fields.spouseEarningsYear.value):null,formerBirthDate:former?fields.formerBirthDate.value:null};
     const asOfDate=today();const engineInput={...inputs,startYear:now,asOfDate,showHistoricalAlternatives:historical.checked};if(former){engineInput.birthDate=inputs.formerBirthDate;engineInput.spouseBirthDate=inputs.birthDate;engineInput.annualEarnings=inputs.spouseAnnualEarnings;engineInput.spouseAnnualEarnings=inputs.annualEarnings;}
     try{worker?.terminate();worker=new Worker(new URL("planning-worker.js?v=20261210-491",scriptURL));const id=++seq;
      worker.onerror=()=>{calc.disabled=false;result.textContent="Planning Worker failed to load. Reload the application and retry.";};
@@ -105,7 +107,7 @@
        const line=(s)=>{const p=el("div",s);p.style.margin="0";return p;};
        const header=el("div");header.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap";
        const label=el("strong",displayLabel);label.style.fontSize="14px";
-       const use=button("Select",()=>{selection={mode:"estimate",inputs:{...inputs,showHistoricalAlternatives:historical.checked},reference:{...output.reference,version:reference?referenceVersion:"bundled-2026-2027",source:reference?"Troutfin Reference Data":"bundled"},selection:{...m,displayLabel}};ssMode="estimate";ssRadio.get("estimate").checked=true;dialog.close();renderSS();});use.className="editor-primary";use.setAttribute("aria-label","Select claiming alternative "+displayLabel);use.style.cssText="margin:0;min-height:28px;padding:4px 10px;font-size:13px";
+       const use=button("Select",()=>{controls.birthDate.value=inputs.birthDate;if(married)spouseBirth.value=inputs.spouseBirthDate;previousHousehold=householdSignature();selection={mode:"estimate",inputs:{...inputs,showHistoricalAlternatives:historical.checked},reference:{...output.reference,version:reference?referenceVersion:"bundled-2026-2027",source:reference?"Troutfin Reference Data":"bundled"},selection:{...m,displayLabel}};ssMode="estimate";ssRadio.get("estimate").checked=true;dialog.close();renderSS();});use.className="editor-primary";use.setAttribute("aria-label","Select claiming alternative "+displayLabel);use.style.cssText="margin:0;min-height:28px;padding:4px 10px;font-size:13px";
        header.append(label,use);card.append(header,line("You: "+money(m.primaryFirstMonthAmount)+"/mo · "+(m.primaryFirstMonthYear||"outside projection")));if(former?m.spouseEstimateOnly:m.primaryEstimateOnly)card.append(line("Estimated age-70 benefit; no further delayed credits."));
        if(married){card.append(line("Spouse: "+money(m.spouseFirstMonthAmount)+"/mo · "+(m.spouseFirstMonthYear||"outside projection")+(m.spouseOnOwnBenefits?" · own record":"")));if(m.adjustYear)card.append(line("Spouse increase: "+money(m.spouseAdjustMonthAmount)+"/mo · "+m.adjustYear));}
        if(status==="Widowed")card.append(line("Survivor: "+money(m.survivorAnnualPayable/12)+"/mo"));
@@ -119,11 +121,12 @@
       if(historical.checked){const note=el("small","Past claiming ages are hypothetical comparisons, not retroactive claims.");note.style.cssText="display:block;margin:4px 0;color:#526575";result.append(note);}
       const bottom=el("div");bottom.style.cssText="display:flex;justify-content:flex-end;margin-top:4px";bottom.append(backButton());result.append(bottom);dialog.scrollTop=0;topBack.focus({preventScroll:true});
      };worker.postMessage({id,input:engineInput,reference});}catch(err){calc.disabled=false;result.textContent=err.message;}
-   };dialog.showModal();fields.annualEarnings.focus();
+   };dialog.showModal();(fields.birthDate.value?(married&&!fields.spouseBirthDate.value?fields.spouseBirthDate:fields.annualEarnings):fields.birthDate).focus();
   }
-  let previousMarital=marital.value;
-  const sync=()=>{const married=marital.value==="Married";spouse.hidden=!married;spouse.style.display=married?"grid":"none";spouseBirth.required=married;spouseBirth.disabled=!married;spouseRetired.disabled=!married;spouseAge.required=married&&!spouseRetired.checked;spouseAge.disabled=!spouseAge.required;age.required=!retired.checked;age.disabled=retired.checked;if(previousMarital!==marital.value){previousMarital=marital.value;selection=null;renderSS();}};
-  form.addEventListener("input",sync);sync();renderSS();
+  const householdSignature=()=>JSON.stringify([marital.value,controls.birthDate.value,marital.value==="Married"?spouseBirth.value:null]);
+  let previousMarital=marital.value,previousHousehold=householdSignature();
+  const sync=()=>{const married=marital.value==="Married";spouse.hidden=!married;spouse.style.display=married?"grid":"none";spouseBirth.required=married;spouseBirth.disabled=!married;spouseRetired.disabled=!married;spouseAge.required=married&&!spouseRetired.checked;spouseAge.disabled=!spouseAge.required;age.required=!retired.checked;age.disabled=retired.checked;const signature=householdSignature();if(previousMarital!==marital.value||previousHousehold!==signature){previousMarital=marital.value;previousHousehold=signature;selection=null;renderSS();}};
+  form.addEventListener("input",sync);form.addEventListener("change",sync);sync();renderSS();
   const status=el("p");status.setAttribute("role","status");const actions=el("div",null,"editor-actions");const save=el("button","Save","editor-primary");save.type="submit";const cancel=button("Cancel",()=>open("Planning"));cancel.className="editor-secondary";actions.style.cssText="display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap";for(const control of [save,cancel])control.style.cssText="flex:0 0 auto;width:auto;min-width:0;margin:0";actions.append(cancel,save);form.append(status,actions);
   form.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();form.requestSubmit();}});
   form.onsubmit=async e=>{e.preventDefault();save.disabled=true;status.textContent="Saving…";const values={};for(const [key,input] of Object.entries(controls))values[key]=input.type==="checkbox"?input.checked:input.disabled?null:input.value;try{if(!ssMode)throw Error("Choose a Social Security income option.");values.socialSecurity=ssMode==="estimate"?selection:{mode:ssMode,primary:primaryDraft,spouse:spouseDraft};if(ssMode==="estimate"&&!selection)throw Error("Run the Social Security calculator and select an alternative.");await window.MFPInstalledDatabase.savePlanningGeneral(values,data._occ);if(root.isConnected)open("Planning");}catch(e){status.textContent=e.message;if(e.code==="MFP_OCC")status.textContent+=" Return to Planning and reopen General Settings.";save.disabled=false;}};
