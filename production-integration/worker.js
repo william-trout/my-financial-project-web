@@ -1,5 +1,5 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261210-486";
-import {createDispatcher} from "./service-contract.js?v=20261211-509";
+import {createDispatcher} from "./service-contract.js?v=20261211-511";
 import "./empower-preview-core.js?v=20261209-414";
 import "./schedule-core.js?v=20261209-447";
 
@@ -173,7 +173,7 @@ function savePlanningGeneral(input,baseline){
  }
  return commitWorkingCopy(()=>{
   nx("INSERT INTO mfp_planning_general(id,settings_json) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET settings_json=excluded.settings_json",[JSON.stringify(v)]);
-  const specs=[["household","Base Household",{}],["assets","Base Assets & Liabilities",{}],["income","Base Income Scenario",{rows:[],reviewed:false,socialSecurity:v.socialSecurity}],["expense","Base Expense Scenario",{source:"budgetMonth",rows:[]}],["assumptions","Base Economic Assumptions",{source:"troutfin",overrides:{}}],["strategies","Base Strategies",{overrides:{roth:null,qcd:null}}]];
+  const specs=[["household","Base Household",{overrides:{}}],["assets","Base Assets & Liabilities",{}],["income","Base Income Scenario",{rows:[],reviewed:false,socialSecurity:v.socialSecurity}],["expense","Base Expense Scenario",{source:"budgetMonth",rows:[]}],["assumptions","Base Economic Assumptions",{source:"troutfin",overrides:{}}],["strategies","Base Strategies",{overrides:{roth:null,qcd:null}}]];
   let plan=no("SELECT id,name FROM mfp_planning_plans WHERE name IN ('My Financial Plan','Base Plan') ORDER BY rowid LIMIT 1");
   if(!plan&&!no("SELECT 1 AS ok FROM mfp_planning_plans LIMIT 1")){plan={id:crypto.randomUUID(),name:"Base Plan"};nx("INSERT INTO mfp_planning_plans(id,name) VALUES(?,?)",[plan.id,plan.name]);}
   if(plan){
@@ -326,6 +326,39 @@ function deleteStrategyScenario(id,baseline){
   if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("Remove this scenario from its financial plans before deleting it.");
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete strategy scenario",null,null,true,{kind:"catalog",baseline});
+}
+function saveHouseholdScenario(input,baseline){
+ const name=String(input?.name??"").trim(),base=!!input?.base,id=input?.id?String(input.id):crypto.randomUUID();
+ if(!name||name.length>120)throw Error("Enter a scenario name (1–120 characters).");
+ if(!no("SELECT 1 AS ok FROM mfp_planning_general WHERE id=1"))throw Error("Complete General Settings first.");
+ const existing=no("SELECT id,name,kind,details_json FROM mfp_planning_scenarios WHERE id=?",[id]);
+ const baseNames=["Base Household","Default Household","Base Household"],existingBase=existing&&baseNames.includes(existing.name);
+ if(input.id&&(!existing||existing.kind!=="household"))throw Error("Household scenario not found.");
+ if(existing&&base!==!!existingBase||base&&name!==baseNames[0]||!base&&baseNames.some(x=>x.toLowerCase()===name.toLowerCase()))throw Error("The Base Household name is reserved.");
+ if(base&&!existing&&no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE kind='household' AND name IN (?,?,?)",baseNames))throw Error("Base Household already exists.");
+ if(no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE kind='household' AND lower(name)=lower(?) AND id<>?",[name,id]))throw Error("A household scenario with that name already exists.");
+ const vals=input.details?.overrides||{},overrides={};
+ const today=new Date().toISOString().slice(0,10);
+ for(const key of ["birthDate","spouseBirthDate"]){const v=vals[key];if(v!=null&&(typeof v!=="string"||!realDate(v)||v>today))throw Error("Enter a valid "+key+".");overrides[key]=v??null;}
+ const choices={maritalStatus:["Single","Married","Divorced","Widowed"],filingStatus:["Single","Married Filing Jointly","Married Filing Separately","Head of Household","Qualifying Surviving Spouse"],state:"AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" ")};
+ for(const [key,options] of Object.entries(choices)){const v=vals[key];if(v!=null&&!options.includes(v))throw Error("Invalid "+key+".");overrides[key]=v??null;}
+ for(const key of ["retired","spouseRetired"]){const v=vals[key];if(v!=null&&typeof v!=="boolean")throw Error("Invalid retirement status.");overrides[key]=v??null;}
+ for(const key of ["retirementAge","spouseRetirementAge"]){const v=vals[key];if(v!=null&&(!Number.isInteger(v)||v<18||v>100))throw Error("Enter a retirement age from 18 to 100.");overrides[key]=v??null;}
+ for(const key of ["primarySocialSecurity","spouseSocialSecurity"]){const v=vals[key];if(v==null){overrides[key]=null;continue;}if(!["receiving","known","none"].includes(v.mode))throw Error("Invalid Social Security benefit status.");if(v.mode==="none"){overrides[key]={mode:"none"};continue;}if(typeof v.monthly!=="number"||!Number.isFinite(v.monthly)||v.monthly<0)throw Error("Enter a valid gross monthly Social Security benefit.");if(v.mode==="known"&&!realDate(v.beginDate))throw Error("Enter a valid benefit starting date.");overrides[key]={mode:v.mode,monthly:Math.round(v.monthly*100)/100,beginDate:v.mode==="known"?v.beginDate:null,cola:true};}
+ const details={overrides,reviewed:true};
+ const result=commitWorkingCopy(()=>{
+  nx("INSERT INTO mfp_planning_scenarios(id,name,kind,details_json) VALUES(?,?,'household',?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,details_json=excluded.details_json",[id,name,JSON.stringify(details)]);
+  if(base){const plan=no("SELECT id FROM mfp_planning_plans WHERE name IN ('Base Plan','My Financial Plan') ORDER BY rowid LIMIT 1");if(plan&&!no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE plan_id=? AND scenario_id=?",[plan.id,id]))nx("INSERT INTO mfp_planning_plan_scenarios(plan_id,scenario_id,position) VALUES(?,?,?)",[plan.id,id,no("SELECT COALESCE(MAX(position),-1)+1 AS n FROM mfp_planning_plan_scenarios WHERE plan_id=?",[plan.id]).n]);}
+ },"Save household scenario",null,null,true,{kind:"catalog",baseline});return {...result,scenarioId:id};
+}
+function deleteHouseholdScenario(id,baseline){
+ return commitWorkingCopy(()=>{
+  const row=no("SELECT id,name,kind FROM mfp_planning_scenarios WHERE id=?",[id]);
+  if(!row||row.kind!=="household")throw Error("Household scenario not found.");
+  if(["Base Household","Default Household","Base Household"].includes(row.name))throw Error("The Base Household cannot be deleted.");
+  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("Remove this scenario from its financial plans before deleting it.");
+  nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
+ },"Delete household scenario",null,null,true,{kind:"catalog",baseline});
 }
 const scheduleCore=globalThis.MFPScheduleCore;
 function scheduleCategoryId(label){const income=window.TransactionLookups.incomeCode(label);if(income)return income;const matches=nr("SELECT c.entity_id FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(c.deleted,0)=0 AND (CASE WHEN g.name IS NOT NULL AND g.name<>c.name THEN g.name||' → '||c.name ELSE c.name END)=?",[label||""]);return matches.length===1?String(matches[0].entity_id):null;}
@@ -2147,7 +2180,7 @@ function loadNetWorthActivity(filter){
  return nr("SELECT CAST(t.entity_id AS TEXT) id,t.txn_date date,a.name account,COALESCE(p.name,'') payee,CASE WHEN COALESCE(t.target_account_id,'')<>'' THEN 'Transfer : '||COALESCE(dest.name,'') WHEN EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) THEN 'Split' WHEN t.category_id='Category/__ImmediateIncome__' THEN 'Income Available This Month' WHEN t.category_id='Category/__DeferredIncome__' THEN 'Income Available Next Month' ELSE COALESCE(c.name,'') END category,CAST(ROUND(t.amount_milliunits*100) AS INTEGER) cents FROM transactions t JOIN accounts a ON a.entity_id=t.account_id LEFT JOIN accounts dest ON dest.entity_id=t.target_account_id LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN categories c ON c.entity_id=t.category_id WHERE COALESCE(t.deleted,0)=0 AND COALESCE(a.deleted,0)=0 AND CAST(t.account_id AS TEXT) IN ("+ids.map(()=>"?").join(",")+")"+dateWhere+sign+" ORDER BY t.txn_date,t.entity_id",args);
 }
 
-const operations={loadPlanningReference,savePlanningReference,loadPlanning,savePlanningGeneral,saveIncomeScenario,deleteIncomeScenario,saveExpenseScenario,deleteExpenseScenario,saveAssumptionScenario,deleteAssumptionScenario,saveStrategyScenario,deleteStrategyScenario,loadScheduledTransactions,maintainScheduled,matchScheduledTransaction,loadNetWorth,loadNetWorthActivity,loadReportCatalog,loadReportPostings,loadPayeeCatalog,assignPayeeGroup,restoreCheckout,loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
+const operations={loadPlanningReference,savePlanningReference,loadPlanning,savePlanningGeneral,saveIncomeScenario,deleteIncomeScenario,saveExpenseScenario,deleteExpenseScenario,saveAssumptionScenario,deleteAssumptionScenario,saveStrategyScenario,deleteStrategyScenario,saveHouseholdScenario,deleteHouseholdScenario,loadScheduledTransactions,maintainScheduled,matchScheduledTransaction,loadNetWorth,loadNetWorthActivity,loadReportCatalog,loadReportPostings,loadPayeeCatalog,assignPayeeGroup,restoreCheckout,loadBudgetReconciliation,loadReconciliation,finishReconciliation,setReconciliationCleared,prepareBudgetFile,commitEmpowerImport,readImportPreviewData,readImportConfiguration,saveImportConfiguration,checkoutSnapshot,historyList,historyDetails,clearHistory,saveAccountOrder,saveBudgetAssignment,saveBudgetOrder,saveBudgetCategory,validateCheckoutFile,checkoutIdentity,checkoutImport,checkoutExport,checkoutRelease,maintainAccount,reorderAccount,copyBudgetForward,saveBudgetAllocation,budgetTestWindow,maintainCatalog,reorderCatalog,verifyTransactionLinks,fullEditorRecord,saveFullTransaction,removeFullTransaction,changeTestStatus,editTestTransaction,historyInfo,undo:(count,expected)=>changeHistory(false,count,expected),redo:(count,expected)=>changeHistory(true,count,expected),initializeStorage,importCopy,exportCopy,discardCopy,verifyBudget,captureConcurrency,loadMetadata:()=>loadRecords(null,{metadataOnly:true}),queryGridBlock,queryTransactionBlock,locateTransaction,getTransactionForEdit,loadCategoryCatalog,loadBudgetWindow,loadBudgetMonth,loadBudgetSummary,loadBudgetActivityTransactions,ordinaryTransaction,deleteSelectedTransactions,changeSelectedTransactionCategory,moveSelectedTransactions,setSelectedTransactionStatus,saveOverspendingHandling};
 const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null,guard:method=>{if(CHECKOUT_MODE&&["importCopy","discardCopy"].includes(method))throw Error("Use the checkout controls.");}});
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);
