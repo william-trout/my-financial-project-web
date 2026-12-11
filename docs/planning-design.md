@@ -14,3 +14,5 @@ Production baseline: v484 / DS8. Initial branch: planning (v485 navigation previ
 - This commit adds navigation only. SQLite storage, form maintenance, downloads, worker and engine port are not yet implemented.
 
 - Income recurrence semantics: a missing end date means recurring income continues from its start date until the projection terminates; Once is a single event on its start date regardless of end date. New income defaults to Annual with no end date. A supplied end date is inclusive. Implement these rules when the projection engine is connected.
+
+- Base scenarios are required, editable, and cannot be deleted or renamed; alternatives may be deleted only if not referenced by a plan. Income and expense editors prompt before abandoning dirty drafts. Expense baseline choices: one selected budget month annualized, twelve budget months for a selected year, or actual calendar-month average annualized, plus separate typed additional expenses. Blank end dates are open-ended. Baseline source extraction, exclusion of engine-calculated taxes, and projection evaluation remain engine work.
