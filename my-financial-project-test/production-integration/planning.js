@@ -2,7 +2,7 @@
 (function(){
  "use strict";
  const scriptURL=document.currentScript.src;
- const pages={"Planning":{parent:null},"General Settings":{parent:"Planning"},"Scenarios":{parent:"Planning"},"Income Scenarios":{parent:"Scenarios"},"Edit Income Scenario":{parent:"Income Scenarios"},"Plans":{parent:"Planning"}};
+ const pages={"Planning":{parent:null},"General Settings":{parent:"Planning"},"Scenarios":{parent:"Planning"},"Income Scenarios":{parent:"Scenarios"},"Edit Income Scenario":{parent:"Income Scenarios"},"Expense Scenarios":{parent:"Scenarios"},"Edit Expense Scenario":{parent:"Expense Scenarios"},"Plans":{parent:"Planning"}};
  const sections=[["General Settings","⚙️","Personal and household information"],["Scenarios","📋","Income, expenses, assumptions and strategies"],["Plans","📁","Select scenarios for a financial projection"]];
  const labels={income:"Income",expense:"Expense",assumptions:"Economic Assumptions",strategies:"Strategies",household:"Household",assets:"Assets & Liabilities"};
  function isPage(page){return Object.prototype.hasOwnProperty.call(pages,page);}
@@ -131,12 +131,25 @@
  function table(root,head,rows){const t=el("table");t.style.cssText="border-collapse:collapse;width:100%;text-align:left";const tr=el("tr");for(const h of head){const th=el("th",h);th.style.padding="6px";tr.append(th);}const thead=el("thead");thead.append(tr);t.append(thead);const tbody=el("tbody");for(const row of rows){const r=el("tr");for(const x of row){const td=el("td",x);td.style.cssText="padding:6px;border-top:1px solid #aab3bf";r.append(td);}tbody.append(r);}t.append(tbody);root.append(t);}
  const baseIncomeName="Base Income Scenario";
  const isBaseIncome=s=>["Base Income Scenario","Base Income","Default Income"].includes(s.name);
- const scenarioName=s=>s.kind==="income"&&isBaseIncome(s)?baseIncomeName:s.name;
+ const baseExpenseName="Base Expense Scenario",isBaseExpense=s=>["Base Expense Scenario","Base Expenses","Default Expenses"].includes(s.name);
+ const scenarioName=s=>s.kind==="income"&&isBaseIncome(s)?baseIncomeName:s.kind==="expense"&&isBaseExpense(s)?baseExpenseName:s.name;
+ const expenseTypes=["Living","Medical","Donations"];
+ const expenseSourceLabels={budgetMonth:"Budget month × 12",budgetYear:"Budget year",history:"Average historical expenses"};
+ function defaultBudgetMonth(){const d=new Date();d.setDate(1);d.setMonth(d.getMonth()+1);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");}
+ function expenseBaseline(details={}){
+  const month=defaultBudgetMonth(),source=Object.hasOwn(expenseSourceLabels,details.source)?details.source:"budgetMonth";
+  const current=month.slice(0,4),now=new Date();now.setDate(1);now.setMonth(now.getMonth()-12);
+  return {source,budgetMonth:/^\d{4}-\d{2}$/.test(details.budgetMonth||details.month||"")?(details.budgetMonth||details.month):month,budgetYear:Number(details.budgetYear)||Number(current),historyStart:/^\d{4}-\d{2}-01$/.test(details.historyStart||"")?details.historyStart.slice(0,7):now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0"),historyMonths:Number(details.historyMonths)||12};
+ }
+ // Every full-screen scenario editor registers a leave guard. History is restored if Back is declined.
+ function canLeave(){const root=document.querySelector("#accountContent .mfp-planning");return root?._canLeave?root._canLeave():true;}
+ function hasUnsavedChanges(){const root=document.querySelector("#accountContent .mfp-planning");return !!root?._dirty?.();}
+ window.addEventListener("beforeunload",e=>{if(hasUnsavedChanges()){e.preventDefault();e.returnValue="";}});
  function scenarios(root,data,open){
   const menu=el("div",null,"mfp-import-source-grid mfp-report-menu");
   for(const [kind,label] of Object.entries(labels)){
-   const b=el("button",null,"mfp-import-source-card");b.type="button";b.append(el("span",kind==="income"?"💵":"📋","mfp-import-source-icon"),el("span",label+" Scenarios","mfp-import-source-name"),el("span",data.scenarios.filter(s=>s.kind===kind).length+" scenario(s)"+(kind==="income"?"":" · maintenance coming soon"),"mfp-import-source-detail"));
-   b.disabled=kind!=="income";b.onclick=()=>open("Income Scenarios");menu.append(b);
+   const b=el("button",null,"mfp-import-source-card");b.type="button";b.append(el("span",kind==="income"?"💵":"📋","mfp-import-source-icon"),el("span",label+" Scenarios","mfp-import-source-name"),el("span",data.scenarios.filter(s=>s.kind===kind).length+" scenario(s)"+(["income","expense"].includes(kind)?"":" · maintenance coming soon"),"mfp-import-source-detail"));
+   b.disabled=!["income","expense"].includes(kind);b.onclick=()=>open(kind==="expense"?"Expense Scenarios":"Income Scenarios");menu.append(b);
   }root.append(menu);
  }
  const pencil='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20H4v-8M15 5l4 4M8 16l1-4L19 2l4 4-10 10-5 1z"/></svg>';
@@ -156,63 +169,82 @@
   const observer=new MutationObserver(()=>{if(!root.isConnected){observer.disconnect();api.destroy();}});observer.observe(document.getElementById("accountContent")||document.body,{childList:true,subtree:true});
   return {api,grid,setRows(next){api.setGridOption("rowData",next);grid.style.height="clamp(110px,"+(34+next.length*29)+"px,52dvh)";},focus(id){const node=api.getRowNode(String(id));if(node?.rowIndex!=null){api.ensureIndexVisible(node.rowIndex);api.setFocusedCell(node.rowIndex,"edit");}}};
  }
- function incomeScenarios(root,data,open,options){
-  let current=data,busy=false,grid;const all=()=>current.scenarios.filter(s=>s.kind==="income").sort((a,b)=>Number(isBaseIncome(b))-Number(isBaseIncome(a)));
-  const edit=(s,base=false)=>{if(root.isConnected&&!busy)open("Edit Income Scenario",{planningScenario:{id:s?.id||null,base:base||!!s&&isBaseIncome(s)}});};
+ function scenarioList(root,data,open,options,kind){
+  const expense=kind==="expense",label=expense?"Expense":"Income",isBase=expense?isBaseExpense:isBaseIncome;
+  let current=data,busy=false,grid;const all=()=>current.scenarios.filter(s=>s.kind===kind).sort((a,b)=>Number(isBase(b))-Number(isBase(a)));
+  const edit=(s,base=false)=>{if(root.isConnected&&!busy)open("Edit "+label+" Scenario",{planningScenario:{id:s?.id||null,base:base||!!s&&isBase(s)}});};
   const add=()=>edit(null,!all().length);
-  const toolbar=el("div");toolbar.style.cssText="display:flex;justify-content:flex-end;margin:0 0 6px";const addControl=addButton("New Income Scenario",add);toolbar.append(addControl);root.append(toolbar);
+  const toolbar=el("div");toolbar.style.cssText="display:flex;justify-content:flex-end;margin:0 0 6px";const addControl=addButton("New "+label+" Scenario",add);toolbar.append(addControl);root.append(toolbar);
   const host=el("div");root.append(host);
   const status=el("p");status.setAttribute("role","status");root.append(status);
-  const rows=()=>all().map(s=>({id:s.id,name:scenarioName(s),sources:s.details?.rows?.length||0,scenario:s}));
+  const rows=()=>all().map(s=>({id:s.id,name:scenarioName(s),sources:s.details?.rows?.length||0,baseline:expense?expenseSourceLabels[expenseBaseline(s.details).source]:"",scenario:s}));
   async function remove(r){
-   if(busy||isBaseIncome(r.scenario))return;
-   if(!confirm("Delete income scenario "+r.name+"?"))return;
+   if(busy||isBase(r.scenario))return;
+   if(!confirm("Delete "+label.toLowerCase()+" scenario "+r.name+"?"))return;
    busy=true;addControl.disabled=true;status.textContent="Deleting…";
-   try{const index=rows().findIndex(x=>x.id===r.id);await window.MFPInstalledDatabase.deleteIncomeScenario(r.id,current._occ);current=await window.MFPInstalledDatabase.loadPlanning();if(root.isConnected){const next=rows();grid?.setRows(next);status.textContent="";const focus=next[Math.min(index,next.length-1)];if(focus)grid?.focus(focus.id);else addControl.focus();}}
+   try{const index=rows().findIndex(x=>x.id===r.id);await window.MFPInstalledDatabase[expense?"deleteExpenseScenario":"deleteIncomeScenario"](r.id,current._occ);current=await window.MFPInstalledDatabase.loadPlanning();if(root.isConnected){const next=rows();grid?.setRows(next);status.textContent="";const focus=next[Math.min(index,next.length-1)];if(focus)grid?.focus(focus.id);else addControl.focus();}}
    catch(e){status.textContent=e.message;if(e.code==="MFP_OCC"){try{current=await window.MFPInstalledDatabase.loadPlanning();if(root.isConnected)grid?.setRows(rows());}catch{}}}
    finally{busy=false;addControl.disabled=false;}
   }
-  grid=makeGrid(root,host,[{field:"name",headerName:"Scenario",flex:1,minWidth:160},{field:"sources",headerName:"Sources",width:86}],rows(),r=>edit(r.scenario),add,remove,r=>!isBaseIncome(r.scenario));
-  const list=all();if(!options.fromHistory){if(list.length===0)edit(null,true);else if(list.length===1&&isBaseIncome(list[0]))edit(list[0]);}
+  grid=makeGrid(root,host,[{field:"name",headerName:"Scenario",flex:1,minWidth:160},...(expense?[{field:"baseline",headerName:"Baseline",width:170}]:[]),{field:"sources",headerName:"Sources",width:86}],rows(),r=>edit(r.scenario),add,remove,r=>!isBase(r.scenario));
+  const list=all();if(!options.fromHistory){if(list.length===0)edit(null,true);else if(list.length===1&&isBase(list[0]))edit(list[0]);}
  }
- function incomeSourceDialog(initial,onSave,onDelete,onClose){
+ function sourceDialog(initial,onSave,onDelete,onClose,expense=false){
+  const label=expense?"Expense":"Income",typeKey=expense?"expenseType":"incomeType",types=expense?expenseTypes:incomeTypes;
   const overlay=el("div",null,"editor-overlay");overlay.id="mfp-income-source-overlay";overlay.style.cssText="box-sizing:border-box;max-width:100%;max-height:100dvh;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain";
-  const dialog=el("section",null,"editor-dialog");dialog.style.cssText="box-sizing:border-box;width:min(100%,520px);max-width:100%;min-width:0;flex:0 1 auto";dialog.setAttribute("role","dialog");dialog.setAttribute("aria-modal","true");dialog.setAttribute("aria-label",initial?"Edit Income":"Add Income");
-  dialog.append(el("h3",initial?"Edit Income":"Add Income"));const form=el("form",null,"transaction-form");form.style.minWidth="0";dialog.append(form);
-  const controls={};const start=today();const values=initial||{description:"",incomeType:"",amount:"",frequency:"Annual",startDate:start,endDate:""};
-  function field(key,label,type,width){const l=el("label",label),i=el(type==="select"?"select":"input");l.style.minWidth="0";if(type==="select"){if(key==="incomeType"){i.add(new Option("Select…",""));for(const t of incomeTypes)i.add(new Option(t,t));}else for(const f of ["Annual","Monthly","Quarterly","Once"])i.add(new Option(f,f));}else i.type=type;if(type==="number"){i.min="0";i.step=".01";i.inputMode="decimal";}i.required=key!=="endDate";i.value=values[key]??"";compactControl(i,width);i.style.boxSizing="border-box";l.append(i);form.append(l);controls[key]=i;}
-  field("description","Description","text","100%");field("incomeType","Income Type","select","17em");field("amount","Gross amount ($)","number","11em");field("frequency","Frequency","select","12em");field("startDate","Start date","date","12em");field("endDate","End date (optional)","date","12em");
-  const endHint=el("small","Leave blank for income that continues through the projection. Once occurs only on the start date.");endHint.style.cssText="color:#526575;font-size:.8rem";form.append(endHint);
+  const dialog=el("section",null,"editor-dialog");dialog.style.cssText="box-sizing:border-box;width:min(100%,520px);max-width:100%;min-width:0;flex:0 1 auto";dialog.setAttribute("role","dialog");dialog.setAttribute("aria-modal","true");dialog.setAttribute("aria-label",(initial?"Edit ":"Add ")+label);
+  dialog.append(el("h3",(initial?"Edit ":"Add ")+label));const form=el("form",null,"transaction-form");form.style.minWidth="0";dialog.append(form);
+  const controls={};const start=today();const values=initial||{description:"",[typeKey]:"",amount:"",frequency:"Annual",startDate:start,endDate:""};
+  function field(key,label,type,width){const l=el("label",label),i=el(type==="select"?"select":"input");l.style.minWidth="0";if(type==="select"){if(key===typeKey){i.add(new Option("Select…",""));for(const t of types)i.add(new Option(t,t));}else for(const f of ["Annual","Monthly","Quarterly","Once"])i.add(new Option(f,f));}else i.type=type;if(type==="number"){i.min="0";i.step=".01";i.inputMode="decimal";}i.required=key!=="endDate";i.value=values[key]??"";compactControl(i,width);i.style.boxSizing="border-box";l.append(i);form.append(l);controls[key]=i;}
+  field("description","Description","text","100%");field(typeKey,label+" Type","select","17em");field("amount",expense?"Amount ($)":"Gross amount ($)","number","11em");field("frequency","Frequency","select","12em");field("startDate","Start date","date","12em");field("endDate","End date (optional)","date","12em");
+  const endHint=el("small","Leave blank for recurring entries that continue through the projection. Once occurs only on the start date.");endHint.style.cssText="color:#526575;font-size:.8rem";form.append(endHint);
   const status=el("div");status.setAttribute("role","alert");status.style.color="#b42318";form.append(status);
-  const actions=el("div",null,"editor-actions");actions.style.cssText="flex-wrap:wrap;align-items:center;gap:8px";const cancel=button("Cancel",close);cancel.className="editor-secondary";const save=el("button","Save","editor-primary");save.type="submit";if(initial&&onDelete){const del=button("Delete",()=>{if(confirm("Delete this income source?")){onDelete();close();}});del.className="editor-secondary";del.style.marginRight="auto";actions.append(del);}actions.append(cancel,save);form.append(actions);
+  const actions=el("div",null,"editor-actions");actions.style.cssText="flex-wrap:wrap;align-items:center;gap:8px";const cancel=button("Cancel",close);cancel.className="editor-secondary";const save=el("button","Save","editor-primary");save.type="submit";if(initial&&onDelete){const del=button("Delete",()=>{if(confirm("Delete this "+label.toLowerCase()+" entry?")){onDelete();close();}});del.className="editor-secondary";del.style.marginRight="auto";actions.append(del);}actions.append(cancel,save);form.append(actions);
   let closed=false;function finish(){if(closed)return;closed=true;onClose?.();}
   function close(){if(closed)return;window.closePrototypeModal(overlay);finish();}
   overlay.addEventListener("keydown",e=>{if(e.defaultPrevented||e.isComposing)return;if(e.key==="Escape"){e.preventDefault();e.stopPropagation();close();}else if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();e.stopPropagation();form.requestSubmit();}else if(e.key==="Tab"){const items=[...dialog.querySelectorAll("input,select,button")].filter(x=>!x.disabled&&x.tabIndex>=0);if(e.shiftKey&&document.activeElement===items[0]){e.preventDefault();items.at(-1)?.focus();}else if(!e.shiftKey&&document.activeElement===items.at(-1)){e.preventDefault();items[0]?.focus();}}});
-  form.onsubmit=e=>{e.preventDefault();const next=Object.fromEntries(Object.entries(controls).map(([k,v])=>[k,v.value]));next.description=next.description.trim();if(!next.description||!next.amount||!Number.isFinite(Number(next.amount))||Number(next.amount)<0){status.textContent="Enter a description and valid gross amount.";return;}if(next.endDate&&next.endDate<next.startDate){status.textContent="End date must be on or after the start date.";return;}next.amount=Math.round(Number(next.amount)*100)/100;next.endDate=next.endDate||null;onSave(next);close();};
+  form.onsubmit=e=>{e.preventDefault();const next=Object.fromEntries(Object.entries(controls).map(([k,v])=>[k,v.value]));next.description=next.description.trim();if(!next.description||!next.amount||!Number.isFinite(Number(next.amount))||Number(next.amount)<0){status.textContent="Enter a description and valid amount.";return;}if(next.endDate&&next.endDate<next.startDate){status.textContent="End date must be on or after the start date.";return;}next.amount=Math.round(Number(next.amount)*100)/100;next.endDate=next.endDate||null;onSave(next);close();};
   overlay.append(dialog);document.body.append(overlay);window.openPrototypeModal(overlay,finish);controls.description.focus({preventScroll:true});
  }
- function editIncomeScenario(root,data,options){
-  const api=window.MFPInstalledDatabase,selection=options.planningScenario||{},s=data.scenarios.find(x=>x.kind==="income"&&x.id===selection.id),base=!!selection.base||!!s&&isBaseIncome(s);
-  if(selection.id&&!s){root.append(el("p","Income scenario no longer exists."));return;}
+ function editScenario(root,data,options,kind){
+  const expense=kind==="expense",label=expense?"Expense":"Income",isBase=expense?isBaseExpense:isBaseIncome,baseName=expense?baseExpenseName:baseIncomeName,typeKey=expense?"expenseType":"incomeType",types=expense?expenseTypes:incomeTypes;
+  const api=window.MFPInstalledDatabase,selection=options.planningScenario||{},s=data.scenarios.find(x=>x.kind===kind&&x.id===selection.id),base=!!selection.base||!!s&&isBase(s);
+  if(selection.id&&!s){root.append(el("p","Scenario no longer exists."));return;}
   const form=el("form",null,"transaction-form");form.style.cssText="display:grid;gap:10px;min-width:0;padding:8px 4px;box-sizing:border-box";root.append(form);
-  const title=el("h3",base?baseIncomeName:s?"Edit Income Scenario":"New Income Scenario");title.style.cssText="margin:0;color:#173a59";form.append(title);
-  const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseIncomeName:s?.name||"";name.readOnly=base;compactControl(name,"24em");nameLabel.append(name);form.append(nameLabel);
-  const ss=el("p","Social Security is taken from General Settings.");ss.style.cssText="margin:0;color:#526575;font-size:.9rem";form.append(ss);
+  const title=el("h3",base?baseName:(s?"Edit ":"New ")+label+" Scenario");title.style.cssText="margin:0;color:#173a59";form.append(title);
+  const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseName:s?.name||"";name.readOnly=base;compactControl(name,"24em");nameLabel.append(name);form.append(nameLabel);
+  let baselineValues=expenseBaseline(s?.details),baselineControls={};
+  if(!expense){const ss=el("p","Social Security is taken from General Settings.");ss.style.cssText="margin:0;color:#526575;font-size:.9rem";form.append(ss);}
+  else{
+   const group=el("fieldset");group.style.cssText="display:grid;gap:8px;border:1px solid #b9cbd8;border-radius:8px;padding:10px;min-width:0;margin:0";group.append(el("legend","Recurring Expense Baseline"));form.append(group);
+   const choices=el("div");choices.style.cssText="display:grid;gap:8px";group.append(choices);
+   for(const [value,text] of Object.entries(expenseSourceLabels)){const l=el("label"),radio=el("input");radio.type="radio";radio.name="expenseBaseline";radio.value=value;radio.checked=baselineValues.source===value;radio.style.cssText="width:18px;min-width:18px;margin:0;padding:0;flex:0 0 18px";l.style.cssText="display:flex;align-items:center;gap:8px;text-align:left";l.append(radio,el("span",text));choices.append(l);radio.onchange=()=>{baselineValues.source=value;renderBaseline();};}
+   const host=el("div");host.style.cssText="display:grid;gap:8px;min-width:0";group.append(host);
+   function renderBaseline(){host.replaceChildren();baselineControls={};function field(key,title,type,width,min,max){const l=el("label",title),i=el("input");l.style.cssText="display:grid;gap:4px;min-width:0";i.type=type;i.required=true;i.value=baselineValues[key];if(min!=null)i.min=min;if(max!=null)i.max=max;if(type==="number")i.step="1";compactControl(i,width);i.oninput=()=>baselineValues[key]=i.value;l.append(i);host.append(l);baselineControls[key]=i;}
+    if(baselineValues.source==="budgetMonth"){field("budgetMonth","Budget month","month","13em");host.append(el("small","Use the selected month’s budgeted expenses multiplied by 12."));}
+    else if(baselineValues.source==="budgetYear"){field("budgetYear","Budget year","number","8em",1900,2200);host.append(el("small","Use all 12 months of budgeted expenses for the selected year."));}
+    else{field("historyStart","Starting month","month","13em");field("historyMonths","Number of months","number","8em",1,1200);host.append(el("small","Average actual expenses over the selected calendar months, then multiply by 12."));}
+   }renderBaseline();
+  }
   let serial=0,active=false,saving=false,grid=null;const rows=(s?.details?.rows||[]).map(r=>({...r,id:String(++serial)}));
-  const rowBar=el("div");rowBar.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0";const add=addButton("Add Income Source",()=>editRow(null));rowBar.append(el("strong","Other Income Sources"),add);form.append(rowBar);
+  const rowBar=el("div");rowBar.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0";const add=addButton("Add "+label,()=>editRow(null));rowBar.append(el("strong",expense?"Additional Expenses":"Other Income Sources"),add);form.append(rowBar);
   const host=el("div");host.style.minWidth="0";form.append(host);
-  const columns=[{field:"description",headerName:"Description",flex:1,minWidth:140},{field:"incomeType",headerName:"Income Type",width:135,valueFormatter:p=>p.value||"Unclassified"},{field:"amount",headerName:"Gross Amount",width:115,valueFormatter:p=>Number(p.value).toLocaleString("en-US",{style:"currency",currency:"USD"}),cellStyle:{textAlign:"right"}},{field:"frequency",headerName:"Frequency",width:100},{field:"startDate",headerName:"Start Date",width:110},{field:"endDate",headerName:"End Date",width:110}];
+  const columns=[{field:"description",headerName:"Description",flex:1,minWidth:140},{field:typeKey,headerName:label+" Type",width:135,valueFormatter:p=>p.value||"Unclassified"},{field:"amount",headerName:expense?"Amount":"Gross Amount",width:115,valueFormatter:p=>Number(p.value).toLocaleString("en-US",{style:"currency",currency:"USD"}),cellStyle:{textAlign:"right"}},{field:"frequency",headerName:"Frequency",width:100},{field:"startDate",headerName:"Start Date",width:110},{field:"endDate",headerName:"End Date",width:110}];
   function editRow(row){
    if(active||saving)return;active=true;let focusId=row?.id;
-   incomeSourceDialog(row,next=>{if(row){Object.assign(row,next);}else{focusId=String(++serial);rows.push({...next,id:focusId});}grid?.setRows(rows.map(x=>({...x})));},row?()=>{const index=rows.findIndex(x=>x.id===row.id);if(index>=0)rows.splice(index,1);focusId=rows[Math.min(index,rows.length-1)]?.id;grid?.setRows(rows.map(x=>({...x})));}:null,()=>{active=false;requestAnimationFrame(()=>{if(!root.isConnected)return;if(focusId)grid?.focus(focusId);else add.focus();});});
+   sourceDialog(row,next=>{if(row){Object.assign(row,next);}else{focusId=String(++serial);rows.push({...next,id:focusId});}grid?.setRows(rows.map(x=>({...x})));},row?()=>{const index=rows.findIndex(x=>x.id===row.id);if(index>=0)rows.splice(index,1);focusId=rows[Math.min(index,rows.length-1)]?.id;grid?.setRows(rows.map(x=>({...x})));}:null,()=>{active=false;requestAnimationFrame(()=>{if(!root.isConnected)return;if(focusId)grid?.focus(focusId);else add.focus();});},expense);
   }
-  function deleteRow(row){if(active||saving||!confirm("Delete income source "+row.description+"?"))return;const index=rows.findIndex(x=>x.id===row.id);if(index<0)return;rows.splice(index,1);grid?.setRows(rows.map(x=>({...x})));const focus=rows[Math.min(index,rows.length-1)];if(focus)grid?.focus(focus.id);else add.focus();}
+  function deleteRow(row){if(active||saving||!confirm("Delete "+label.toLowerCase()+" entry "+row.description+"?"))return;const index=rows.findIndex(x=>x.id===row.id);if(index<0)return;rows.splice(index,1);grid?.setRows(rows.map(x=>({...x})));const focus=rows[Math.min(index,rows.length-1)];if(focus)grid?.focus(focus.id);else add.focus();}
   // Grid rows are copies for reliable change detection; edit the draft source by its stable ID.
   grid=makeGrid(root,host,columns,rows.map(x=>({...x})),row=>editRow(rows.find(x=>x.id===row.id)),()=>editRow(null),deleteRow);
   const status=el("p");status.setAttribute("role","status");status.style.margin="0";const actions=el("div",null,"editor-actions");actions.style.cssText="flex-wrap:wrap;gap:8px";
+  const currentDraft=()=>JSON.stringify({name:name.value,rows:rows.map(({id,...r})=>r),baseline:expense?baselineValues:null});
+  let original=currentDraft();root._planningHistory={...history.state};
+  root._dirty=()=>currentDraft()!==original;
+  root._canLeave=()=>!saving&&(!root._dirty()||confirm("Abandon your unsaved changes?"));
   const cancel=button("Cancel",()=>document.getElementById("back")?.click());cancel.className="editor-secondary";const save=el("button","Save","editor-primary");save.type="submit";actions.append(cancel,save);form.append(status,actions);
   form.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();form.requestSubmit();}});
-  form.onsubmit=async e=>{e.preventDefault();if(saving||active)return;if(rows.some(r=>!incomeTypes.includes(r.incomeType))){status.textContent="Choose an Income Type for each income source before saving.";return;}saving=true;save.disabled=cancel.disabled=add.disabled=true;status.textContent="Saving…";try{await api.saveIncomeScenario({id:s?.id||null,base,name:name.value.trim(),details:{rows:rows.map(({id,...r})=>r)}},data._occ);if(root.isConnected)document.getElementById("back")?.click();}catch(err){status.textContent=err.message+(err.code==="MFP_OCC"?" Return to Income Scenarios and reopen before retrying.":"");}finally{saving=false;save.disabled=cancel.disabled=add.disabled=false;}};
+  form.onsubmit=async e=>{e.preventDefault();if(saving||active)return;if(rows.some(r=>!types.includes(r[typeKey]))){status.textContent="Choose a "+label+" Type for each entry before saving.";return;}saving=true;save.disabled=cancel.disabled=add.disabled=true;status.textContent="Saving…";try{const details={rows:rows.map(({id,...r})=>r)};if(expense){const v=baselineValues;Object.assign(details,{source:v.source,budgetMonth:v.budgetMonth,budgetYear:Number(v.budgetYear),historyStart:v.historyStart+"-01",historyMonths:Number(v.historyMonths)});}await api[expense?"saveExpenseScenario":"saveIncomeScenario"]({id:s?.id||null,base,name:name.value.trim(),details},data._occ);original=currentDraft();saving=false;if(root.isConnected)document.getElementById("back")?.click();}catch(err){status.textContent=err.message+(err.code==="MFP_OCC"?" Return to the scenario list and reopen before retrying.":"");}finally{saving=false;save.disabled=cancel.disabled=add.disabled=false;}};
   (base?add:name).focus({preventScroll:true});
  }
  function plans(root,data){root.append(el("p","Projections will start on the current date and run until available funds are depleted or age 115 is reached, whichever comes first."));for(const p of data.plans){root.append(el("h3",p.name));const selected=new Set(p.scenarioIds);table(root,["Use","Type","Scenario"],data.scenarios.map(s=>[selected.has(s.id)?"✓":"",labels[s.kind]||s.kind,scenarioName(s)]));const b=button("Run Projection",()=>{});b.disabled=true;root.append(b);}root.append(el("p","Plan maintenance and the projection engine are not yet available."));}
@@ -222,9 +254,9 @@
    if(page==="Planning")menu(root,data,open);
    else if(page==="General Settings")general(root,data,open);
    else if(!data.general){root.append(el("p","Complete General Settings first."),button("General Settings",()=>open("General Settings")));}
-   else if(page==="Scenarios")scenarios(root,data,open);else if(page==="Income Scenarios")incomeScenarios(root,data,open,options);else if(page==="Edit Income Scenario")editIncomeScenario(root,data,options);else plans(root,data);
+   else if(page==="Scenarios")scenarios(root,data,open);else if(page==="Income Scenarios"||page==="Expense Scenarios")scenarioList(root,data,open,options,page==="Expense Scenarios"?"expense":"income");else if(page==="Edit Income Scenario"||page==="Edit Expense Scenario")editScenario(root,data,options,page==="Edit Expense Scenario"?"expense":"income");else plans(root,data);
    if(!document.querySelector("dialog[open]")&&!host.contains(document.activeElement))root.querySelector("button:not([disabled]),input:not([disabled])")?.focus({preventScroll:true});
   }catch(e){if(root.isConnected)root.textContent=e.message;}
  }
- window.MFPPlanning=Object.freeze({isPage,parent,render});
+ window.MFPPlanning=Object.freeze({isPage,parent,render,canLeave,hasUnsavedChanges});
 })();
