@@ -9,6 +9,8 @@
  function parent(page){return isPage(page)?pages[page].parent:null;}
  function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;}
  function button(text,fn){const b=el("button",text,"mfp-settings-action");b.type="button";b.onclick=fn;return b;}
+ // Keep short controls compact without clipping longer labels on narrow screens.
+ function compactControl(input,width){input.style.width=width;input.style.maxWidth="100%";input.style.minWidth="0";input.style.justifySelf="start";input.style.boxSizing="border-box";return input;}
  function today(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
  function menu(root,data,open){
   const grid=el("div",null,"mfp-import-source-grid mfp-report-menu");
@@ -23,7 +25,7 @@
   const controls={},add=(host,key,title,type,opts={})=>{const l=el("label",title);l.style.cssText="display:grid;gap:3px";let input;
    if(type==="select"){input=el("select");input.add(new Option("Select…",""));for(const x of opts.options)input.add(new Option(Array.isArray(x)?x[1]:x,Array.isArray(x)?x[0]:x));}
    else{input=el("input");input.type=type;if(opts.min!=null)input.min=opts.min;if(opts.max!=null)input.max=opts.max;if(opts.step!=null)input.step=opts.step;}
-   input.name=key;input.required=!!opts.required;if(type==="checkbox"){input.checked=v[key]===true;l.style.cssText="display:flex;align-items:center;gap:8px";l.prepend(input);}else{input.value=v[key]??opts.defaultValue??"";l.append(input);}
+   input.name=key;input.required=!!opts.required;if(type==="checkbox"){input.checked=v[key]===true;l.style.cssText="display:flex;align-items:center;gap:8px";l.prepend(input);}else{input.value=v[key]??opts.defaultValue??"";compactControl(input,type==="date"?"11em":type==="number"?"6em":key==="maritalStatus"?"11em":key==="filingStatus"?"19em":key==="state"?"15em":"16em");l.append(input);}
    host.append(l);controls[key]=input;return input;};
   function group(title){const g=el("fieldset");g.style.cssText="display:grid;gap:8px;border:1px solid #aab3bf;border-radius:6px;padding:10px;min-width:0";g.append(el("legend",title));form.append(g);return g;}
   const household=group("Household");
@@ -48,7 +50,7 @@
   const ssRadio=new Map();
   for(const [key,label] of methods){const l=el("label"),r=el("input");r.type="radio";r.name="ssMode";r.value=key;r.checked=ssMode===key;l.style.cssText="display:flex;gap:8px;align-items:center;justify-content:flex-start;text-align:left;min-width:0";r.style.cssText="width:18px;min-width:18px;height:18px;flex:0 0 18px;margin:0;padding:0";const labelText=el("span",label);labelText.style.cssText="flex:1 1 auto;min-width:0;text-align:left";l.append(r,labelText);ssChoices.append(l);ssRadio.set(key,r);r.onchange=()=>{ssMode=key;renderSS();if(key==="estimate")openCalculator();};}
   let primaryDraft={...(prior.primary||{})},spouseDraft={...(prior.spouse||{})};
-  function manualFields(host,person,mode){if(mode==="none")return;const l=el("label","Gross monthly benefit ($)"),amt=el("input");l.style.cssText="display:grid;gap:3px;margin-top:12px";amt.type="number";amt.min="0";amt.step=".01";amt.required=true;amt.value=person.monthly??"";amt.oninput=()=>person.monthly=amt.value;l.append(amt);host.append(l);if(mode==="known"){const l=el("label","Benefit starting date"),date=el("input");date.type="date";date.required=true;date.value=person.beginDate??"";date.oninput=()=>person.beginDate=date.value;l.append(date);host.append(l);}host.append(el("p","Future increases calculated automatically using COLA."));}
+  function manualFields(host,person,mode){if(mode==="none")return;const l=el("label","Gross monthly benefit ($)"),amt=el("input");l.style.cssText="display:grid;gap:3px;margin-top:12px";amt.type="number";amt.min="0";amt.step=".01";amt.required=true;amt.value=person.monthly??"";amt.oninput=()=>person.monthly=amt.value;compactControl(amt,"10em");l.append(amt);host.append(l);if(mode==="known"){const l=el("label","Benefit starting date"),date=el("input");l.style.cssText="display:grid;gap:3px";date.type="date";compactControl(date,"11em");date.required=true;date.value=person.beginDate??"";date.oninput=()=>person.beginDate=date.value;l.append(date);host.append(l);}host.append(el("p","Future increases calculated automatically using COLA."));}
   function renderSS(){
    details.replaceChildren();
    if(ssMode==="estimate"){
@@ -61,7 +63,7 @@
    if(ssMode)manualFields(details,primaryDraft,ssMode);
    if(ssMode&&marital.value==="Married"){
     const h=el("fieldset");h.style.cssText="display:grid;gap:6px";h.append(el("legend","Spouse Social Security"));
-    const s=el("select");s.required=true;s.add(new Option("Select…",""));for(const [k,l] of methods.filter(x=>x[0]!=="estimate"))s.add(new Option(l,k));s.value=spouseDraft.mode||"";s.onchange=()=>{spouseDraft.mode=s.value;renderSS();};h.append(s);if(s.value)manualFields(h,spouseDraft,s.value);details.append(h);
+    const s=el("select");s.required=true;s.add(new Option("Select…",""));for(const [k,l] of methods.filter(x=>x[0]!=="estimate"))s.add(new Option(l,k));s.value=spouseDraft.mode||"";compactControl(s,"24em");s.onchange=()=>{spouseDraft.mode=s.value;renderSS();};h.append(s);if(s.value)manualFields(h,spouseDraft,s.value);details.append(h);
    }
   }
   const money=x=>Number(x||0).toLocaleString("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0});
@@ -74,7 +76,7 @@
    const heading=el("h3","Social Security Calculator"),note=el("p","Estimate using representative gross annual covered earnings. This is not an SSA calculation from your actual 35-year record. All amounts are before tax and in reference dollars.");
    const f=el("form");f.style.cssText="display:grid;gap:8px";
    const last=selection?.inputs||{},now=new Date().getFullYear();
-   const fields={};function field(key,label,type,value,min,max){const l=el("label",label),i=el("input");i.type=type;i.required=true;i.value=value??"";if(min!=null)i.min=min;if(max!=null)i.max=max;if(type==="number")i.step=key.toLowerCase().includes("year")?"1":".01";l.style.cssText="display:grid;gap:3px";l.append(i);f.append(l);fields[key]=i;return i;}
+   const fields={};function field(key,label,type,value,min,max){const l=el("label",label),i=el("input");i.type=type;i.required=true;i.value=value??"";if(min!=null)i.min=min;if(max!=null)i.max=max;if(type==="number")i.step=key.toLowerCase().includes("year")?"1":".01";l.style.cssText="display:grid;gap:3px";compactControl(i,type==="date"?"11em":key.toLowerCase().includes("year")?"7em":"11em");l.append(i);f.append(l);fields[key]=i;return i;}
    field("annualEarnings","Your annual earnings ($)","number",last.annualEarnings??v.annualEarnings,0);
    field("earningsYear","Your earnings reference year","number",last.earningsYear??v.earningsYear??now-1,1900,now);
    if(former)field("formerBirthDate",status==="Divorced"?"Former spouse birth date":"Deceased spouse birth date","date",last.formerBirthDate,null,today());
@@ -129,7 +131,7 @@
  }
  function table(root,head,rows){const t=el("table");t.style.cssText="border-collapse:collapse;width:100%;text-align:left";const tr=el("tr");for(const h of head){const th=el("th",h);th.style.padding="6px";tr.append(th);}const thead=el("thead");thead.append(tr);t.append(thead);const tbody=el("tbody");for(const row of rows){const r=el("tr");for(const x of row){const td=el("td",x);td.style.cssText="padding:6px;border-top:1px solid #aab3bf";r.append(td);}tbody.append(r);}t.append(tbody);root.append(t);}
  function scenarios(root,data){table(root,["Type","Scenario"],data.scenarios.map(s=>[labels[s.kind]||s.kind,s.name]));root.append(el("p","Default scenarios are stored in your budget. Scenario maintenance will be added in a later build."));}
- function plans(root,data){for(const p of data.plans){root.append(el("h3",p.name));const selected=new Set(p.scenarioIds);table(root,["Use","Type","Scenario"],data.scenarios.map(s=>[selected.has(s.id)?"✓":"",labels[s.kind]||s.kind,s.name]));const b=button("Run Projection",()=>{});b.disabled=true;root.append(b);}root.append(el("p","Plan maintenance and the projection engine are not yet available."));}
+ function plans(root,data){root.append(el("p","Projections will start on the current date and run until available funds are depleted or age 115 is reached, whichever comes first."));for(const p of data.plans){root.append(el("h3",p.name));const selected=new Set(p.scenarioIds);table(root,["Use","Type","Scenario"],data.scenarios.map(s=>[selected.has(s.id)?"✓":"",labels[s.kind]||s.kind,s.name]));const b=button("Run Projection",()=>{});b.disabled=true;root.append(b);}root.append(el("p","Plan maintenance and the projection engine are not yet available."));}
  async function render(host,page,open){
   if(!isPage(page))return;const root=el("section",null,"mfp-planning");host.append(root);root.append(el("p","Loading planning settings…"));
   try{const reference=await window.MFPInstalledDatabase.refreshPlanningReference();if(!root.isConnected)return;const data=await window.MFPInstalledDatabase.loadPlanning();data.reference=reference;if(!root.isConnected)return;root.replaceChildren();
