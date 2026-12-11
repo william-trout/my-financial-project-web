@@ -1,4 +1,4 @@
-import {SERVICE_VERSION,assertMethod} from "./service-contract.js?v=20261211-521";
+import {SERVICE_VERSION,assertMethod} from "./service-contract.js?v=20261211-530";
 import {WorkerTransport} from "./worker-transport.js?v=20261204-296";
 /* Domain RPC client: transport-independent, one session ID, revision notifications. */
 export class DatabaseClient extends EventTarget{
