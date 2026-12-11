@@ -10,6 +10,19 @@ function fra(y){return y<=1937?65:y<=1942?65+(y-1937)*2/12:y<=1954?66:y<=1959?66
 function reduction(f,a){const m=Math.round((f-a)*12);return Math.min(m,36)*5/9/100+Math.max(0,m-36)*5/12/100;}
 function pia(w,g){const a=Math.min(w,g.TaxableMax)/12,b1=g.BendPoint1,b2=g.BendPoint2;return Math.min(a,b1)*.9+Math.max(0,Math.min(a-b1,b2-b1))*.32+Math.max(0,a-b2)*.15;}
 function claimInfo(b,w,g,skip){const f=fra(b.year),p=pia(w,g);return [62,f,70].map((age,i)=>{const n=b.year*12+b.month-1+Math.round(age*12);return {age,label:["62","FRA","70"][i],year:Math.floor(n/12),month:n%12+1,monthly:p*(age<f?1-reduction(f,age):skip?1:1+Math.round((Math.min(70,age)-f)*12)*2/3/100)};});}
+/* Normal UI offers only current/future claiming choices. Legacy historical mode remains available for comparisons. */
+function availableClaims(b,w,g,skip,asOf){
+ const options=claimInfo(b,w,g,skip);
+ if(!asOf)return options;
+ const month=asOf.year*12+asOf.month-1,birth=b.year*12+b.month-1,ageMonths=month-birth;
+ const at70=options[2];
+ if(ageMonths>=70*12)return [{...at70,estimateOnly:true}];
+ const future=options.filter(c=>c.year*12+c.month-1>=month);
+ if(ageMonths<62*12||future.some(c=>c.year*12+c.month-1===month))return future;
+ const age=ageMonths/12,f=fra(b.year),p=pia(w,g);
+ const monthly=p*(age<f?1-reduction(f,age):skip?1:1+Math.round((Math.min(70,age)-f)*12)*2/3/100);
+ return [{age,label:"Now",year:asOf.year,month:asOf.month,monthly},...future];
+}
 function paid(c,y){return y<c.year?0:y===c.year?13-c.month:12;}
 function estimate(input,reference=REFERENCE){
  const fs=String(input.filingStatus||"").toLowerCase(),single=fs==="single",married=fs==="married",divorced=fs==="divorced",widowed=fs==="widowed";
@@ -23,21 +36,24 @@ function estimate(input,reference=REFERENCE){
  const row=reference.find(r=>r.Year===start)||reference.filter(r=>r.Year<start).at(-1);
  if(!row)throw Error("No Social Security parameters for the selected reference year.");
  const g={Year:row.Year,BendPoint1:row.BendPoint1,BendPoint2:row.BendPoint2,WageBase:row.WageBase,TaxableMax:row.WageBase};
- const pInfos=claimInfo(p,pw,g,input.skipDelayedCredits),sInfos=s?claimInfo(s,sw,g,input.skipDelayedCredits):[null];
+ const targetSpouse=divorced||widowed,asOf=input.asOfDate&&!input.showHistoricalAlternatives?dateParts(input.asOfDate):null;
+ if(asOf&&asOf.year!==start)throw Error("Claim comparison date must be in the start year.");
+ const pInfos=targetSpouse?claimInfo(p,pw,g,input.skipDelayedCredits):availableClaims(p,pw,g,input.skipDelayedCredits,asOf),sInfos=s?availableClaims(s,sw,g,input.skipDelayedCredits,asOf):[null];
+ const endYear=asOf?Math.max(start,(targetSpouse?s:p).year+95):p.year+95;
  const all=[];
  for(const pc of pInfos)for(const sc of sInfos){
   const own=sc?.monthly??0,base=sc&&(married||divorced)?.5*pia(pw,g):0;
   const spousal=sc?base*(sc.age<fra(s.year)?1-reduction(fra(s.year),sc.age):1):0;
   const survivor=widowed?round(pc.monthly*(sc.age>=fra(s.year)?1:1-reduction(fra(s.year),sc.age))):0;
-  const rows=[];for(let year=start;year<=p.year+95;year++){
+  const rows=[];for(let year=start;year<=endYear;year++){
    const pm=paid(pc,year),sm=sc?paid(sc,year):0;
    const effective=widowed?Math.max(survivor,own):Math.max(own,divorced||married&&pm>0?spousal:0);
    const pa=round(pm*pc.monthly),sa=round(sm*effective);
    rows.push({year,agePrimary:year-p.year,ageSpouse:s?year-s.year:null,primaryMonthly:pc.monthly,primaryNumMonths:pm,primaryAnnual:pa,spouseMonthly:effective,spouseNumMonths:sm,spouseAnnual:sa,combinedAnnual:pa+sa,spouseOwnMonthlyBeforeAdjust:own,spousalBase:base,spouseSpousalMonthly:spousal});
   }
-  all.push({label:pc.label+(sc?"_Spouse"+sc.label:""),primaryClaimLabel:pc.label,spouseClaimLabel:sc?.label??null,primaryClaimAge:Math.trunc(pc.age),spouseClaimAge:sc?Math.trunc(sc.age):null,primaryClaimDate:pc.year+"-"+String(pc.month).padStart(2,"0")+"-01",spouseClaimDate:sc?sc.year+"-"+String(sc.month).padStart(2,"0")+"-01":null,primaryFRA:fra(p.year),spouseFRA:s?fra(s.year):null,survivorMonthlyFromPrimary:survivor,survivorAnnualFromPrimary:round(survivor*12),survivorAnnualPayable:widowed?round(Math.max(survivor,own)*12):0,cashRows:rows});
+  all.push({label:pc.label+(sc?"_Spouse"+sc.label:""),primaryClaimLabel:pc.label,spouseClaimLabel:sc?.label??null,primaryClaimAge:Math.trunc(pc.age),spouseClaimAge:sc?Math.trunc(sc.age):null,...(asOf?{primaryClaimAgeMonths:Math.round(pc.age*12),spouseClaimAgeMonths:sc?Math.round(sc.age*12):null,primaryEstimateOnly:!!pc.estimateOnly,spouseEstimateOnly:!!sc?.estimateOnly}:{}),primaryClaimDate:pc.year+"-"+String(pc.month).padStart(2,"0")+"-01",spouseClaimDate:sc?sc.year+"-"+String(sc.month).padStart(2,"0")+"-01":null,primaryFRA:fra(p.year),spouseFRA:s?fra(s.year):null,survivorMonthlyFromPrimary:survivor,survivorAnnualFromPrimary:round(survivor*12),survivorAnnualPayable:widowed?round(Math.max(survivor,own)*12):0,cashRows:rows});
  }
- const targetSpouse=divorced||widowed,filtered=targetSpouse?all.filter(a=>a.primaryClaimLabel==="62"):all;
+ const filtered=targetSpouse?all.filter(a=>a.primaryClaimLabel==="62"):all;
  const metrics=filtered.map(a=>{
   let cum=0;const rows=a.cashRows,first=rows.find(r=>targetSpouse?r.spouseNumMonths>0:r.primaryNumMonths>0),sf=rows.find(r=>r.spouseNumMonths>0),paidRows=rows.filter(r=>r.spouseNumMonths>0),adjust=paidRows.slice(1).find((r,i)=>round(r.spouseMonthly)>round(paidRows[i].spouseMonthly)+.01);
   const cumulativeByYear=rows.map(r=>{const primaryIncome=targetSpouse?r.spouseAnnual:r.primaryAnnual,spouseIncome=targetSpouse?0:r.spouseAnnual;cum+=primaryIncome+spouseIncome;return {year:r.year,primaryAge:targetSpouse?r.ageSpouse:r.agePrimary,spouseAge:targetSpouse?0:r.ageSpouse??0,primaryIncome,spouseIncome,cumulative:round(cum)};});
