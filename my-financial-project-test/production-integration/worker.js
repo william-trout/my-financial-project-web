@@ -310,8 +310,8 @@ function saveStrategyScenario(input,baseline){
   overrides.roth={type:roth.type,intensity,targetIrmaaTier:tier,targetRothPercent:target};
  }
  if(qcd!=null){if(!["None","PlannedOnly","MaxAllowed","OptimizeToRMD","OptimizeToIRMAA","PlannedPlusOptimize"].includes(qcd.type))throw Error("Invalid QCD strategy.");overrides.qcd={type:qcd.type};}
- if(base&&overrides.roth?.type==="SmoothSpending"&&overrides.roth.intensity===1)overrides.roth=null;
- if(base&&overrides.qcd?.type==="PlannedOnly")overrides.qcd=null;
+ if(base&&overrides.roth?.type==="None")overrides.roth=null;
+ if(base&&overrides.qcd?.type==="None")overrides.qcd=null;
  const details={overrides,reviewed:true};
  const result=commitWorkingCopy(()=>{
   nx("INSERT INTO mfp_planning_scenarios(id,name,kind,details_json) VALUES(?,?,'strategies',?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,details_json=excluded.details_json",[id,name,JSON.stringify(details)]);

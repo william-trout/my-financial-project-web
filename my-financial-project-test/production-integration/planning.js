@@ -303,7 +303,7 @@
   const api=window.MFPInstalledDatabase,selection=options.planningScenario||{},s=data.scenarios.find(x=>x.kind==="strategies"&&x.id===selection.id),base=!!selection.base||!!s&&isBaseStrategy(s);
   if(selection.id&&!s){root.append(el("p","Scenario no longer exists."));return;}
   const saved=s?.details?.overrides||{},baseValues=base?{}:data.scenarios.find(x=>x.kind==="strategies"&&isBaseStrategy(x))?.details?.overrides||{};
-  const baseRoth=baseValues.roth||{type:"SmoothSpending",intensity:1,targetIrmaaTier:0,targetRothPercent:1},baseQcd=baseValues.qcd||{type:"PlannedOnly"};
+  const baseRoth=baseValues.roth||{type:"None",intensity:1,targetIrmaaTier:0,targetRothPercent:1},baseQcd=baseValues.qcd||{type:"None"};
   const form=el("form",null,"transaction-form");form.style.cssText="display:grid;gap:12px;min-width:0;padding:8px 4px;box-sizing:border-box";root.append(form);
   const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseStrategyName:s?.name||"";name.readOnly=base;compactControl(name,"24em");nameLabel.append(name);form.append(nameLabel);
   const note=el("p","The first selected scenario that sets each strategy takes precedence. Inherit uses the next scenario or Base; selecting No Roth conversions or No QCD explicitly disables that strategy.");note.style.cssText="margin:0;color:#526575;font-size:.9rem";form.append(note);
