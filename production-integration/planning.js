@@ -2,7 +2,7 @@
 (function(){
  "use strict";
  const scriptURL=document.currentScript.src;
- const pages={"Planning":{parent:null},"General Settings":{parent:"Planning"},"Scenarios":{parent:"Planning"},"Income Scenarios":{parent:"Scenarios"},"Edit Income Scenario":{parent:"Income Scenarios"},"Expense Scenarios":{parent:"Scenarios"},"Edit Expense Scenario":{parent:"Expense Scenarios"},"Assumption Scenarios":{parent:"Scenarios"},"Edit Assumption Scenario":{parent:"Assumption Scenarios"},"Strategy Scenarios":{parent:"Scenarios"},"Edit Strategy Scenario":{parent:"Strategy Scenarios"},"Household Scenarios":{parent:"Scenarios"},"Edit Household Scenario":{parent:"Household Scenarios"},"Plans":{parent:"Planning"}};
+ const pages={"Planning":{parent:null},"General Settings":{parent:"Planning"},"Scenarios":{parent:"Planning"},"Income Scenarios":{parent:"Scenarios"},"Edit Income Scenario":{parent:"Income Scenarios"},"Expense Scenarios":{parent:"Scenarios"},"Edit Expense Scenario":{parent:"Expense Scenarios"},"Assumption Scenarios":{parent:"Scenarios"},"Edit Assumption Scenario":{parent:"Assumption Scenarios"},"Strategy Scenarios":{parent:"Scenarios"},"Edit Strategy Scenario":{parent:"Strategy Scenarios"},"Household Scenarios":{parent:"Scenarios"},"Edit Household Scenario":{parent:"Household Scenarios"},"Assets & Liabilities Scenarios":{parent:"Scenarios"},"Edit Assets & Liabilities Scenario":{parent:"Assets & Liabilities Scenarios"},"Plans":{parent:"Planning"}};
  const sections=[["General Settings","⚙️","Personal and household information"],["Scenarios","📋","Income, expenses, assumptions and strategies"],["Plans","📁","Select scenarios for a financial projection"]];
  const labels={income:"Income",expense:"Expense",assumptions:"Economic Assumptions",strategies:"Strategies",household:"Household",assets:"Assets & Liabilities"};
  function isPage(page){return Object.prototype.hasOwnProperty.call(pages,page);}
@@ -140,7 +140,8 @@
  const baseAssumptionName="Base Economic Assumptions",isBaseAssumption=s=>["Base Economic Assumptions","Default Economic Assumptions","Base Assumption Scenario"].includes(s.name);
  const baseStrategyName="Base Strategies",isBaseStrategy=s=>["Base Strategies","Default Strategies"].includes(s.name);
  const baseHouseholdName="Base Household",isBaseHousehold=s=>["Base Household","Default Household"].includes(s.name);
- const scenarioName=s=>s.kind==="household"&&isBaseHousehold(s)?baseHouseholdName:s.kind==="strategies"&&isBaseStrategy(s)?baseStrategyName:s.kind==="income"&&isBaseIncome(s)?baseIncomeName:s.kind==="expense"&&isBaseExpense(s)?baseExpenseName:s.kind==="assumptions"&&isBaseAssumption(s)?baseAssumptionName:s.name;
+ const baseAssetsName="Base Assets & Liabilities",isBaseAssets=s=>["Base Assets & Liabilities","Default Assets & Liabilities"].includes(s.name);
+ const scenarioName=s=>s.kind==="assets"&&isBaseAssets(s)?baseAssetsName:s.kind==="household"&&isBaseHousehold(s)?baseHouseholdName:s.kind==="strategies"&&isBaseStrategy(s)?baseStrategyName:s.kind==="income"&&isBaseIncome(s)?baseIncomeName:s.kind==="expense"&&isBaseExpense(s)?baseExpenseName:s.kind==="assumptions"&&isBaseAssumption(s)?baseAssumptionName:s.name;
  const expenseTypes=["Living","Medical","Donations"];
  const expenseSourceLabels={budgetMonth:"Budget month × 12",budgetYear:"Budget year",history:"Average historical expenses",none:"None"};
  function defaultBudgetMonth(){const d=new Date();d.setDate(1);d.setMonth(d.getMonth()+1);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");}
@@ -156,8 +157,8 @@
  function scenarios(root,data,open){
   const menu=el("div",null,"mfp-import-source-grid mfp-report-menu");
   for(const [kind,label] of Object.entries(labels)){
-   const b=el("button",null,"mfp-import-source-card");b.type="button";b.append(el("span",kind==="income"?"💵":"📋","mfp-import-source-icon"),el("span",(kind==="strategies"?"Strategy":label)+" Scenarios","mfp-import-source-name"),el("span",data.scenarios.filter(s=>s.kind===kind).length+" scenario(s)"+(["income","expense","assumptions","strategies","household"].includes(kind)?"":" · maintenance coming soon"),"mfp-import-source-detail"));
-   b.disabled=!["income","expense","assumptions","strategies","household"].includes(kind);b.onclick=()=>open(kind==="household"?"Household Scenarios":kind==="strategies"?"Strategy Scenarios":kind==="assumptions"?"Assumption Scenarios":kind==="expense"?"Expense Scenarios":"Income Scenarios");menu.append(b);
+   const b=el("button",null,"mfp-import-source-card");b.type="button";b.append(el("span",kind==="income"?"💵":"📋","mfp-import-source-icon"),el("span",(kind==="strategies"?"Strategy":label)+" Scenarios","mfp-import-source-name"),el("span",data.scenarios.filter(s=>s.kind===kind).length+" scenario(s)"+(["income","expense","assumptions","strategies","household","assets"].includes(kind)?"":" · maintenance coming soon"),"mfp-import-source-detail"));
+   b.disabled=!["income","expense","assumptions","strategies","household","assets"].includes(kind);b.onclick=()=>open(kind==="assets"?"Assets & Liabilities Scenarios":kind==="household"?"Household Scenarios":kind==="strategies"?"Strategy Scenarios":kind==="assumptions"?"Assumption Scenarios":kind==="expense"?"Expense Scenarios":"Income Scenarios");menu.append(b);
   }root.append(menu);
  }
  const pencil='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20H4v-8M15 5l4 4M8 16l1-4L19 2l4 4-10 10-5 1z"/></svg>';
@@ -178,7 +179,7 @@
   return {api,grid,setRows(next){api.setGridOption("rowData",next);grid.style.height="clamp(110px,"+(34+next.length*29)+"px,52dvh)";},focus(id){const node=api.getRowNode(String(id));if(node?.rowIndex!=null){api.ensureIndexVisible(node.rowIndex);api.setFocusedCell(node.rowIndex,"edit");}}};
  }
  function scenarioList(root,data,open,options,kind){
-  const expense=kind==="expense",assumptions=kind==="assumptions",strategies=kind==="strategies",household=kind==="household",label=household?"Household":strategies?"Strategy":assumptions?"Assumption":expense?"Expense":"Income",isBase=household?isBaseHousehold:strategies?isBaseStrategy:assumptions?isBaseAssumption:expense?isBaseExpense:isBaseIncome;
+  const expense=kind==="expense",assumptions=kind==="assumptions",strategies=kind==="strategies",household=kind==="household",assets=kind==="assets",label=assets?"Assets & Liabilities":household?"Household":strategies?"Strategy":assumptions?"Assumption":expense?"Expense":"Income",isBase=assets?isBaseAssets:household?isBaseHousehold:strategies?isBaseStrategy:assumptions?isBaseAssumption:expense?isBaseExpense:isBaseIncome;
   let current=data,busy=false,grid;const all=()=>current.scenarios.filter(s=>s.kind===kind).sort((a,b)=>Number(isBase(b))-Number(isBase(a)));
   const edit=(s,base=false)=>{if(root.isConnected&&!busy)open("Edit "+label+" Scenario",{planningScenario:{id:s?.id||null,base:base||!!s&&isBase(s)}});};
   const add=()=>edit(null,!all().length);
@@ -190,11 +191,11 @@
    if(busy||isBase(r.scenario))return;
    if(!confirm("Delete "+label.toLowerCase()+" scenario "+r.name+"?"))return;
    busy=true;addControl.disabled=true;status.textContent="Deleting…";
-   try{const index=rows().findIndex(x=>x.id===r.id);await window.MFPInstalledDatabase[household?"deleteHouseholdScenario":strategies?"deleteStrategyScenario":assumptions?"deleteAssumptionScenario":expense?"deleteExpenseScenario":"deleteIncomeScenario"](r.id,current._occ);current=await window.MFPInstalledDatabase.loadPlanning();if(root.isConnected){const next=rows();grid?.setRows(next);status.textContent="";const focus=next[Math.min(index,next.length-1)];if(focus)grid?.focus(focus.id);else addControl.focus();}}
+   try{const index=rows().findIndex(x=>x.id===r.id);await window.MFPInstalledDatabase[assets?"deleteAssetsScenario":household?"deleteHouseholdScenario":strategies?"deleteStrategyScenario":assumptions?"deleteAssumptionScenario":expense?"deleteExpenseScenario":"deleteIncomeScenario"](r.id,current._occ);current=await window.MFPInstalledDatabase.loadPlanning();if(root.isConnected){const next=rows();grid?.setRows(next);status.textContent="";const focus=next[Math.min(index,next.length-1)];if(focus)grid?.focus(focus.id);else addControl.focus();}}
    catch(e){status.textContent=e.message;if(e.code==="MFP_OCC"){try{current=await window.MFPInstalledDatabase.loadPlanning();if(root.isConnected)grid?.setRows(rows());}catch{}}}
    finally{busy=false;addControl.disabled=false;}
   }
-  grid=makeGrid(root,host,[{field:"name",headerName:"Scenario",flex:1,minWidth:160},...(expense?[{field:"baseline",headerName:"Baseline",width:170}]:[]),...(!assumptions&&!strategies&&!household?[{field:"sources",headerName:"Sources",width:86}]:[])],rows(),r=>edit(r.scenario),add,remove,r=>!isBase(r.scenario));
+  grid=makeGrid(root,host,[{field:"name",headerName:"Scenario",flex:1,minWidth:160},...(expense?[{field:"baseline",headerName:"Baseline",width:170}]:[]),...(!assumptions&&!strategies&&!household?[{field:"sources",headerName:assets?"Changes":"Sources",width:86}]:[])],rows(),r=>edit(r.scenario),add,remove,r=>!isBase(r.scenario));
   const list=all();if(!options.fromHistory){if(list.length===0)edit(null,true);else if(list.length===1&&isBase(list[0]))edit(list[0]);}
  }
  function sourceDialog(initial,onSave,onDelete,onClose,expense=false){
@@ -414,6 +415,73 @@
   form.onsubmit=async e=>{e.preventDefault();if(saving)return;saving=true;save.disabled=cancel.disabled=reset.disabled=true;status.textContent="Saving…";try{if(estimateMode()&&!estimateMatches(selectedEstimate))throw Error("Run the Social Security calculator and select an alternative for this household.");await api.saveHouseholdScenario({id:s?.id||null,base,name:name.value.trim(),details:{overrides:values()}},data._occ);original=draft();saving=false;if(root.isConnected){root._canLeave=()=>true;root._dirty=()=>false;if(options.returnToList)options.returnToList();else document.getElementById("back")?.click();}}catch(err){status.textContent=err.message+(err.code==="MFP_OCC"?" Return to the scenario list and reopen before retrying.":"");}finally{saving=false;save.disabled=cancel.disabled=reset.disabled=false;}};
   (base?controls.maritalStatus.input:name).focus({preventScroll:true});
  }
+
+ const assetEventLabels={opening:"Starting account override",purchase:"Purchase asset",inherit:"Inherit or receive asset",cashGift:"Cash inheritance or gift",sale:"Sell existing asset",borrow:"New loan",repay:"Pay off existing liability",revalue:"Change existing asset value"};
+ const assetMoney=x=>Number(x||0).toLocaleString("en-US",{style:"currency",currency:"USD"});
+ function assetPayment(principal,annualRate,months){if(!principal||!months)return 0;const r=annualRate/12;return r?principal*r/(-Math.expm1(-months*Math.log1p(r))):principal/months;}
+ function assetEventDialog(initial,accounts,usedOpening,onSave){
+  const old=initial||{},dialog=el("dialog");dialog.style.cssText="width:min(94vw,600px);max-height:90dvh;overflow:auto;padding:14px;box-sizing:border-box;border-radius:8px";
+  dialog.append(el("h3",initial?"Edit asset or liability change":"Add asset or liability change"));
+  const f=el("form",null,"transaction-form");f.style.cssText="display:grid;gap:9px;min-width:0";dialog.append(f);
+  const controls={},add=(key,label,type,value,opts={})=>{const l=el("label",label);l.style.cssText="display:grid;gap:4px;min-width:0";let a;
+   if(type==="select"){a=el("select");for(const [v,t] of opts.options)a.add(new Option(t,v));a.value=value??"";}else{a=el("input");a.type=type;a.value=value??"";if(type==="number"){a.step=opts.step||".01";if(opts.min!=null)a.min=opts.min;if(opts.max!=null)a.max=opts.max;}if(type==="text")a.maxLength=120;}
+   compactControl(a,type==="date"?"12em":type==="number"?"12em":"32em");l.append(a);f.append(l);controls[key]={a,l,required:!!opts.required};return a;};
+  const kind=add("kind","Change type","select",old.kind||"purchase",{options:Object.entries(assetEventLabels),required:true});
+  const description=add("description","Description","text",old.description||"",{required:true});
+  const date=add("date","Effective date","date",old.date||today(),{required:true});
+  const account=add("accountId","Existing account","select",old.accountId||"",{options:[["","Select account…"],...accounts.map(a=>[String(a.id),a.name+" — "+assetMoney(a.balance)])],required:true});
+  const debt=add("debtAccountId","Existing liability to pay off at sale (optional)","select",old.debtAccountId||"",{options:[["","None"],...accounts.filter(a=>a.effectivePlanningClass==="Liability"||a.balance<0).map(a=>[String(a.id),a.name+" — "+assetMoney(a.balance)])]});
+  const amount=add("amount","Amount ($)","number",old.amount??"",{min:0,required:true});
+  const openingBalance=add("openingBalance","Replace starting account balance ($; negative for debt)","number",old.openingBalance??"");
+  const excluded=add("excluded","Include this account in the plan?","select",old.excluded==null?"":String(old.excluded),{options:[["","Inherit"],["false","Include"],["true","Exclude"]]});
+  const reserve=add("protectedCash","Protected cash reserve ($)","number",old.protectedCash??"",{min:0});
+  const loan=add("loanAmount","Loan principal ($)","number",old.loanAmount??0,{min:0});
+  const rate=add("annualRate","Annual interest rate (%)","number",old.annualRate==null?0:old.annualRate*100,{min:0,max:100,step:".001"});
+  const term=add("termMonths","Loan term (months)","number",old.termMonths??360,{min:1,max:600,step:1});
+  const fees=add("fees","Closing / transaction costs ($)","number",old.fees??0,{min:0});
+  const appreciation=add("appreciation","Annual asset appreciation (%)","number",old.appreciation==null?"":old.appreciation*100,{min:-100,max:100,step:".01"});
+  const info=el("p");info.style.cssText="margin:0;color:#526575";f.append(info);
+  const status=el("p");status.setAttribute("role","status");f.append(status);
+  const visible=(key,yes,required=controls[key].required)=>{const {a,l}=controls[key];l.style.display=yes?"grid":"none";a.disabled=!yes;a.required=yes&&required;};
+  function update(){const k=kind.value,a=accounts.find(x=>String(x.id)===account.value),opening=k==="opening",purchase=k==="purchase",financed=purchase&&Number(loan.value)>0,borrowing=k==="borrow",existing=["opening","sale","repay","revalue"].includes(k);
+   visible("description",!opening);visible("date",!opening);visible("accountId",existing);visible("debtAccountId",k==="sale");visible("amount",!opening&&k!=="repay");visible("openingBalance",opening,false);visible("excluded",opening,false);visible("protectedCash",opening&&a?.effectivePlanningClass==="Taxable",false);visible("loanAmount",purchase,false);visible("annualRate",financed||borrowing,true);visible("termMonths",financed||borrowing,true);visible("fees",purchase||k==="sale"||borrowing,false);visible("appreciation",purchase||k==="inherit"||k==="revalue",false);
+   controls.amount.l.firstChild.textContent=purchase?"Purchase price / asset value ($)":k==="sale"?"Sale proceeds ($)":k==="inherit"?"Inherited asset value ($)":k==="revalue"?"New asset value ($)":borrowing?"Loan principal ($)":"Cash received ($)";
+   const n=Number(amount.value||0),p=purchase?Number(loan.value||0):borrowing?n:0,cost=Number(fees.value||0);
+   info.textContent=purchase?"Cash required: "+assetMoney(n-p+cost)+(p>0?" · Estimated monthly principal & interest: "+assetMoney(assetPayment(p,Number(rate.value||0)/100,Number(term.value||0))):"") :borrowing?"Net cash received: "+assetMoney(n-cost)+" · Monthly principal & interest: "+assetMoney(assetPayment(n,Number(rate.value||0)/100,Number(term.value||0))) :opening?"Blank values inherit the live account balance and other settings. Protected cash is retained in net worth but unavailable for routine withdrawals.":k==="sale"?"Sale removes the existing asset and adds proceeds less costs and any selected debt payoff.":k==="repay"?"Use the projected outstanding balance of the selected debt; cash decreases by that amount.":k==="revalue"?"Set the asset value without a cash flow.":k==="inherit"?"Adds a non-liquid asset without assuming cash income.":"Adds cash to the taxable pool; tax treatment is not inferred.";
+  }
+  f.addEventListener("input",update);f.addEventListener("change",update);update();
+  const actions=el("div",null,"editor-actions"),cancel=button("Cancel",()=>dialog.close()),save=el("button","Save","editor-primary");cancel.className="editor-secondary";save.type="submit";actions.append(cancel,save);f.append(actions);
+  f.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();f.requestSubmit();}});
+  f.onsubmit=e=>{e.preventDefault();try{const k=kind.value,out={id:old.id||crypto.randomUUID(),kind:k};if(k==="opening"){if(usedOpening.has(account.value))throw Error("This account already has a starting override in this scenario.");out.accountId=account.value;out.openingBalance=openingBalance.value===""?null:Number(openingBalance.value);out.excluded=excluded.value===""?null:excluded.value==="true";out.protectedCash=reserve.disabled||reserve.value===""?null:Number(reserve.value);if(out.openingBalance==null&&out.excluded==null&&out.protectedCash==null)throw Error("Enter at least one starting override.");if(out.excluded===true&&out.protectedCash!=null)throw Error("An excluded account cannot have a protected cash reserve.");}
+   else{out.description=description.value.trim();if(!out.description)throw Error("Enter a description.");out.date=date.value;if(!account.disabled)out.accountId=account.value;if(!debt.disabled)out.debtAccountId=debt.value||null;if(!amount.disabled)out.amount=Number(amount.value);if(!loan.disabled)out.loanAmount=Number(loan.value||0);if(!rate.disabled){out.annualRate=Number(rate.value)/100;out.termMonths=Number(term.value);}if(!fees.disabled)out.fees=Number(fees.value||0);if(!appreciation.disabled)out.appreciation=appreciation.value===""?null:Number(appreciation.value)/100;if(k==="purchase"&&out.loanAmount>out.amount)throw Error("Loan principal cannot exceed purchase price.");if(k==="borrow"&&out.fees>out.amount)throw Error("Loan costs cannot exceed proceeds.");if(k==="sale"&&out.debtAccountId===out.accountId)throw Error("Asset and debt must be different accounts.");}
+   onSave(out);dialog.close();}catch(err){status.textContent=err.message;}};
+  dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();kind.focus();
+ }
+ async function editAssets(root,data,options){
+  const api=window.MFPInstalledDatabase,selection=options.planningScenario||{},s=data.scenarios.find(x=>x.kind==="assets"&&x.id===selection.id),base=!!selection.base||!!s&&isBaseAssets(s);
+  if(selection.id&&!s){root.append(el("p","Scenario no longer exists."));return;}
+  root.append(el("p","Loading current accounts…"));const metadata=await api.loadMetadata();if(!root.isConnected)return;root.replaceChildren();
+  const accounts=(metadata.accounts||[]).filter(a=>!a.closed||Math.abs(a.balance)>.005),accountMap=new Map(accounts.map(a=>[String(a.id),a]));
+  let rows=(s?.details?.rows||[]).map(r=>({...r})),saving=false;
+  const form=el("form",null,"transaction-form");form.style.cssText="display:grid;gap:12px;min-width:0;padding:8px 4px;box-sizing:border-box";root.append(form);
+  const nameLabel=el("label","Scenario name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseAssetsName:s?.name||"";name.readOnly=base;compactControl(name,"28em");nameLabel.append(name);form.append(nameLabel);
+  form.append(el("p","The plan starts with existing MFP account balances and planning classifications once, not once per scenario. Add only changes for this scenario. Starting-account overrides use first non-null value per account and field in plan priority order; dated events are additive."));
+  const current=el("details");current.append(el("summary","Current accounts and planning classifications ("+accounts.length+")"));
+  table(current,["Account","Class","Register balance"],accounts.map(a=>[a.name,a.effectivePlanningClass||"Needs classification",assetMoney(a.balance)]));form.append(current);
+  const note=el("small","Purchases and sales are balance-sheet events, not ordinary income or expenses. Loan payments calculated here are principal and interest only; put taxes, insurance, maintenance and other living costs in Expense Scenarios. Do not duplicate loan payments or purchase cash flows there.");note.style.color="#526575";form.append(note);
+  const toolbar=el("div");toolbar.style.cssText="display:flex;justify-content:flex-end";const host=el("div");let grid;
+  const display=()=>rows.map(r=>({...r,kindLabel:assetEventLabels[r.kind],label:r.kind==="opening"?(accountMap.get(r.accountId)?.name||"Missing account"):r.description,when:r.date||"Start",amountLabel:r.kind==="opening"?(r.openingBalance==null?"Inherit":assetMoney(r.openingBalance)):r.kind==="repay"?"Outstanding":assetMoney(r.amount),loanLabel:r.kind==="purchase"&&r.loanAmount?assetMoney(r.loanAmount):r.kind==="borrow"?assetMoney(r.amount):""}));
+  const refresh=id=>{grid?.setRows(display());if(id)grid?.focus(id);};
+  const edit=r=>{if(saving)return;assetEventDialog(r,accounts,new Set(rows.filter(x=>x.kind==="opening"&&x.id!==r?.id).map(x=>x.accountId)),out=>{const i=rows.findIndex(x=>x.id===out.id);if(i>=0)rows[i]=out;else rows.push(out);refresh(out.id);});};
+  const remove=r=>{if(!saving&&confirm("Delete this scenario change?")){rows=rows.filter(x=>x.id!==r.id);refresh();}};
+  const add=()=>edit(null);const addControl=addButton("Add asset or liability change",add);toolbar.append(addControl);form.append(toolbar,host);
+  grid=makeGrid(root,host,[{field:"kindLabel",headerName:"Change",width:170},{field:"label",headerName:"Description / Account",flex:1,minWidth:150},{field:"when",headerName:"Date",width:110},{field:"amountLabel",headerName:"Amount",width:120},{field:"loanLabel",headerName:"Loan",width:110}],display(),edit,add,remove);
+  const draft=()=>JSON.stringify({name:name.value,rows});let original=draft();root._planningHistory={...history.state};root._dirty=()=>draft()!==original;root._canLeave=()=>!saving&&(!root._dirty()||confirm("Abandon your unsaved changes?"));
+  const status=el("p");status.setAttribute("role","status");const actions=el("div",null,"editor-actions"),cancel=button("Cancel",()=>document.getElementById("back")?.click()),save=el("button","Save","editor-primary");cancel.className="editor-secondary";save.type="submit";actions.style.cssText="display:flex;justify-content:flex-end;gap:8px";actions.append(cancel,save);form.append(status,actions);
+  form.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();form.requestSubmit();}});
+  form.onsubmit=async e=>{e.preventDefault();if(saving)return;saving=true;save.disabled=cancel.disabled=addControl.disabled=true;status.textContent="Saving…";try{await api.saveAssetsScenario({id:s?.id||null,base,name:name.value.trim(),details:{rows}},data._occ);original=draft();saving=false;if(root.isConnected){root._dirty=()=>false;root._canLeave=()=>true;if(options.returnToList)options.returnToList();else document.getElementById("back")?.click();}}catch(err){status.textContent=err.message+(err.code==="MFP_OCC"?" Return to the scenario list and reopen before retrying.":"");}finally{saving=false;save.disabled=cancel.disabled=addControl.disabled=false;}};
+  (base?addControl:name).focus({preventScroll:true});
+ }
  function plans(root,data){root.append(el("p","Projections will start on the current date and run until available funds are depleted or age 115 is reached, whichever comes first."));for(const p of data.plans){root.append(el("h3",p.name));const selected=new Set(p.scenarioIds);table(root,["Use","Type","Scenario"],data.scenarios.map(s=>[selected.has(s.id)?"✓":"",labels[s.kind]||s.kind,scenarioName(s)]));const b=button("Run Projection",()=>{});b.disabled=true;root.append(b);}root.append(el("p","Plan maintenance and the projection engine are not yet available."));}
  async function render(host,page,open,options={}){
   if(!isPage(page))return;const root=el("section",null,"mfp-planning");host.append(root);root.append(el("p","Loading planning settings…"));
@@ -421,7 +489,7 @@
    if(page==="Planning")menu(root,data,open);
    else if(page==="General Settings")general(root,data,open);
    else if(!data.general){root.append(el("p","Complete General Settings first."),button("General Settings",()=>open("General Settings")));}
-   else if(page==="Scenarios")scenarios(root,data,open);else if(page==="Income Scenarios"||page==="Expense Scenarios"||page==="Assumption Scenarios")scenarioList(root,data,open,options,page==="Assumption Scenarios"?"assumptions":page==="Expense Scenarios"?"expense":"income");else if(page==="Household Scenarios")scenarioList(root,data,open,options,"household");else if(page==="Edit Household Scenario")editHousehold(root,data,options);else if(page==="Strategy Scenarios")scenarioList(root,data,open,options,"strategies");else if(page==="Edit Strategy Scenario")editStrategies(root,data,options);else if(page==="Edit Assumption Scenario")editAssumptions(root,data,options);else if(page==="Edit Income Scenario"||page==="Edit Expense Scenario")editScenario(root,data,options,page==="Edit Expense Scenario"?"expense":"income");else plans(root,data);
+   else if(page==="Scenarios")scenarios(root,data,open);else if(page==="Income Scenarios"||page==="Expense Scenarios"||page==="Assumption Scenarios")scenarioList(root,data,open,options,page==="Assumption Scenarios"?"assumptions":page==="Expense Scenarios"?"expense":"income");else if(page==="Assets & Liabilities Scenarios")scenarioList(root,data,open,options,"assets");else if(page==="Edit Assets & Liabilities Scenario")await editAssets(root,data,options);else if(page==="Household Scenarios")scenarioList(root,data,open,options,"household");else if(page==="Edit Household Scenario")editHousehold(root,data,options);else if(page==="Strategy Scenarios")scenarioList(root,data,open,options,"strategies");else if(page==="Edit Strategy Scenario")editStrategies(root,data,options);else if(page==="Edit Assumption Scenario")editAssumptions(root,data,options);else if(page==="Edit Income Scenario"||page==="Edit Expense Scenario")editScenario(root,data,options,page==="Edit Expense Scenario"?"expense":"income");else plans(root,data);
    if(!document.querySelector("dialog[open]")&&!host.contains(document.activeElement))root.querySelector("button:not([disabled]),input:not([disabled])")?.focus({preventScroll:true});
   }catch(e){if(root.isConnected)root.textContent=e.message;}
  }
