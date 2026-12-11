@@ -1,9 +1,9 @@
 /* Troutfin Retirement.Core SocialSecurityEstimator and SSIMetricsAnalyzer port.
  * Approximation using representative annual wages, not SSA earnings history.
- * Government reference snapshot from Retirement.Api/Data/Government/SocialSecurityIncomeCalculator.json.
+ * Government reference snapshot from Troutfin Reference Data Government/SocialSecurityTable.json (SSA).
  * No personal information is sent over the network. */
 "use strict";
-const REFERENCE=Object.freeze({"BendPoint1":1286,"BendPoint2":7749,"TaxableMax":184500});
+const REFERENCE=Object.freeze([{"Year":2026,"BendPoint1":1286,"BendPoint2":7749,"WageBase":184500},{"Year":2027,"BendPoint1":1340,"BendPoint2":8077,"WageBase":192300}]);
 const round=n=>Math.round((n+Number.EPSILON)*100)/100;
 function dateParts(value){if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(value))throw Error("Enter a valid birth date.");const d=new Date(value+"T00:00:00Z");if(!Number.isFinite(+d)||d.toISOString().slice(0,10)!==value)throw Error("Enter a valid birth date.");return {year:d.getUTCFullYear(),month:d.getUTCMonth()+1};}
 function fra(y){return y<=1937?65:y<=1942?65+(y-1937)*2/12:y<=1954?66:y<=1959?66+(y-1954)*2/12:67;}
@@ -17,9 +17,12 @@ function estimate(input,reference=REFERENCE){
  const p=dateParts(input.birthDate),s=single?null:dateParts(input.spouseBirthDate);
  function wage(v){if(v==null||v===""||!Number.isFinite(Number(v))||Number(v)<0)throw Error("Enter gross annual covered earnings (zero is allowed).");return Number(v);}
  const pw=wage(input.annualEarnings),sw=single?0:wage(input.spouseAnnualEarnings);
- const g={BendPoint1:Number(reference.BendPoint1),BendPoint2:Number(reference.BendPoint2),TaxableMax:Number(reference.TaxableMax??reference.TotalMax)};
- if(!(g.BendPoint1>0&&g.BendPoint2>g.BendPoint1&&g.TaxableMax>0))throw Error("Invalid Social Security reference data.");
  const start=Number(input.startYear??new Date().getFullYear());if(!Number.isInteger(start)||start<1900||start>2200)throw Error("Invalid start year.");
+ // Keep the original representative-wage, reference-dollar estimate. Do not mix historical eligibility-year bend points with present-dollar wages.
+ if(!Array.isArray(reference)||!reference.length||reference.some((r,i)=>!r||!Number.isInteger(r.Year)||i>0&&r.Year!==reference[i-1].Year+1||!Number.isInteger(r.BendPoint1)||!Number.isInteger(r.BendPoint2)||!Number.isInteger(r.WageBase)||r.BendPoint1<=0||r.BendPoint2<=r.BendPoint1||r.WageBase<=0))throw Error("Invalid Social Security reference table.");
+ const row=reference.find(r=>r.Year===start)||reference.filter(r=>r.Year<start).at(-1);
+ if(!row)throw Error("No Social Security parameters for the selected reference year.");
+ const g={Year:row.Year,BendPoint1:row.BendPoint1,BendPoint2:row.BendPoint2,WageBase:row.WageBase,TaxableMax:row.WageBase};
  const pInfos=claimInfo(p,pw,g,input.skipDelayedCredits),sInfos=s?claimInfo(s,sw,g,input.skipDelayedCredits):[null];
  const all=[];
  for(const pc of pInfos)for(const sc of sInfos){
