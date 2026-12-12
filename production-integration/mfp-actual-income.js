@@ -18,13 +18,14 @@ function aggregateActualIncome(rows,period,types,saved={}){
 // All amounts in postings are integer cents; each transfer is supplied from its
 // outgoing side only. Never count the matching budget receipt as new income.
 function retirementActuals(accounts,transfers,categoryLines){
- const byId=new Map(accounts.map(a=>[String(a.id),a])),byAccount={},receipts=new Set(),totals={livingWithdrawals:0,traditionalCash:0,rothCash:0,taxableCash:0,traditionalWithholding:0,rothWithholding:0,traditionalIraContribution:0,traditional401kContribution:0,rothIraContribution:0,roth401kContribution:0,employerMatch:0,qcd:0,rothConversion:0,taxesPaid:0};
+ const byId=new Map(accounts.map(a=>[String(a.id),a])),byAccount={},receipts=new Set(),receiptPostings=[],contributionPostings=[],totals={livingWithdrawals:0,traditionalCash:0,rothCash:0,taxableCash:0,traditionalWithholding:0,rothWithholding:0,traditionalIraContribution:0,traditional401kContribution:0,rothIraContribution:0,roth401kContribution:0,employerMatch:0,qcd:0,rothConversion:0,taxesPaid:0};
  const entry=a=>byAccount[String(a.id)]??=( {accountId:String(a.id),name:a.name,owner:a.owner??"Self",type:a.type,cls:a.cls,livingWithdrawals:0,withholding:0,contribution:0,employerMatch:0,qcd:0,conversion:0});
+ const recordReceipt=r=>{if(r.receiptId){receipts.add(String(r.receiptId));receiptPostings.push({id:String(r.receiptId),categoryId:r.receiptCategoryId,cents:Number(r.cents)});}};
  for(const r of transfers){const src=byId.get(String(r.sourceId)),dest=byId.get(String(r.targetId)),v=Number(r.cents);if(!src||!dest||v<=0)continue;
-  if(src.cls==="Traditional"&&dest.cls==="Roth"&&(src.owner??"Self")===(dest.owner??"Self")){totals.rothConversion+=v;entry(src).conversion+=v;if(r.receiptId)receipts.add(String(r.receiptId));}
-  else if(src.onBudget&&!dest.onBudget&&["Traditional","Roth"].includes(dest.cls)&&["IRA","Employer Plan"].includes(dest.type)){const key=dest.cls==="Traditional"?(dest.type==="IRA"?"traditionalIraContribution":"traditional401kContribution"):(dest.type==="IRA"?"rothIraContribution":"roth401kContribution");totals[key]+=v;entry(dest).contribution+=v;if(r.receiptId)receipts.add(String(r.receiptId));}
+  if(src.cls==="Traditional"&&dest.cls==="Roth"&&(src.owner??"Self")===(dest.owner??"Self")){totals.rothConversion+=v;entry(src).conversion+=v;recordReceipt(r);}
+  else if(src.onBudget&&!dest.onBudget&&["Traditional","Roth"].includes(dest.cls)&&["IRA","Employer Plan"].includes(dest.type)){const key=dest.cls==="Traditional"?(dest.type==="IRA"?"traditionalIraContribution":"traditional401kContribution"):(dest.type==="IRA"?"rothIraContribution":"roth401kContribution");totals[key]+=v;entry(dest).contribution+=v;recordReceipt(r);contributionPostings.push({id:String(r.sourceTransactionId??""),categoryId:r.sourceCategoryId,cents:-v});}
   else if(!src.onBudget&&dest.onBudget&&["Traditional","Roth","Taxable"].includes(src.cls)){
-   totals.livingWithdrawals+=v;totals[src.cls==="Traditional"?"traditionalCash":src.cls==="Roth"?"rothCash":"taxableCash"]+=v;entry(src).livingWithdrawals+=v;if(r.receiptId)receipts.add(String(r.receiptId));
+   totals.livingWithdrawals+=v;totals[src.cls==="Traditional"?"traditionalCash":src.cls==="Roth"?"rothCash":"taxableCash"]+=v;entry(src).livingWithdrawals+=v;recordReceipt(r);
   }
  }
  for(const r of categoryLines){const src=byId.get(String(r.accountId)),v=-Number(r.cents);if(!src||!v)continue;
@@ -33,6 +34,6 @@ function retirementActuals(accounts,transfers,categoryLines){
   if(r.classification==="Donations"&&src.cls==="Traditional"&&src.type==="IRA"){entry(src).qcd+=v;totals.qcd+=v;}
  }
  const dollars=o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,typeof v==="number"?v/100:v]));
- return {...dollars(totals),traditionalContribution:(totals.traditionalIraContribution+totals.traditional401kContribution)/100,rothContribution:(totals.rothIraContribution+totals.roth401kContribution)/100,traditionalDistribution:(totals.traditionalCash+totals.traditionalWithholding)/100,byAccount:Object.values(byAccount).map(dollars),receiptIds:[...receipts]};
+ return {...dollars(totals),traditionalContribution:(totals.traditionalIraContribution+totals.traditional401kContribution)/100,rothContribution:(totals.rothIraContribution+totals.roth401kContribution)/100,traditionalDistribution:(totals.traditionalCash+totals.traditionalWithholding)/100,byAccount:Object.values(byAccount).map(dollars),receiptIds:[...receipts],receiptPostings,contributionPostings};
 }
 export {actualIncomePeriod,aggregateActualIncome,retirementActuals};
