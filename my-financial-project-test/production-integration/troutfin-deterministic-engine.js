@@ -31,7 +31,7 @@ r.Agi_NoConversion=Math.max(0,roundEven(r.TaxableSs+this.incomes(r)+r.RmdAfterQc
 const b=this.bracket(s,r.TaxableIncome_NoConversion);r.TaxBracketUpper=roundEven(b.Upper);r.TaxHeadRoom=roundEven(b.Upper-r.TaxableIncome_NoConversion);r.TaxHeadRoom_Adjusted=r.TaxHeadRoom;r.TaxesBeforeConversion=roundEven(G.TaxBracketTable.CalculateTax(r.TaxableIncome_NoConversion,y,status)+r.StateTaxBurden+r.TotalFica);
 if(g.TaxesOff){r.TaxHeadRoom=r.TaxHeadRoom_Adjusted=DECIMAL_MAX;r.TaxesBeforeConversion=0;}
 r.TargetIRMAATier=g.TargetIrmaaTier??0;r.TargetIRMAABracketUpper=roundEven(G.IRMAATable.ForTier(y,status,r.TargetIRMAATier).Upper);
-const magi=results.find(x=>x.CalendarYear===y-2)?.Magi??0;r.IRMAAHeadRoom=roundEven(G.IRMAATable.Headroom(y,status,r.Magi_NoConversion,g.IrmaaSafetyMargin??0,s.YourAge,s.SpouseAge,g.RothStrategyType==="IRMAA_TargetTier"?r.TargetIRMAATier:0));this.applyIrmaa(r,s,magi);r.IRMAAHeadRoom_Adjusted=roundEven(r.IRMAAHeadRoom);
+const magi=results.find(x=>x.CalendarYear===y-2)?.Magi??g.HistoricalMagi?.[y-2]??0;r.IRMAAHeadRoom=roundEven(G.IRMAATable.Headroom(y,status,r.Magi_NoConversion,g.IrmaaSafetyMargin??0,s.YourAge,s.SpouseAge,g.RothStrategyType==="IRMAA_TargetTier"?r.TargetIRMAATier:0));this.applyIrmaa(r,s,magi);r.IRMAAHeadRoom_Adjusted=roundEven(r.IRMAAHeadRoom);
 if(g.TaxesOff)r.TargetIRMAABracketUpper=r.IRMAAHeadRoom=r.IRMAAHeadRoom_Adjusted=DECIMAL_MAX;
 const fpl=G.FPLTable.ForYearAndHouseholdSize(y,g.HouseholdSize??0);if(!fpl)throw Error("Missing FPL row at "+y);r.TargetAcaBracketUpper=roundEven(fpl.FPL_100*(g.TargetFPLPercent??0)/100);r.ActualFPLPercent=this.aca(s,r.Magi_NoConversion).FPL_Pct;
 if(!(s.YourAge<65)&&!(s.SpouseAge>0&&s.SpouseAge<65))r.TargetAcaBracketUpper=r.AcaHeadRoom=r.AcaHeadRoom_Adjusted=DECIMAL_MAX;
