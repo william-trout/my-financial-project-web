@@ -200,7 +200,7 @@ function savePlanningGeneral(input,baseline){
 }
 const ACTUAL_INCOME_TYPES=["Social Security","Self-Employment","W2 Wages","Pension","Interest","Dividends","Capital Gains","Other Taxable","Traditional Distribution","Roth Conversion","Non-Taxable","Ignore"];
 function historicalMagiPeriod(asOf,year){if(!realDate(asOf)||!Number.isInteger(year)||year<1900||year>Number(asOf.slice(0,4)))throw Error("Invalid historical MAGI year.");return {year,through:year===Number(asOf.slice(0,4))?asOf:year+"-12-31",completed:true};}
-function saveActualIncomeTypes(input,baseline){
+async function saveActualIncomeTypes(input,baseline){
  const data=loadPlanning(),plan=data.plans.find(p=>p.id===input?.planId),general=data.general;
  if(!plan||!general||!realDate(input?.asOf))throw Error("Open a saved Plan first.");
  const completedYear=Object.hasOwn(general,"completedActionYear")?general.completedActionYear:2026;
@@ -211,7 +211,17 @@ function saveActualIncomeTypes(input,baseline){
  for(const item of entries){if(!item||typeof item.key!=="string"||!(/^(?:group|payee):/.test(item.key))||item.key.length>1000||!["",...ACTUAL_INCOME_TYPES].includes(item.type))throw Error("Invalid income classification.");if(item.type)existing.set(item.key,item.type);else existing.delete(item.key);}
  general.actualIncomeGroups={...general.actualIncomeGroups,[period.year]:Object.fromEntries(existing)};
  const overrides={};for(const k of ["grossSocialSecurity","taxableTraditional","taxableConversion"]){const n=input.overrides?.[k];if(n!=null&&(!Number.isFinite(n)||n<0))throw Error("Enter a nonnegative actual amount.");overrides[k]=n??null;}general.actualTaxOverrides={...general.actualTaxOverrides,[period.year]:overrides};
- return commitWorkingCopy(()=>nx("UPDATE mfp_planning_general SET settings_json=? WHERE id=1",[JSON.stringify(general)]),"Classify "+period.year+" actual income",null,null,true,{kind:"catalog",baseline});
+ let tax=null;
+ if(input.calculateMagi===true){
+  if(!baseline||baseline.revision!==revision)throw conflict();
+  const {calculateHistoricalMagi}=await import("./mfp-retirement-adapter.js?v=20261211-544");
+  if(baseline.revision!==revision)throw conflict();
+  tax=calculateHistoricalMagi(readActualIncome(data,period),general,planningAssumptionDefaults(),loadPlanningReference());
+  if(!Number.isFinite(tax?.magi))throw Error("MAGI calculation did not return a valid amount.");
+  general.historicalMagi={...general.historicalMagi,[period.year]:Math.round(tax.magi*100)/100};
+ }
+ const committed=commitWorkingCopy(()=>nx("UPDATE mfp_planning_general SET settings_json=? WHERE id=1",[JSON.stringify(general)]),"Classify "+period.year+" actual income"+(tax?" and calculate MAGI":""),null,null,true,{kind:"catalog",baseline});
+ return {...committed,tax,_occ:occToken(revision)};
 }
 const PLANNING_INCOME_TYPES=["Social Security","W2 Wages","Self-Employment","Pension","Interest","Dividends","Capital Gains","Other Taxable","Non-Taxable"];
 function saveIncomeScenario(input,baseline){
