@@ -477,7 +477,7 @@
   const api=window.MFPInstalledDatabase,selection=options.planningScenario||{},s=data.scenarios.find(x=>x.kind==="assets"&&x.id===selection.id),base=!!selection.base||!!s&&isBaseAssets(s);
   if(selection.id&&!s){root.append(el("p","Scenario no longer exists."));return;}
   root.append(el("p","Loading current accounts…"));const metadata=await api.loadMetadata();if(!root.isConnected)return;root.replaceChildren();
-  const accounts=(metadata.accounts||[]).filter(a=>!a.closed||Math.abs(a.balance)>.005),accountMap=new Map(accounts.map(a=>[String(a.id),a]));
+  const accounts=(metadata.accounts||[]).filter(a=>!a.closed),accountMap=new Map(accounts.map(a=>[String(a.id),a]));
   let rows=(s?.details?.rows||[]).map(r=>({...r})),saving=false;
   const form=el("form",null,"transaction-form");form.style.cssText="display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;width:100%;max-width:100%;padding:8px 4px;box-sizing:border-box;overflow-wrap:anywhere";root.append(form);
   const nameLabel=el("label","Scenario Name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseAssetsName:s?.name||"";name.readOnly=base;nameLabel.style.cssText="display:grid;grid-template-columns:minmax(0,1fr);min-width:0;width:100%;max-width:100%;box-sizing:border-box";compactControl(name,"100%");name.style.maxWidth="min(100%, 260px)";name.style.minWidth="0";nameLabel.append(name);form.append(nameLabel);
