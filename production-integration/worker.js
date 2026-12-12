@@ -1070,13 +1070,21 @@ const invalidCategories=new Map(rows("SELECT name FROM sqlite_master WHERE type=
 const transactions=rows("SELECT entity_id AS id,account_id,category_id,payee_id,amount_milliunits,txn_date,cleared,accepted,target_account_id,transfer_transaction_id FROM transactions WHERE COALESCE(deleted,0)=0").filter(r=>byAccount.has(r.account_id)).map(r=>({splitCounterpart:splitCounterparts.has(r.id),splitParentId:splitCounterpartParents.get(r.id)||null,id:r.id,account:byAccount.get(r.account_id),date:r.txn_date,payee:payees.get(r.payee_id)||"",category:window.TransactionLookups.incomeCategory(invalidCategories.get(r.id)||categories.get(r.category_id)||r.category_id)||invalidCategories.get(r.id)||categories.get(r.category_id)||"",amount:r.amount_milliunits,cleared:/^(cleared|reconciled)$/i.test(r.cleared||""),reconciled:/reconciled/i.test(r.cleared||""),transferId:r.transfer_transaction_id,transferTo:byAccount.get(r.target_account_id)||null,type:r.target_account_id?"transfer":undefined,splits:splits.get(r.id)||undefined}));
 return {payeeNames:[...new Set(payees.values())].filter(Boolean),categoryNames:[...new Set(categories.values())],visibleCategoryNames:[...categoryVisible],accounts:accounts.map(a=>({id:a.id,name:a.name,note:a.note||"",type:(a.type||"other").toLowerCase(),onBudget:!!a.onBudget,closed:closedIds.has(a.id)||!!a.legacyHidden,balance:accountBalanceCents(Number(byBalance.get(a.id))||0)/100,rawBalance:Number(byBalance.get(a.id))||0,lastReconciled:lastReconciled.get(String(a.id))??null})),transactions};
 }finally{db.close();}}
+// Accept all, YYYY-MM, YYYY, or MM for transaction register date filtering.
+function appendTransactionPeriod(where,args,period){
+ if(!period||period==="all")return;
+ if(/^\d{4}-(0[1-9]|1[0-2])$/.test(period)){where.push("substr(t.txn_date,1,7)=?");args.push(period);}
+ else if(/^\d{4}$/.test(period)){where.push("substr(t.txn_date,1,4)=?");args.push(period);}
+ else if(/^(0[1-9]|1[0-2])$/.test(period)){where.push("substr(t.txn_date,6,2)=?");args.push(period);}
+ else throw Error("Invalid transaction period");
+}
 async function queryTransactionBlock(options={}){
  const started=performance.now(),db=await getBlockReader();if(!db)return {rows:[],total:0};
  {
  const q=(sql,args=[])=>{const st=db.prepare(sql);try{st.bind(args);const out=[];while(st.step())out.push(st.getAsObject());return out;}finally{st.free();}};
  const where=["COALESCE(t.deleted,0)=0","COALESCE(a.deleted,0)=0"],args=[];
  if(options.accountId!=null){where.push("t.account_id=?");args.push(options.accountId);}
- if(options.month&&options.month!=="all"){if(!/^\d{4}-\d{2}$/.test(options.month))throw Error("Invalid month");where.push("substr(t.txn_date,1,7)=?");args.push(options.month);}
+ appendTransactionPeriod(where,args,options.month);
  if(options.id!=null){where.push("t.entity_id=?");args.push(options.id);}
  const orders={"date-asc":"t.txn_date ASC","date-desc":"t.txn_date DESC","amount-asc":"t.amount_milliunits ASC","amount-desc":"t.amount_milliunits DESC","payee-asc":"COALESCE(pg.name,p.name,'') COLLATE NOCASE ASC","payee-desc":"COALESCE(pg.name,p.name,'') COLLATE NOCASE DESC"};
  const order=orders[options.sort]||orders["date-desc"];
@@ -1117,7 +1125,8 @@ async function queryGridBlock(options={}){
  }
  if(options.fullMaintenance&&options.editableOnly){where.push("LOWER(COALESCE(t.cleared,'')) NOT LIKE '%reconciled%'","COALESCE(a.hidden,0)=0");if(tables.has("mfp_closed_accounts"))where.push("NOT EXISTS(SELECT 1 FROM mfp_closed_accounts cl WHERE cl.account_id=a.entity_id)");}
  if(options.accountIds?.length){where.push("t.account_id IN ("+options.accountIds.map(()=>"?").join(",")+")");args.push(...options.accountIds);}
- if(options.month&&options.month!=="all"){where.push("substr(t.txn_date,1,7)=?");args.push(options.month);}
+ if(options.yearsOnly)return {years:q("SELECT DISTINCT substr(t.txn_date,1,4) AS year FROM transactions t JOIN accounts a ON a.entity_id=t.account_id WHERE "+where.join(" AND ")+" ORDER BY year DESC",args).map(r=>r.year).filter(y=>/^\d{4}$/.test(y))};
+ appendTransactionPeriod(where,args,options.month);
  if(options.id!=null){where.push("t.entity_id=?");args.push(options.id);}
  if(options.search){where.push("(LOWER(COALESCE(p.name,'')) LIKE ? OR LOWER(COALESCE(pg.name,'')) LIKE ? OR LOWER(COALESCE(a.name,'')) LIKE ? OR LOWER(COALESCE(c.name,'')) LIKE ? OR LOWER(CASE t.category_id WHEN 'Category/__ImmediateIncome__' THEN 'Income Available This Month' WHEN 'Category/__DeferredIncome__' THEN 'Income Available Next Month' ELSE '' END) LIKE ?)");const v="%"+String(options.search).toLowerCase()+"%";args.push(v,v,v,v,v);}
  if(options.category&&options.category!=="all"&&options.category!=="__invalid_categories__"){const incomeCode=window.TransactionLookups.incomeCode(options.category);if(incomeCode){where.push("t.category_id=?");args.push(incomeCode);}else{where.push("(CASE WHEN cg.name IS NOT NULL AND cg.name<>c.name THEN cg.name || ' → ' || c.name ELSE c.name END)=?");args.push(options.category);}}
@@ -1162,9 +1171,8 @@ async function locateTransaction(id,options={}){
  const col={date:"t.txn_date",amount:"t.amount_milliunits",payee:"COALESCE(pg.name,p.name,'') COLLATE NOCASE"}[field]||"t.txn_date";
  const joined=field==="payee"?" LEFT JOIN payees p ON p.entity_id=t.payee_id LEFT JOIN mfp_payee_group_members pm ON pm.payee_id=CAST(t.payee_id AS TEXT) LEFT JOIN mfp_payee_groups pg ON pg.id=pm.group_id":"";
  const current=q("SELECT "+col+" AS v FROM transactions t"+joined+" WHERE t.entity_id=?",[id])[0].v;
- const month=options.month&&options.month!=="all"?options.month:null;
- const args=[row.account_id,...(month?[month]:[]),current,current,id];
- const before="SELECT COUNT(*) AS n FROM transactions t"+joined+" WHERE t.account_id=? AND COALESCE(t.deleted,0)=0"+(month?" AND substr(t.txn_date,1,7)=?":"")+" AND ("+col+(asc?" < ? OR (":" > ? OR (")+col+" = ? AND t.entity_id < ?))";
+ const where=["t.account_id=?","COALESCE(t.deleted,0)=0"],args=[row.account_id];appendTransactionPeriod(where,args,options.month);args.push(current,current,id);
+ const before="SELECT COUNT(*) AS n FROM transactions t"+joined+" WHERE "+where.join(" AND ")+" AND ("+col+(asc?" < ? OR (":" > ? OR (")+col+" = ? AND t.entity_id < ?))";
  row.index=q(before,args)[0].n;
  return row;
  }finally{db.close();}
