@@ -334,3 +334,34 @@ dialog.mfp-import-dialog{overscroll-behavior:contain;touch-action:pan-y}
 /* Settings controls honor hidden even when the shared button class sets display. */
 #mfp-database-storage .mfp-settings-action[hidden],#local-database-setup .mfp-settings-action[hidden]{display:none!important}
 #mfp-database-storage .mfp-settings-action,#local-database-setup .mfp-settings-action{box-sizing:border-box;font-weight:600}
+
+/* v564: prioritize readable signed amounts in both transaction editors. */
+.transaction-form .amount-input-tools{gap:3px}
+.transaction-form .amount-input-tools>.amount-calculator-button{
+ flex:0 0 23px;width:23px;min-width:23px;min-height:34px;
+ border:0;background:transparent;box-shadow:none;border-radius:0;padding:0;
+ font-size:23px;line-height:1;color:#173a59
+}
+.transaction-form .editor-split-line{
+ grid-template-columns:minmax(0,1fr) minmax(138px,0.9fr) 24px;
+ gap:4px;align-items:center
+}
+.transaction-form .editor-split-line>button[aria-label="Remove split"]{
+ border:0;background:transparent;box-shadow:none;border-radius:0;padding:0;
+ width:24px;min-width:24px;min-height:34px;font-size:26px;font-weight:800;
+ line-height:1;cursor:pointer;color:inherit
+}
+.transaction-form .split-amount-wrap input[aria-label="Split amount"]{
+ padding-left:5px;padding-right:19px!important;text-align:right;
+ font-variant-numeric:tabular-nums;appearance:textfield;-moz-appearance:textfield
+}
+.transaction-form .split-amount-wrap input::-webkit-inner-spin-button,
+.transaction-form .split-amount-wrap input::-webkit-outer-spin-button{
+ -webkit-appearance:none;margin:0
+}
+.transaction-form .split-amount-wrap button.clear-input-button{
+ right:1px;min-width:17px;min-height:28px;font-size:19px;font-weight:700
+}
+@media(max-width:350px){
+ .transaction-form .editor-split-line{grid-template-columns:minmax(0,1fr) minmax(124px,0.9fr) 22px;gap:3px}
+}
