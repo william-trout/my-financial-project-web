@@ -37,4 +37,10 @@ function retirementActuals(accounts,transfers,categoryLines){
  const dollars=o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,typeof v==="number"?v/100:v]));
  return {...dollars(totals),traditionalContribution:(totals.traditionalIraContribution+totals.traditional401kContribution)/100,rothContribution:(totals.rothIraContribution+totals.roth401kContribution)/100,traditionalDistribution:(totals.traditionalCash+totals.traditionalWithholding)/100,byAccount:Object.values(byAccount).map(dollars),receiptIds:[...receipts],receiptPostings,contributionPostings};
 }
-export {actualIncomePeriod,aggregateActualIncome,retirementActuals};
+// Legacy net receipts and gross split postings share one cash/tax reconciliation.
+function actualSocialSecurity(recorded,grossOverride,explicitPremiums=0){
+ const cents=n=>Math.round(Number(n??0)*100),posted=cents(recorded),deductions=cents(explicitPremiums),gross=grossOverride==null?posted:cents(grossOverride),net=posted-deductions;
+ if(![posted,deductions,gross,net].every(Number.isFinite)||gross<net||net<0||deductions<0)throw Error("Review recorded Social Security, Medicare Withholding, and gross Social Security override for the selected year.");
+ return {gross:gross/100,net:net/100,medicare:(gross-net)/100,recorded:posted/100,explicitPremiums:deductions/100,grossOverride:grossOverride!=null};
+}
+export {actualIncomePeriod,aggregateActualIncome,retirementActuals,actualSocialSecurity};
