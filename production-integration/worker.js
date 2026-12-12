@@ -1,6 +1,6 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261210-486";
 import {prepareInputs,monthAt} from "./mfp-plan-engine.js?v=20261211-551";
-import {actualIncomePeriod,aggregateActualIncome} from "./mfp-actual-income.js?v=20261211-534";
+import {actualIncomePeriod,aggregateActualIncome,retirementActuals} from "./mfp-actual-income.js?v=20261212-554";
 import {createDispatcher} from "./service-contract.js?v=20261211-534";
 import "./empower-preview-core.js?v=20261209-414";
 import "./schedule-core.js?v=20261209-447";
@@ -451,6 +451,13 @@ function deleteAssetsScenario(id,baseline,currentPlanId=null){
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete assets and liabilities scenario",null,null,true,{kind:"catalog",baseline});
 }
+function readRetirementActuals(period){
+ const accounts=nr("SELECT CAST(a.entity_id AS TEXT) id,a.name,a.account_type,a.planning_class,a.on_budget,COALESCE(r.owner,'Self') owner,COALESCE(r.retirement_type,'Unspecified') type FROM accounts a LEFT JOIN mfp_planning_retirement_accounts r ON r.account_id=CAST(a.entity_id AS TEXT) WHERE COALESCE(a.deleted,0)=0").map(a=>({...a,cls:a.planning_class??defaultAccountClass(a.account_type),onBudget:!!a.on_budget}));
+ const args=[period.year+"-01-01",period.through],date="t.txn_date>=? AND t.txn_date<=? AND COALESCE(t.deleted,0)=0";
+ const transfers=nr("SELECT CAST(t.account_id AS TEXT) sourceId,CAST(t.target_account_id AS TEXT) targetId,CAST(t.transfer_transaction_id AS TEXT) receiptId,-CAST(ROUND(t.amount_milliunits*100) AS INTEGER) cents FROM transactions t JOIN transactions dest ON dest.entity_id=t.transfer_transaction_id AND COALESCE(dest.deleted,0)=0 WHERE "+date+" AND t.amount_milliunits<0 UNION ALL SELECT CAST(t.account_id AS TEXT),CAST(x.target_account_id AS TEXT),CAST(x.counterpart_id AS TEXT),-CAST(ROUND(s.amount_milliunits*100) AS INTEGER) FROM transactions t JOIN transaction_splits s ON s.parent_transaction_id=t.entity_id JOIN mfp_split_transfers x ON x.split_id=s.entity_id JOIN transactions dest ON dest.entity_id=x.counterpart_id AND COALESCE(dest.deleted,0)=0 WHERE "+date+" AND s.amount_milliunits<0",[...args,...args]);
+ const categoryLines=nr("WITH lines AS (SELECT t.account_id,t.category_id,CAST(ROUND(t.amount_milliunits*100) AS INTEGER) cents FROM transactions t WHERE "+date+" AND NOT EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers x WHERE x.counterpart_id=t.entity_id) UNION ALL SELECT t.account_id,s.category_id,CAST(ROUND(s.amount_milliunits*100) AS INTEGER) FROM transactions t JOIN transaction_splits s ON s.parent_transaction_id=t.entity_id WHERE "+date+" AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers x WHERE x.split_id=s.entity_id)) SELECT CAST(l.account_id AS TEXT) accountId,COALESCE(NULLIF(c.planning_class,''),NULLIF(g.planning_class,''),'Living') classification,l.cents FROM lines l JOIN categories c ON c.entity_id=l.category_id LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(NULLIF(c.planning_class,''),NULLIF(g.planning_class,''),'Living') IN ('Income Taxes','Donations')",[...args,...args]);
+ return retirementActuals(accounts,transfers,categoryLines);
+}
 function readActualIncome(data,period){
  if(!period)return null;
  const codes=["Category/__ImmediateIncome__","Category/__DeferredIncome__"];
@@ -458,7 +465,9 @@ function readActualIncome(data,period){
  const categoryIds=[...codes,...categories.filter(c=>ACTUAL_INCOME_TYPES.includes(c.class)&&c.class!=="Ignore").map(c=>c.id)];
  const accountIds=nr("SELECT CAST(entity_id AS TEXT) id FROM accounts WHERE COALESCE(deleted,0)=0").map(a=>a.id);
  const rows=loadReportPostings({from:period.year+"-01-01",to:period.through,categoryIds,accountIds});
- return {...period,...aggregateActualIncome(rows,period,ACTUAL_INCOME_TYPES,data.general.actualIncomeGroups?.[period.year]??{}),taxOverrides:data.general.actualTaxOverrides?.[period.year]??{}};
+ const retirement=readRetirementActuals(period),receipts=new Set(retirement.receiptIds),income=aggregateActualIncome(rows.filter(r=>!(r.cents>0&&receipts.has(String(r.id)))),period,ACTUAL_INCOME_TYPES,data.general.actualIncomeGroups?.[period.year]??{});
+ const c=income.classifiedIncome;c["Traditional Distribution"]=(c["Traditional Distribution"]??0)+retirement.traditionalDistribution;c["Roth Conversion"]=(c["Roth Conversion"]??0)+retirement.rothConversion;
+ return {...period,...income,retirement,taxOverrides:data.general.actualTaxOverrides?.[period.year]??{}};
 }
 async function loadPlanningPreparation(planId,asOf,options={}){
  const initial=revision,data=loadPlanning(),plan=data.plans.find(p=>p.id===planId);if(!plan)throw Error("Plan not found.");if(!data.householdReady)throw Error("Complete the Base Household Scenario before running this Plan.");if(!realDate(asOf))throw Error("Invalid plan date.");const actualYear=Number(asOf.slice(0,4)),useCurrentActuals=Number(asOf.slice(5,7))>6,start=useCurrentActuals?`${actualYear+1}-01-01`:asOf,openingCutoff=useCurrentActuals?new Date(Date.parse(asOf)+86400000).toISOString().slice(0,10):start,actualThrough=new Date(Date.parse(openingCutoff)-86400000).toISOString().slice(0,10),actualPeriod=useCurrentActuals?{year:actualYear,through:asOf,completed:false}:null;
@@ -475,6 +484,7 @@ async function loadPlanningPreparation(planId,asOf,options={}){
  const actuals={year:reportYear,through:reportThrough,completed:reportCompleted,accounts:metadata.accounts.map(a=>({id:a.id,name:a.name,opening:reportOpening.get(String(a.id))??0,ending:reportEnding.get(String(a.id))??0})),taxesPaid:0,living:0,medical:0,donations:0};
  const categoryIds=categoryRows.filter(c=>["Income Taxes","Living","Medical","Donations"].includes(c.class)).map(c=>c.id),accountIds=metadata.accounts.filter(a=>a.onBudget).map(a=>String(a.id));
  for(const r of (reportThrough<reportFrom?[]:loadReportPostings({from:reportFrom,to:reportThrough,categoryIds,accountIds}))){const k=byCategory.get(r.categoryId)?.class,v=r.cents/100;if(k==="Income Taxes")actuals.taxesPaid-=v;else if(k==="Living")actuals.living-=v;else if(k==="Medical")actuals.medical-=v;else if(k==="Donations")actuals.donations-=v;}
+ if(income?.retirement){actuals.taxesPaid=income.retirement.taxesPaid;actuals.donations+=income.retirement.qcd;}
  return income?{...actuals,...income}:actuals;
  }
  const currentIncome=readActualIncome(data,actualPeriod),actuals=currentIncome?readActuals(actualYear,actualThrough,false,currentIncome):null;
@@ -482,7 +492,7 @@ async function loadPlanningPreparation(planId,asOf,options={}){
  const c=actuals.classifiedIncome,o=actuals.taxOverrides,n=k=>Number(c[k]??0),gross=o.grossSocialSecurity??n("Social Security"),pools=prepared.opening.pools;
  const I={Year:actualYear,Ssi:gross,Pension:n("Pension"),Interest:n("Interest"),Dividend:n("Dividends"),Other:n("W2 Wages")+n("Other Taxable"),Wages:n("W2 Wages"),OtherTaxable:n("Other Taxable"),SelfEmployment:n("Self-Employment"),NonTaxable:n("Non-Taxable"),CapitalGains:n("Capital Gains"),TraditionalDeposit:0,RothDeposit:0};
  prepared.income.unshift(I);prepared.expenses.unshift({Year:actualYear,Living:actuals.living,Medical:actuals.medical,Donations:actuals.donations,SpendingNeed:actuals.living+actuals.medical});prepared.cashFlows.unshift({year:actualYear,nonTaxableIncome:I.NonTaxable,assetCashIn:0,capitalOutflow:0,loanPayments:0,loanInterest:0,cardPayoff:0,cardPayoffSpendable:0,cardPayoffProtected:0});prepared.asset.rows.unshift({year:actualYear,protectedCash:pools.Protected,otherAssets:pools.OtherAsset,liabilities:-pools.Liability,nonLiquidNetWorth:pools.Protected+pools.OtherAsset+pools.Liability,loanPrincipalPaid:0,events:[]});prepared.start=asOf;
- prepared.warnings.push(actualYear+" uses recorded income and expenses through "+actualThrough+" and current account balances. Only additional tax funding and Roth conversions are projected for this year; remaining unrecorded income, spending and investment growth are not estimated. "+year+" onward uses the selected plan. Confirm current-year RMD satisfaction in Base Household Settings before converting.");
+ prepared.warnings.push(actualYear+" uses recorded income and expenses through "+actualThrough+" and current account balances. Recorded transfers, QCDs and withholding offset optimized current-year actions; remaining unrecorded income, spending and investment growth are not estimated. "+year+" onward uses the selected plan. RMDs use recorded distributions and any explicit satisfaction confirmation.");
  }return {...prepared,asOf,actuals,historicalActuals:null,accountPlanningEnabled:true,assumeRmdMetYear:actuals&&(Object.hasOwn(data.general,"completedActionYear")?data.general.completedActionYear:2026)===actualYear?actualYear:null,projectionReference,baselineDetails,baselineTotals:Object.values(baselines)[0]??{Living:0,Medical:0,Donations:0}};
 }
 function savePlanningPlan(input,baseline){
