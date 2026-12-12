@@ -172,6 +172,7 @@ function savePlanningGeneral(input,baseline){
  // Projection horizon is a run option, not household data. Preserve any legacy preferences until plan-run maintenance is implemented.
  const priorGeneralRow=no("SELECT settings_json FROM mfp_planning_general WHERE id=1");
  if(priorGeneralRow){const priorGeneral=JSON.parse(priorGeneralRow.settings_json);for(const key of ["startDate","endAge","actualIncomeTypes","actualTaxOverrides","actualIncomeGroups","actualIncomePlanOptions"])if(priorGeneral[key]!=null)v[key]=priorGeneral[key];}
+ v.historicalMagi={};for(const [key,value] of Object.entries(input.historicalMagi??(priorGeneralRow?JSON.parse(priorGeneralRow.settings_json).historicalMagi??{}:{}))){const year=Number(key);if(!Number.isInteger(year)||year<1900||year>Number(today.slice(0,4)))throw Error("Invalid historical MAGI year.");if(value==null||value==="")continue;const amount=Number(value);if(!Number.isFinite(amount))throw Error("Invalid historical MAGI.");v.historicalMagi[year]=Math.round(amount*100)/100;}
  v.annualEarnings=earnings("annualEarnings");v.earningsYear=integer("earningsYear",1900,Number(today.slice(0,4)),v.annualEarnings!==null);
  const married=v.maritalStatus==="Married";v.spouseBirthDate=date("spouseBirthDate",married);v.spouseRetired=input.spouseRetired===true;v.spouseRetirementAge=integer("spouseRetirementAge",18,100,married&&!v.spouseRetired);v.spouseAnnualEarnings=earnings("spouseAnnualEarnings");v.spouseEarningsYear=integer("spouseEarningsYear",1900,Number(today.slice(0,4)),v.spouseAnnualEarnings!==null);
  if(!married){v.spouseBirthDate=null;v.spouseRetired=false;v.spouseRetirementAge=null;v.spouseAnnualEarnings=null;v.spouseEarningsYear=null;}
@@ -198,11 +199,12 @@ function savePlanningGeneral(input,baseline){
  },"Save planning general settings",null,null,true,{kind:"catalog",baseline});
 }
 const ACTUAL_INCOME_TYPES=["Social Security","Self-Employment","W2 Wages","Pension","Interest","Dividends","Capital Gains","Other Taxable","Traditional Distribution","Roth Conversion","Non-Taxable","Ignore"];
+function historicalMagiPeriod(asOf,year){if(!realDate(asOf)||!Number.isInteger(year)||year<1900||year>Number(asOf.slice(0,4)))throw Error("Invalid historical MAGI year.");return {year,through:year===Number(asOf.slice(0,4))?asOf:year+"-12-31",completed:true};}
 function saveActualIncomeTypes(input,baseline){
  const data=loadPlanning(),plan=data.plans.find(p=>p.id===input?.planId),general=data.general;
  if(!plan||!general||!realDate(input?.asOf))throw Error("Open a saved Plan first.");
  const completedYear=Object.hasOwn(general,"completedActionYear")?general.completedActionYear:2026;
- const period=actualIncomePeriod(input.asOf,completedYear,plan.useHistoricalActuals);
+ const period=historicalMagiPeriod(input.asOf,input.year);
  if(!period||input.year!==period.year)throw Error("The Plan does not use actuals for that year.");
  const entries=input.entries;if(!Array.isArray(entries)||entries.length>10000)throw Error("Invalid income classifications.");
  const existing=new Map(Object.entries(general.actualIncomeGroups?.[period.year]??{}));
@@ -449,8 +451,8 @@ function readActualIncome(data,period){
  return {...period,...aggregateActualIncome(rows,period,ACTUAL_INCOME_TYPES,data.general.actualIncomeGroups?.[period.year]??{}),taxOverrides:data.general.actualTaxOverrides?.[period.year]??{}};
 }
 async function loadPlanningPreparation(planId,asOf,options={}){
- const initial=revision,data=loadPlanning(),plan=data.plans.find(p=>p.id===planId);if(!plan)throw Error("Plan not found.");if(!data.householdReady)throw Error("Complete the Base Household Scenario before running this Plan.");if(!realDate(asOf))throw Error("Invalid plan date.");const actualYear=Number(asOf.slice(0,4)),completedYear=Object.hasOwn(data.general,"completedActionYear")?data.general.completedActionYear:2026,completed=completedYear===actualYear,start=completed?`${actualYear+1}-01-01`:asOf,openingCutoff=completed?new Date(Date.parse(asOf)+86400000).toISOString().slice(0,10):start,actualThrough=new Date(Date.parse(openingCutoff)-86400000).toISOString().slice(0,10),actualPeriod=actualIncomePeriod(asOf,completedYear,plan.useHistoricalActuals);
- if(options.incomeOnly)return {actual:readActualIncome(data,actualPeriod),_occ:occToken(revision)};
+ const initial=revision,data=loadPlanning(),plan=data.plans.find(p=>p.id===planId);if(!plan)throw Error("Plan not found.");if(!data.householdReady)throw Error("Complete the Base Household Scenario before running this Plan.");if(!realDate(asOf))throw Error("Invalid plan date.");const actualYear=Number(asOf.slice(0,4)),completedYear=Object.hasOwn(data.general,"completedActionYear")?data.general.completedActionYear:2026,completed=completedYear===actualYear,start=completed?`${actualYear+1}-01-01`:asOf,openingCutoff=completed?new Date(Date.parse(asOf)+86400000).toISOString().slice(0,10):start,actualThrough=new Date(Date.parse(openingCutoff)-86400000).toISOString().slice(0,10),actualPeriod=null;
+ if(options.incomeOnly){const actual=readActualIncome(data,historicalMagiPeriod(asOf,options.historicalYear));if(options.calculateMagi){const {calculateHistoricalMagi}=await import("./mfp-retirement-adapter.js?v=20261211-544");return {actual,tax:calculateHistoricalMagi(actual,data.general,planningAssumptionDefaults(),loadPlanningReference()),_occ:occToken(revision)};}return {actual,_occ:occToken(revision)};}
  const selected=new Set(plan.scenarioIds),expenses=data.scenarios.filter(s=>selected.has(s.id)&&s.kind==="expense"&&s.details.source!=="none");if(expenses.length>1)throw Error("Select only one imported expense baseline.");
  const metadata=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog(),categoryRows=nr("SELECT CAST(c.entity_id AS TEXT) id,c.name name,g.name groupName,COALESCE(NULLIF(c.planning_class,\'\'),NULLIF(g.planning_class,\'\'),\'Living\') class FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(c.deleted,0)=0"),classes=new Map(categoryRows.map(c=>[c.id,c.class])),baselines={},baselineDetails=[];
  for(const s of expenses){const d=s.details,b={Living:0,Medical:0,Donations:0},totals=new Map(),add=(id,value)=>{id=String(id);const k=classes.get(id);if(Object.hasOwn(b,k))b[k]+=value;if(value!==0)totals.set(id,(totals.get(id)||0)+value);};
