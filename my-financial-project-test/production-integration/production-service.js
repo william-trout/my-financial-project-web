@@ -6,7 +6,7 @@ import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261210-486";
 import {backupSettings} from "./backup-settings.js?v=20261210-487test";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261211-539test&slot=checkout",import.meta.url).href);
+const client=new DatabaseClient(new URL("./worker.js?v=20261211-543test&slot=checkout",import.meta.url).href);
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,visibleGuards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionBusy=false,loadMessage="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
@@ -327,7 +327,7 @@ export const api=Object.freeze({
  ...Object.fromEntries(["deleteSelectedTransactions","changeSelectedTransactionCategory","moveSelectedTransactions","setSelectedTransactionStatus"].map(n=>[n,(...args)=>write(n,args)])),
  commitEmpowerImport:(raw,selection,baseline,draftId,onCommitted)=>write("commitEmpowerImport",[raw,selection,baseline,draftId],{onCommitted}),
  saveImportConfiguration:(config,baseline)=>write("saveImportConfiguration",[config,baseline],{refresh:false}),
- saveAccount:(account,values,baseline)=>write("maintainAccount",[account?.id??null,values,baseline]),
+ saveAccount:(account,values,baseline,options={})=>write("maintainAccount",[account?.id??null,values,baseline],{refresh:options.refresh!==false}),
  saveAccountOrder:async ids=>{await initializeStorage();if(!active)throw Error("Open a budget in Settings.");const result=await exclusive(async()=>rpc("saveAccountOrder",ids,await rpc("captureConcurrency")));notifyHistory();return result;},
  saveBudgetAssignment:(month,id,amount,months,baseline,previous,previousHandling)=>write("saveBudgetAssignment",[month,id,amount,months,baseline,previous,previousHandling],{refresh:false}),
  saveBudgetOrder:(groups,categories,baseline)=>write("saveBudgetOrder",[groups,categories,baseline],{refresh:false}),

@@ -1,5 +1,5 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261210-486";
-import {prepareInputs,monthAt} from "./mfp-plan-engine.js?v=20261211-539";
+import {prepareInputs,monthAt} from "./mfp-plan-engine.js?v=20261211-543";
 import {actualIncomePeriod,aggregateActualIncome} from "./mfp-actual-income.js?v=20261211-534";
 import {createDispatcher} from "./service-contract.js?v=20261211-534";
 import "./empower-preview-core.js?v=20261209-414";
@@ -211,7 +211,7 @@ function saveActualIncomeTypes(input,baseline){
  const overrides={};for(const k of ["grossSocialSecurity","taxableTraditional","taxableConversion"]){const n=input.overrides?.[k];if(n!=null&&(!Number.isFinite(n)||n<0))throw Error("Enter a nonnegative actual amount.");overrides[k]=n??null;}general.actualTaxOverrides={...general.actualTaxOverrides,[period.year]:overrides};
  return commitWorkingCopy(()=>nx("UPDATE mfp_planning_general SET settings_json=? WHERE id=1",[JSON.stringify(general)]),"Classify "+period.year+" actual income",null,null,true,{kind:"catalog",baseline});
 }
-const PLANNING_INCOME_TYPES=["W2 Wages","Self-Employment","Pension","Interest","Dividends","Capital Gains","Other Taxable","Non-Taxable"];
+const PLANNING_INCOME_TYPES=["Social Security","W2 Wages","Self-Employment","Pension","Interest","Dividends","Capital Gains","Other Taxable","Non-Taxable"];
 function saveIncomeScenario(input,baseline){
  const name=String(input?.name??"").trim(),base=!!input?.base,id=input?.id?String(input.id):crypto.randomUUID();
  if(!name||name.length>120)throw Error("Enter a scenario name (1–120 characters).");

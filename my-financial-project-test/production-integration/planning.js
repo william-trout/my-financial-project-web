@@ -168,7 +168,7 @@
   }root.append(menu);
  }
  const pencil='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20H4v-8M15 5l4 4M8 16l1-4L19 2l4 4-10 10-5 1z"/></svg>';
- const incomeTypes=["W2 Wages","Self-Employment","Pension","Interest","Dividends","Capital Gains","Other Taxable","Non-Taxable"];
+ const incomeTypes=["Social Security","W2 Wages","Self-Employment","Pension","Interest","Dividends","Capital Gains","Other Taxable","Non-Taxable"];
  const trash='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>';
  const plus='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
  function iconButton(label,svg,fn,cls){const b=button("",fn);b.className=cls;b.innerHTML=svg;b.title=label;b.setAttribute("aria-label",label);return b;}
@@ -229,7 +229,7 @@
   const title=el("h3",base?baseName:(s?"Edit ":"New ")+label+" Scenario");title.style.cssText="margin:0;color:#173a59";form.append(title);
   const nameLabel=el("label","Scenario Name"),name=el("input");name.type="text";name.required=true;name.maxLength=120;name.value=base?baseName:s?.name||"";name.readOnly=base;nameLabel.style.cssText="display:grid;grid-template-columns:minmax(0,1fr);min-width:0;width:100%;max-width:100%;box-sizing:border-box";compactControl(name,"100%");name.style.maxWidth="min(100%, 260px)";name.style.minWidth="0";nameLabel.append(name);form.append(nameLabel);
   let baselineValues=expenseBaseline(s?.details),baselineControls={};
-  if(!expense){const ss=el("p","Social Security is taken from Base Household.");ss.style.cssText="margin:0;color:#526575;font-size:.9rem";form.append(ss);}
+  if(!expense){const ss=el("p","Social Security uses household benefits unless explicit Social Security income is entered in an included scenario. Enter gross benefits for the entire household; explicit entries replace household benefits.");ss.style.cssText="margin:0;color:#526575;font-size:.9rem";form.append(ss);}
   else{
    const group=el("fieldset");group.style.cssText="display:grid;gap:8px;border:1px solid #b9cbd8;border-radius:8px;padding:10px;min-width:0;margin:0";group.append(el("legend","Recurring Expense Baseline"));form.append(group);
    const choices=el("div");choices.style.cssText="display:grid;gap:8px";group.append(choices);
@@ -242,7 +242,7 @@
    }renderBaseline();
   }
   let serial=0,active=false,saving=false,grid=null;const rows=(s?.details?.rows||[]).map(r=>({...r,id:String(++serial)}));
-  const rowBar=el("div");rowBar.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0";const add=addButton("Add "+label,()=>editRow(null));const expenseHeading=el("strong",expense?(baselineValues.source==="none"?"Expenses":"Additional Expenses"):"Other Income Sources");rowBar.append(expenseHeading,add);form.append(rowBar);
+  const rowBar=el("div");rowBar.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0";const add=addButton("Add "+label,()=>editRow(null));const expenseHeading=el("strong",expense?(baselineValues.source==="none"?"Expenses":"Additional Expenses"):"Income Sources");rowBar.append(expenseHeading,add);form.append(rowBar);
   const host=el("div");host.style.minWidth="0";form.append(host);
   const columns=[{field:"description",headerName:"Description",flex:1,minWidth:140},{field:typeKey,headerName:label+" Type",width:135,valueFormatter:p=>p.value||"Unclassified"},{field:"amount",headerName:expense?"Amount":"Gross Amount",width:115,valueFormatter:p=>Number(p.value).toLocaleString("en-US",{style:"currency",currency:"USD"}),cellStyle:{textAlign:"right"}},{field:"frequency",headerName:"Frequency",width:100},{field:"startDate",headerName:"Start Date",width:110},{field:"endDate",headerName:"End Date",width:110}];
   function editRow(row){
@@ -583,7 +583,7 @@
   const form=el("form",null,"transaction-form");form.style.cssText="display:grid;gap:6px;min-width:0;width:100%;padding:4px;box-sizing:border-box";root.append(form);
   const label=el("label","Plan Name"),name=el("input");name.required=true;name.maxLength=120;name.value=prior?.name??plan?.name??"";name.readOnly=!!base;compactControl(name,"18em");label.append(name);form.append(label);
   const asOf=today(),calendarYear=Number(asOf.slice(0,4)),completedYear=Object.hasOwn(data.general,"completedActionYear")?data.general.completedActionYear:2026,actualYear=completedYear===calendarYear?calendarYear:calendarYear-1;
-  const useActuals=el("input");useActuals.type="checkbox";useActuals.checked=prior?.useHistoricalActuals??(plan?.useHistoricalActuals!==false);const actualLabel=el("label");actualLabel.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap";actualLabel.append(useActuals,el("span","Use "+actualYear+" Actuals in TroutFin"));form.append(actualLabel);
+  const useActuals=el("input");useActuals.type="checkbox";useActuals.checked=prior?.useHistoricalActuals??(plan?.useHistoricalActuals!==false);const actualLabel=el("label");actualLabel.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap";actualLabel.append(useActuals,el("span","Use "+actualYear+" Actuals"));form.append(actualLabel);
   const income=button("Classify "+actualYear+" Income",()=>classifyPastIncome(plan,data,occ=>{data._occ=occ;}));income.style.cssText="justify-self:start;margin:0";const updateActuals=()=>{income.hidden=!useActuals.checked;income.disabled=!data.householdReady||!plan||plan.useHistoricalActuals===false||saving;income.title=income.disabled?"Save the Plan with actuals enabled first.":"";};useActuals.addEventListener("change",updateActuals);form.append(income);updateActuals();
   const toolbar=el("div");toolbar.style.cssText="display:flex;justify-content:flex-end";const addControl=addButton("Add Scenario",chooseType);toolbar.append(addControl);form.append(toolbar);
   const grid=el("div",null,"ag-theme-quartz financial-grid");grid.classList.add("mfp-plan-scenario-grid");grid.style.cssText="width:100%;min-width:0;max-width:100%;height:85px;margin:0;overscroll-behavior:contain;--ag-row-height:30px";form.append(grid);
