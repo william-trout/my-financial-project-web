@@ -33,7 +33,7 @@ async function permission(handle){return await handle.queryPermission({mode:"rea
 const permissionRequired=()=>Object.assign(Error("External file access required — use Check In Now. Your OPFS changes are retained."),{code:"MFP_EXTERNAL_PERMISSION"});
 export class LocalCheckout{
  constructor(rpc,log,background){this.rpc=rpc;this.log=log;this.background=background;this.record=null;this.identity={connected:false};this.available=typeof window.showOpenFilePicker==="function";}
- async load(){this.record=await store(null,true);this.identity=await this.rpc("checkoutIdentity");if(this.record?.phase==="switching"){const r=this.record;if(this.identity.connected&&this.identity.id===r.next?.id)await this.save({...r.next,lastCheckedRevision:r.next.upgradePending?null:this.identity.revision,phase:"active"});else if(this.identity.connected&&this.identity.id===r.id)await this.save(r.previous??null);else throw Error("Interrupted budget switch requires recovery; working database retained.");}if(this.record&&!this.identity.connected&&this.record.phase==="releasing"){await store(null);this.record=null;}return this.status();}
+ async load(){this.record=await store(null,true);this.identity=await this.rpc("checkoutIdentity");if(this.record?.phase==="switching"){const r=this.record;if(this.identity.connected&&this.identity.id===r.next?.id)await this.save({...r.next,lastCheckedRevision:r.next.upgradePending?null:this.identity.revision,phase:"active"});else if(this.identity.connected&&this.identity.id===r.id)await this.save(r.previous??null);else throw Error("Interrupted budget switch requires recovery; working database retained.");}if(this.record&&!this.identity.connected&&this.record.phase==="releasing"){await store(null);this.record=null;}if(this.record&&this.identity.connected&&this.record.id===this.identity.id&&this.identity.schema===10&&this.record.schema!==10){await this.save({...this.record,schema:10,upgradePending:true,lastCheckedRevision:null});}return this.status();}
  status(currentRevision){
   const r=this.record,i=this.identity,valid=!!(i.connected&&r&&r.id===i.id);
   return {available:this.available||!!window.MFPOneDrive,restoreHold:!!r?.restoreHold,upgradePending:!!r?.upgradePending,source:isCloud(r?.handle)?"OneDrive":"Local File",connected:i.connected,bound:valid,name:r?.name??"",pending:!!r?.pending,recovery:!!r?.recovery,recoveryName:r?.recovery?.name??"",simulation:!!r?.simulation,conflict:!!r?.conflict,phase:r?.phase??"",hasJournal:!!r,clean:valid&&!r.upgradePending&&!r.pending&&!r.simulation&&!r.conflict&&r.lastCheckedRevision!=null&&r.lastCheckedRevision===(currentRevision??i.revision)};
@@ -49,13 +49,13 @@ export class LocalCheckout{
   await this.rpc("validateCheckoutFile",source.bytes);
   this.log("Validated budget schema and database marker.");
   if(!confirmed&&!window.confirm("Open this budget?\n\n"+handle.name+"\n\nEdits are saved to the local working database. Check In Now updates this selected file; automatic check-in runs only when permission is already available. Keep a backup of your original database."))return null;
-  const record={id,name:handle.name,handle,etag:source.etag??null,baseline:source.fingerprint,lastCheckedRevision:null,upgradePending:new DataView(source.bytes.buffer,source.bytes.byteOffset,source.bytes.byteLength).getUint32(60)!==9,pending:null,phase:"checking-out"};
+  const record={id,name:handle.name,handle,etag:source.etag??null,baseline:source.fingerprint,lastCheckedRevision:null,schema:10,upgradePending:new DataView(source.bytes.buffer,source.bytes.byteOffset,source.bytes.byteLength).getUint32(60)!==10,pending:null,phase:"checking-out"};
   // Persist before importing. If interrupted, never silently attach a different file.
   await this.save(record);this.log("Checkout source SHA-256 "+source.fingerprint.hash.slice(0,16)+"… · "+source.fingerprint.size+" bytes");
   try{
    const result=await this.rpc("checkoutImport",source.bytes,id);
    this.identity=await this.rpc("checkoutIdentity");if(this.identity.id!==id)throw Error("Checkout identity verification failed.");
-   await this.save({...record,phase:"active",lastCheckedRevision:new DataView(source.bytes.buffer,source.bytes.byteOffset,source.bytes.byteLength).getUint32(60)===9?this.identity.revision:null});return result;
+   await this.save({...record,phase:"active",lastCheckedRevision:new DataView(source.bytes.buffer,source.bytes.byteOffset,source.bytes.byteLength).getUint32(60)===10?this.identity.revision:null});return result;
   }catch(e){
    // Keep the journal and any installed copy, even if recovery is necessary.
    try{this.identity=await this.rpc("checkoutIdentity");}catch{}
@@ -123,7 +123,7 @@ export class LocalCheckout{
   if(!this.identity.connected)throw Error("The working database is not open. Reopen the application before switching.");
   const oldId=this.identity.id,oldRevision=this.identity.revision;
   // A stale or absent external-file journal cannot authorize a write. It also must not prevent a confirmed, rollback-protected load.
-  const id=crypto.randomUUID(),next={id,name:handle.name,handle,etag:source.etag??null,baseline:source.fingerprint,lastCheckedRevision:null,upgradePending:new DataView(source.bytes.buffer,source.bytes.byteOffset,source.bytes.byteLength).getUint32(60)!==9,pending:null,phase:"active"};
+  const id=crypto.randomUUID(),next={id,name:handle.name,handle,etag:source.etag??null,baseline:source.fingerprint,lastCheckedRevision:null,schema:10,upgradePending:new DataView(source.bytes.buffer,source.bytes.byteOffset,source.bytes.byteLength).getUint32(60)!==10,pending:null,phase:"active"};
   await this.save({...previous,id:oldId,phase:"switching",previous,next});
   try{
    const out=await this.rpc("restoreCheckout",source.bytes,oldId,oldRevision,id);
@@ -141,7 +141,7 @@ export class LocalCheckout{
   const r=this.record;this.identity=await this.rpc("checkoutIdentity");
   if(!r||!this.identity.connected||r.id!==this.identity.id)throw Error("Checkout identity mismatch. Export working copy for separate recovery.");
   const result=await this.rpc("checkoutExport",r.id,this.identity.revision);
-  const fingerprintValue=await fingerprint(result.bytes),name="MFP-TEST-OPFS-schema9-recovered-"+crypto.randomUUID().slice(0,8)+".sqlite";
+  const fingerprintValue=await fingerprint(result.bytes),name="MFP-TEST-OPFS-schema10-recovered-"+crypto.randomUUID().slice(0,8)+".sqlite";
   await this.save({...r,recovery:{fingerprint:fingerprintValue,revision:result.revision,name}});
   this.log("Verified recovery export prepared · "+name+" · "+fingerprintValue.size+" bytes");
   return {bytes:result.bytes,name};

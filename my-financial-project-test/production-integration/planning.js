@@ -559,7 +559,7 @@
   document.body.append(overlay);window.openPrototypeModal(overlay,finish);
   let saving=false,changed=new Map(),overrideDirty=false;const dirty=()=>changed.size>0||overrideDirty;
   const submitStatus=el("div");submitStatus.setAttribute("role","alert");submitStatus.style.cssText="color:#a5221c;font-size:.85rem;overflow-wrap:anywhere";actions.before(submitStatus);
-  const types=["Social Security","Self-Employment","W2 Wages","Pension","Interest","Dividends","Capital Gains","Other Taxable","Traditional Distribution","Roth Conversion","Non-Taxable","Ignore"],choices=[["","Unclassified"],...types.map(t=>[t,t==="Ignore"?"Ignore (Not Income)":t])];
+  const types=["Social Security","Self-Employment","W2 Wages","Pension","Interest","Dividends","Capital Gains","Other Taxable","Traditional Distribution","Roth Conversion","Non-Taxable","Ignore"],choices=[["","Unclassified"],...types.map(t=>[t,t==="Ignore"?"Budget Only (Not Income)":t])];
   const requestClose=()=>{if(!saving&&(!dirty()||confirm("Discard unsaved income classifications?")))close();};cancel.onclick=requestClose;
   overlay.addEventListener("keydown",e=>{if(e.defaultPrevented||e.isComposing)return;if(e.key==="Escape"){e.preventDefault();e.stopPropagation();requestClose();}else if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();e.stopPropagation();form.requestSubmit();}});
   try{
@@ -574,7 +574,7 @@
     {field:"amount",headerName:"Amount",width:108,minWidth:85,headerClass:"financial-right-header",cellStyle:{justifyContent:"flex-end"},valueFormatter:p=>assetMoney(p.value)},
     {field:"type",headerName:"Income Type",width:175,minWidth:130,valueGetter:p=>effective(p.data),cellRenderer:p=>{const g=p.data,dd=window.MFPDropdown.create(choices,effective(g),{label:"Income type for "+g.payee,minWidth:125});dd.style.maxWidth="100%";dd.addEventListener("change",()=>{if(dd.value===(g.type||""))changed.delete(g.key);else changed.set(g.key,dd.value);update();});return dd;},suppressKeyboardEvent:p=>["Enter"," ","Escape"].includes(p.event.key)&&!!p.event.target.closest?.("button")}
    ]});
-   if(!groups.length)host.append(el("p","No income transactions for this year."));
+   if(!groups.length)host.append(el("p","No income transactions require payee classification for this year."));
    const tax=el("details"),taxFields={};tax.style.cssText="min-width:0";tax.append(el("summary","Tax Statement Adjustments (Optional)"),el("small","Only override totals when the actual deposits differ from gross or taxable statement amounts."));
    for(const [key,label] of [["grossSocialSecurity","Gross Social Security"],["taxableTraditional","Taxable Traditional Distributions (excluding conversions)"],["taxableConversion","Taxable Roth Conversions"],["deductibleTraditionalIra","Deductible Traditional IRA Contributions"]]){const field=el("label",label),input=el("input");input.type="number";input.min="0";input.step=".01";input.placeholder="Use classified total";input.value=actual.taxOverrides?.[key]??"";compactControl(input,"12em");field.style.cssText="display:grid;gap:2px";field.append(input);dollarControl(input,label);tax.append(field);taxFields[key]=input;input.addEventListener("input",()=>{overrideDirty=true;update();});}
    host.append(tax);update();
