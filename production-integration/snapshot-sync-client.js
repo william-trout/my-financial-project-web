@@ -3,7 +3,7 @@ export class SnapshotSyncClient{
  constructor(log){this.log=log;this.worker=null;this.pending=new Map();this.id=0;}
  open(){
   if(this.worker)return;
-  const worker=new Worker(new URL("./snapshot-sync-worker.js?v=20261210-486",import.meta.url),{type:"module"});this.worker=worker;
+  const worker=new Worker(new URL("./snapshot-sync-worker.js?v=20261212-560",import.meta.url),{type:"module"});this.worker=worker;
   worker.onmessage=e=>{if(this.worker!==worker)return;const m=e.data;if(m.type==="progress"){this.log(m.message);return;}const p=this.pending.get(m.id);if(!p)return;this.pending.delete(m.id);clearTimeout(p.timer);if(m.ok)p.resolve(m.value);else p.reject(Object.assign(Error(m.error),{code:m.code,name:m.name||"Error"}));};
   worker.onerror=e=>{e.preventDefault();if(this.worker===worker)this.close(e.message||"Synchronization worker failed.");};
   worker.onmessageerror=()=>{if(this.worker===worker)this.close("Invalid synchronization worker response.");};

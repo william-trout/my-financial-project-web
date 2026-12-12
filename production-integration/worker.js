@@ -1,4 +1,4 @@
-import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261210-486";
+import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261212-560";
 import {prepareInputs,monthAt} from "./mfp-plan-engine.js?v=20261212-555";
 import {actualIncomePeriod,aggregateActualIncome,retirementActuals} from "./mfp-actual-income.js?v=20261212-555";
 import {createDispatcher} from "./service-contract.js?v=20261211-534";
@@ -7,7 +7,7 @@ import "./schedule-core.js?v=20261209-447";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
-const PATH=SLOT==="onedrive"?"/onedrive-checkout-budget.sqlite":CHECKOUT_MODE?"/integration-budget.sqlite":"/migration-budget.sqlite",SCHEMA=9,LOCK="mfp-opfs-production-integration-v1";
+const PATH=SLOT==="onedrive"?"/onedrive-checkout-budget.sqlite":CHECKOUT_MODE?"/integration-budget.sqlite":"/migration-budget.sqlite",SCHEMA=10,LOCK="mfp-opfs-production-integration-v1";
 let sqlite,pool,native,adapter,revision=null,lockRelease;
 const readerImages=new WeakMap();
 const context=()=>null;
@@ -56,7 +56,7 @@ function markLink(expr){return "INSERT OR IGNORE INTO mfp_s6_dirty_month SELECT 
 function balanceDelta(side,sign){return "UPDATE mfp_s6_account_balance SET balance=balance"+sign+"CASE WHEN COALESCE("+side+".deleted,0)=0 THEN COALESCE("+side+".amount_milliunits,0) ELSE 0 END WHERE account_id="+side+".account_id;";}
 function installSchema6(){
  const version=no("PRAGMA user_version").user_version;
- if(version===6||version===7||version===8||version===9){for(const t of ["mfp_s6_dirty_month","mfp_s6_account_balance","mfp_s6_history","mfp_s6_settings"])if(!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Incomplete schema 6: "+t);return;}
+ if(version===6||version===7||version===8||version===9||version===10){for(const t of ["mfp_s6_dirty_month","mfp_s6_account_balance","mfp_s6_history","mfp_s6_settings"])if(!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Incomplete schema 6: "+t);return;}
  if(version!==5)throw Error("Only schema 5 can be upgraded to schema 6.");
  progress("Upgrade isolated budget copy to schema 6");
  tx(()=>{
@@ -83,7 +83,7 @@ function installSchema6(){
 }
 function installSchema7(){
  const version=no("PRAGMA user_version").user_version;
- if(version===7||version===8||version===9){for(const table of ["mfp_payee_groups","mfp_payee_group_members"])if(!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[table]))throw Error("Incomplete schema 7: "+table);return;}
+ if(version===7||version===8||version===9||version===10){for(const table of ["mfp_payee_groups","mfp_payee_group_members"])if(!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[table]))throw Error("Incomplete schema 7: "+table);return;}
  if(version!==6)throw Error("Schema 6 required for payee upgrade.");
  progress("Upgrade budget to schema 7 — payee grouping tables only");
  tx(()=>{
@@ -92,7 +92,7 @@ function installSchema7(){
   nx("PRAGMA user_version=7");
  });
 }
-function installSchema8(){const version=no("PRAGMA user_version").user_version;if(version===8||version===9){for(const t of ["scheduled_transactions","mfp_scheduled_occurrences"])if(!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Incomplete schema 8: "+t);return;}if(version!==7)throw Error("Schema 7 required for scheduled transactions.");progress("Upgrade budget to schema 8 — scheduled transactions only");tx(()=>{nx("CREATE TABLE scheduled_transactions(entity_id TEXT PRIMARY KEY NOT NULL,account_id TEXT NOT NULL,payee_id TEXT,category_id TEXT,target_account_id TEXT,amount_milliunits REAL NOT NULL,txn_date TEXT NOT NULL,regular_date TEXT NOT NULL,frequency TEXT NOT NULL,twice_a_month_start_day INTEGER NOT NULL DEFAULT 1,second_day INTEGER NOT NULL DEFAULT 15,anchor_day INTEGER NOT NULL,interval_count INTEGER NOT NULL DEFAULT 1,interval_unit TEXT NOT NULL DEFAULT 'months',end_date TEXT,remaining INTEGER,reminder_days INTEGER NOT NULL DEFAULT 7,estimate INTEGER NOT NULL DEFAULT 0,include_forecast INTEGER NOT NULL DEFAULT 1,match_enabled INTEGER NOT NULL DEFAULT 1,paused INTEGER NOT NULL DEFAULT 0,deleted INTEGER NOT NULL DEFAULT 0,memo TEXT,payload_json TEXT NOT NULL); CREATE INDEX mfp_schedule_due ON scheduled_transactions(deleted,paused,txn_date); CREATE TABLE mfp_scheduled_occurrences(entity_id TEXT PRIMARY KEY NOT NULL,schedule_id TEXT NOT NULL,due_date TEXT NOT NULL,action TEXT NOT NULL CHECK(action IN ('fulfilled','skipped')),transaction_id TEXT UNIQUE,recorded_at TEXT NOT NULL); CREATE INDEX mfp_occurrence_schedule ON mfp_scheduled_occurrences(schedule_id);");nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[crypto.randomUUID()]);nx("PRAGMA user_version=8");});}
+function installSchema8(){const version=no("PRAGMA user_version").user_version;if(version===8||version===9||version===10){for(const t of ["scheduled_transactions","mfp_scheduled_occurrences"])if(!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?",[t]))throw Error("Incomplete schema 8: "+t);return;}if(version!==7)throw Error("Schema 7 required for scheduled transactions.");progress("Upgrade budget to schema 8 — scheduled transactions only");tx(()=>{nx("CREATE TABLE scheduled_transactions(entity_id TEXT PRIMARY KEY NOT NULL,account_id TEXT NOT NULL,payee_id TEXT,category_id TEXT,target_account_id TEXT,amount_milliunits REAL NOT NULL,txn_date TEXT NOT NULL,regular_date TEXT NOT NULL,frequency TEXT NOT NULL,twice_a_month_start_day INTEGER NOT NULL DEFAULT 1,second_day INTEGER NOT NULL DEFAULT 15,anchor_day INTEGER NOT NULL,interval_count INTEGER NOT NULL DEFAULT 1,interval_unit TEXT NOT NULL DEFAULT 'months',end_date TEXT,remaining INTEGER,reminder_days INTEGER NOT NULL DEFAULT 7,estimate INTEGER NOT NULL DEFAULT 0,include_forecast INTEGER NOT NULL DEFAULT 1,match_enabled INTEGER NOT NULL DEFAULT 1,paused INTEGER NOT NULL DEFAULT 0,deleted INTEGER NOT NULL DEFAULT 0,memo TEXT,payload_json TEXT NOT NULL); CREATE INDEX mfp_schedule_due ON scheduled_transactions(deleted,paused,txn_date); CREATE TABLE mfp_scheduled_occurrences(entity_id TEXT PRIMARY KEY NOT NULL,schedule_id TEXT NOT NULL,due_date TEXT NOT NULL,action TEXT NOT NULL CHECK(action IN ('fulfilled','skipped')),transaction_id TEXT UNIQUE,recorded_at TEXT NOT NULL); CREATE INDEX mfp_occurrence_schedule ON mfp_scheduled_occurrences(schedule_id);");nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[crypto.randomUUID()]);nx("PRAGMA user_version=8");});}
 
 const ACCOUNT_CLASSES=["Taxable","Traditional","Roth","Other Asset","Liability","Excluded"];
 const CATEGORY_CLASSES=["Living","Medical","Donations","Income Taxes","Employer Matching Contribution","W2 Wages","Self-Employment","Social Security","Pension","Interest","Dividends","Capital Gains","Other Taxable","Non-Taxable","Excluded"];
@@ -100,7 +100,7 @@ function checkedClass(value,allowed){if(value==null||value==="")return null;if(!
 function defaultAccountClass(type){const k=String(type??"").toLowerCase().replace(/[\s_\-/&]+/g,"");if(["checking","savings","cash","paypal","merchantaccount","bank","bankaccount","cashbanking","moneymarket","moneymarketaccount"].includes(k))return "Taxable";if(["credit","creditcard","lineofcredit","revolvingcredit","heloc","mortgage","otherliability","liability","loan","installmentloan"].includes(k))return "Liability";if(["otherasset","asset"].includes(k))return "Other Asset";return null;}
 function installSchema9(){
  const v=no("PRAGMA user_version").user_version;
- if(v===9){if(no("SELECT value FROM mfp_s6_settings WHERE key='planning-schema-revision'")?.value!=="1")throw Error("Outdated DS9 development database. Start with a fresh DS8 test copy.");const missingLoan=!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_planning_loan_terms'"),missingRepay=!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_planning_debt_repayment'");const missingRetirement=!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_planning_retirement_accounts'");if(missingLoan||missingRepay||missingRetirement)tx(()=>{if(missingRetirement)nx("CREATE TABLE mfp_planning_retirement_accounts(account_id TEXT PRIMARY KEY,owner TEXT NOT NULL CHECK(owner IN ('Self','Spouse')),retirement_type TEXT NOT NULL CHECK(retirement_type IN ('IRA','Employer Plan','Unspecified')))");if(missingLoan)nx("CREATE TABLE mfp_planning_loan_terms(account_id TEXT PRIMARY KEY,annual_rate REAL NOT NULL,term_months INTEGER NOT NULL)");if(missingRepay)nx("CREATE TABLE mfp_planning_debt_repayment(account_id TEXT PRIMARY KEY,mode TEXT NOT NULL CHECK(mode IN ('monthly','amortized','carry')),payment_account_id TEXT)");nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[crypto.randomUUID()]);});return;}
+ if(v===9||v===10){if(no("SELECT value FROM mfp_s6_settings WHERE key='planning-schema-revision'")?.value!=="1")throw Error("Outdated DS9 development database. Start with a fresh DS8 test copy.");const missingLoan=!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_planning_loan_terms'"),missingRepay=!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_planning_debt_repayment'");const missingRetirement=!no("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_planning_retirement_accounts'");if(missingLoan||missingRepay||missingRetirement)tx(()=>{if(missingRetirement)nx("CREATE TABLE mfp_planning_retirement_accounts(account_id TEXT PRIMARY KEY,owner TEXT NOT NULL CHECK(owner IN ('Self','Spouse')),retirement_type TEXT NOT NULL CHECK(retirement_type IN ('IRA','Employer Plan','Unspecified')))");if(missingLoan)nx("CREATE TABLE mfp_planning_loan_terms(account_id TEXT PRIMARY KEY,annual_rate REAL NOT NULL,term_months INTEGER NOT NULL)");if(missingRepay)nx("CREATE TABLE mfp_planning_debt_repayment(account_id TEXT PRIMARY KEY,mode TEXT NOT NULL CHECK(mode IN ('monthly','amortized','carry')),payment_account_id TEXT)");nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[crypto.randomUUID()]);});return;}
  if(v!==8)throw Error("Schema 8 required for planning upgrade.");
  progress("Upgrade budget to schema 9 — planning tables and classifications");
  tx(()=>{
@@ -114,6 +114,37 @@ function installSchema9(){
   nx("PRAGMA user_version=9");
  });
 }
+function backfillIncomeTypes(general,onlyYear=null){
+ const saved=general?.actualIncomeGroups??{};
+ const assign=(table,sql)=>{for(const row of nr(sql)){
+  const year=Number(String(row.date).slice(0,4));if(onlyYear!==null&&year!==onlyYear)continue;
+  const key=row.groupId!=null?"group:"+row.groupId:"payee:"+(row.payeeId??"");
+  const type=saved[year]?.[key];
+  if(ACTUAL_INCOME_TYPES.includes(type))nx("UPDATE "+table+" SET income_type=? WHERE entity_id=? AND income_type IS NULL",[type,row.id]);
+ }};
+ assign("transactions","SELECT t.entity_id id,t.txn_date date,CAST(t.payee_id AS TEXT) payeeId,m.group_id groupId FROM transactions t LEFT JOIN mfp_payee_group_members m ON m.payee_id=CAST(t.payee_id AS TEXT) WHERE COALESCE(t.deleted,0)=0 AND t.income_type IS NULL AND t.category_id IN ('Category/__ImmediateIncome__','Category/__DeferredIncome__') AND NOT EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id)");
+ assign("transaction_splits","SELECT s.entity_id id,t.txn_date date,CAST(t.payee_id AS TEXT) payeeId,m.group_id groupId FROM transaction_splits s JOIN transactions t ON t.entity_id=s.parent_transaction_id LEFT JOIN mfp_payee_group_members m ON m.payee_id=CAST(t.payee_id AS TEXT) WHERE COALESCE(t.deleted,0)=0 AND s.income_type IS NULL AND s.category_id IN ('Category/__ImmediateIncome__','Category/__DeferredIncome__')");
+}
+function installSchema10(){
+ const v=no("PRAGMA user_version").user_version;
+ if(v===10){for(const table of ["transactions","transaction_splits"])if(!nr("PRAGMA table_info("+table+")").some(c=>c.name==="income_type"))throw Error("Incomplete DS10 income classification schema.");return;}
+ if(v!==9)throw Error("Schema 9 required for income type upgrade.");
+ progress("Upgrade budget to schema 10 — transaction and split income types");
+ tx(()=>{
+  for(const table of ["transactions","transaction_splits"])nx("ALTER TABLE "+table+" ADD COLUMN income_type TEXT");
+  const row=no("SELECT settings_json FROM mfp_planning_general WHERE id=1");if(row)backfillIncomeTypes(JSON.parse(row.settings_json));
+  nx("DELETE FROM mfp_s6_history");
+  nx("UPDATE mfp_opfs_stage1_meta SET revision=? WHERE id=1",[crypto.randomUUID()]);
+  nx("PRAGMA user_version=10");
+ });
+}
+function checkedIncomeType(category,value,required=false){
+ if(!window.TransactionLookups.incomeCode(category))return null;
+ if(value==null||value===""){if(required)throw Error("Choose an Income Type.");return null;}
+ if(!ACTUAL_INCOME_TYPES.includes(value))throw Error("Invalid Income Type.");
+ return value;
+}
+
 function loadPlanningReference(){
  if(!native)throw Error("Load a budget first.");
  const manifest=no("SELECT payload_json,version,fetched_at FROM mfp_planning_reference_data WHERE id='manifest.json'");
@@ -866,7 +897,7 @@ function openDb(full=false){
  // Maintain original schema-5 foreign key enforcement behavior; domain routines
  // already check foreign_key_check. Schema 6 will explicitly review constraints.
  const counts=verify(native,full||one(native,"PRAGMA user_version").user_version===5);native.exec("CREATE TABLE IF NOT EXISTS mfp_opfs_stage1_meta(id INTEGER PRIMARY KEY CHECK(id=1), revision TEXT NOT NULL); INSERT OR IGNORE INTO mfp_opfs_stage1_meta VALUES(1,lower(hex(randomblob(16))));");
- installSchema6();installSchema7();installSchema8();installSchema9();revision=one(native,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1").revision;adapter=compat(native);installAudit();if(no("SELECT COUNT(*) AS n FROM mfp_s6_dirty_month").n)tx(refreshDirtyMonths);installPerformanceIndexes();invalidActivityCache=null;return counts;
+ installSchema6();installSchema7();installSchema8();installSchema9();installSchema10();revision=one(native,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1").revision;adapter=compat(native);installAudit();if(no("SELECT COUNT(*) AS n FROM mfp_s6_dirty_month").n)tx(refreshDirtyMonths);installPerformanceIndexes();invalidActivityCache=null;return counts;
 }
 async function initializeStorage(){await init();if(!native&&CHECKOUT_MODE&&pool.getFileNames().includes(RESTORE_ROLLBACK))await recoverRestore();if(native)return {connected:true,revision};if(!pool.getFileNames().includes(PATH))return {connected:false};progress("Open existing budget copy (structural validation)");try{return {connected:true,counts:openDb(),revision,schema:SCHEMA};}catch(e){closeDb();throw e;}}
 async function importCopy(bytes,checkoutTest=false){await init();if(native||pool.getFileNames().includes(PATH))throw Error("An OPFS budget copy already exists. Export it first; this stage refuses overwrites.");
@@ -878,7 +909,7 @@ async function importCopy(bytes,checkoutTest=false){await init();if(native||pool
  catch(e){closeDb();if(pool.getFileNames().includes(PATH))pool.unlink(PATH);throw e;}
  finally{candidate?.close();if(pool.getFileNames().includes(stage))pool.unlink(stage);}
 }
-async function exportCopy(){if(!native)throw Error("No open database");progress("Export explicit SQLite copy");return new Uint8Array(verifiedSchema9Bytes(sqlite.capi.sqlite3_js_db_export(native.pointer)));}
+async function exportCopy(){if(!native)throw Error("No open database");progress("Export explicit SQLite copy");return new Uint8Array(verifiedSchema10Bytes(sqlite.capi.sqlite3_js_db_export(native.pointer)));}
 async function discardCopy(){await init();closeDb();if(pool.getFileNames().includes(PATH))pool.unlink(PATH);return {connected:false};}
 function commitWorkingCopy(mutator,description,afterContext,budgetEdit,skipBudgetRefresh,scope){
  if(!native)throw Error("No open database");
@@ -2033,7 +2064,7 @@ function refreshCopyAllocations(month,ids){
 function checkoutOnly(){if(!CHECKOUT_MODE)throw Error("Checkout operations require the separate local-file workspace.");}
 function requireCheckoutTest(db){
  const schema=one(db,"PRAGMA user_version").user_version;
- if(![6,7,8,9].includes(schema)||!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_opfs_stage1_meta'")||!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_s6_settings'"))throw Error("Select a verified schema-6 through schema-9 budget. Use Upgrade Schema 5 in Backup & Recovery for older files.");
+ if(![6,7,8,9,10].includes(schema)||!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_opfs_stage1_meta'")||!one(db,"SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='mfp_s6_settings'"))throw Error("Select a verified schema-6 through schema-10 budget. Use Upgrade Schema 5 in Backup & Recovery for older files.");
  const marker=one(db,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1");
  if(typeof marker?.revision!=="string"||!marker.revision)throw Error("The schema-6 database marker is missing.");
  return verify(db);
@@ -2237,10 +2268,10 @@ function commitEmpowerImport(raw,selection,baseline,draftId=null){
  });
 }
 function saveImportConfiguration(config,baseline){if(!config||!Array.isArray(config.accounts)||!Array.isArray(config.rules)||(config.categoryMappings!==undefined&&(!Array.isArray(config.categoryMappings)||config.categoryMappings.some(m=>!m||typeof (m.category??m.source)!=="string"||typeof m.target!=="string"||(m.account!==undefined&&typeof m.account!=="string")||(m.description!==undefined&&typeof m.description!=="string")||(m.payee!==undefined&&typeof m.payee!=="string"))))||typeof config.matchTransfers!=="boolean")throw Error("Invalid Empower configuration.");const core=globalThis.MFPEmpowerPreviewCore,mappings=(config.categoryMappings||[]).map(core.categoryMapping).filter(m=>m.target),keys=new Set();for(const m of mappings){const key=core.categoryMappingKey(m);if(keys.has(key))throw Error("Duplicate category mapping conditions.");keys.add(key);}const json=JSON.stringify({...config,categoryMappings:mappings});return commitWorkingCopy(()=>nx("INSERT INTO mfp_import_configuration(source,config_json) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET config_json=excluded.config_json WHERE config_json<>excluded.config_json",["Empower",json]),"Save Empower import configuration",null,null,true,{kind:"catalog",baseline});}
-function verifiedSchema9Bytes(value){
+function verifiedSchema10Bytes(value){
  if(!(value instanceof Uint8Array)&&!(value instanceof ArrayBuffer))throw Error("Migration did not return a SQLite database.");
  const bytes=value instanceof Uint8Array?value:new Uint8Array(value);
- if(bytes.byteLength<100||String.fromCharCode(...bytes.subarray(0,16))!=="SQLite format 3\u0000"||new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(60)!==9)throw Error("Migration did not produce a valid, nonempty schema-9 database. No destination file was written.");
+ if(bytes.byteLength<100||String.fromCharCode(...bytes.subarray(0,16))!=="SQLite format 3\u0000"||new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(60)!==10)throw Error("Migration did not produce a valid, nonempty schema-10 database. No destination file was written.");
  return bytes;
 }
 async function prepareBudgetFile(bytes){
@@ -2249,10 +2280,10 @@ async function prepareBudgetFile(bytes){
  try{
   await pool.importDb(stage,new Uint8Array(bytes));candidate=new pool.OpfsSAHPoolDb(stage,"w");
   const before=verify(candidate),version=one(candidate,"PRAGMA user_version").user_version;
-  if(version===6||version===7||version===8||version===9)requireCheckoutTest(candidate);
+  if(version===6||version===7||version===8||version===9||version===10)requireCheckoutTest(candidate);
   native=candidate;adapter=compat(native);
   native.exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY; CREATE TABLE IF NOT EXISTS mfp_opfs_stage1_meta(id INTEGER PRIMARY KEY CHECK(id=1),revision TEXT NOT NULL); INSERT OR IGNORE INTO mfp_opfs_stage1_meta VALUES(1,lower(hex(randomblob(16))));");
-  installSchema6();installSchema7();installSchema8();installSchema9();revision=one(native,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1").revision;
+  installSchema6();installSchema7();installSchema8();installSchema9();installSchema10();revision=one(native,"SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1").revision;
   installAudit();installPerformanceIndexes();
   if(version===5&&!no("SELECT COUNT(*) n FROM mfp_s6_account_order").n&&nr("PRAGMA table_info(accounts)").some(x=>x.name==="sortable_index")){
    tx(()=>nr("SELECT entity_id FROM accounts ORDER BY sortable_index IS NULL,sortable_index,rowid").forEach((a,i)=>nx("INSERT INTO mfp_s6_account_order(account_id,position) VALUES(?,?)",[a.entity_id,i])));
@@ -2263,8 +2294,8 @@ async function prepareBudgetFile(bytes){
   if(Object.keys(before).some(k=>before[k]!==result.counts[k])||[...Object.values(result.checks),...Object.values(links)].some(n=>n!==0))throw Error("Prepared budget failed integrity verification; no existing budget was modified.");
   // Serialize the verified open database, rather than relying on a staged
   // OPFS file after closing it. Own the bytes before closing or unlinking.
-  progress("Export converted schema-9 database");
-  const output=new Uint8Array(verifiedSchema9Bytes(sqlite.capi.sqlite3_js_db_export(candidate.pointer)));
+  progress("Export converted schema-10 database");
+  const output=new Uint8Array(verifiedSchema10Bytes(sqlite.capi.sqlite3_js_db_export(candidate.pointer)));
   candidate.close();candidate=null;
   // Reopen the exact exported image before reporting success.
   progress("Reopen and verify converted database");
@@ -2272,7 +2303,7 @@ async function prepareBudgetFile(bytes){
   const counts=requireCheckoutTest(candidate);
   if(Object.keys(before).some(k=>before[k]!==counts[k]))throw Error("Exported database row counts differ from source.");
   candidate.close();candidate=null;
-  progress("Verified schema-9 export: "+output.byteLength+" bytes");
+  progress("Verified schema-10 export: "+output.byteLength+" bytes");
   return output;
  }finally{
   try{candidate?.close();}finally{({native,adapter,revision,auditTables,invalidActivityCache}=saved);for(const path of [check,stage])if(pool.getFileNames().includes(path))pool.unlink(path);}
@@ -2359,7 +2390,7 @@ const dispatch=createDispatcher(operations,{getRevision:()=>native?revision:null
 self.onmessage=async e=>{
  const reply=await dispatch(e.data);
  if(e.data?.method==="prepareBudgetFile"&&reply.ok){
-   try{const owned=verifiedSchema9Bytes(reply.value);reply.value=owned;postMessage(reply,[owned.buffer]);}
+   try{const owned=verifiedSchema10Bytes(reply.value);reply.value=owned;postMessage(reply,[owned.buffer]);}
    catch(e){const {value,...rest}=reply;postMessage({...rest,ok:false,error:e.message});}
   }else if(e.data?.method==="checkoutSnapshot"&&reply.ok){
   const bytes=reply.value.bytes;

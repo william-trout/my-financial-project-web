@@ -2,11 +2,11 @@ import {checkReferenceManifest,fetchReferenceSnapshot} from "./reference-data.js
 import {DatabaseClient} from "./client.js?v=20261211-534";
 import {LocalCheckout,isCloud,sameSource,snapshot,matches} from "./checkout.js?v=20261210-486";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
-import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261210-486";
-import {backupSettings} from "./backup-settings.js?v=20261210-487";
+import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261212-560";
+import {backupSettings} from "./backup-settings.js?v=20261212-560";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261212-556&slot=checkout",import.meta.url).href);
+const client=new DatabaseClient(new URL("./worker.js?v=20261212-560&slot=checkout",import.meta.url).href);
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,visibleGuards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionBusy=false,loadMessage="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
@@ -33,7 +33,7 @@ function stageExplanation(message){
  if(m.includes("verify restored working")||m.includes("verify working database"))return "Checking SQLite integrity, calculated budget totals and transaction relationships.";
  if(m.includes("validating restored")||m.includes("converting and verifying")||m.includes("verify selected database")||m.includes("reopen and verify"))return "Checking database structure, schema and consistency before accepting the file.";
  if(m.includes("capture consistent")||m.includes("export explicit")||m.includes("export converted"))return "Capturing a consistent SQLite image of the committed working data.";
- if(m.includes("verified schema-9 export"))return "The exported database passed its structural checks.";
+ if(m.includes("verified schema-10 export"))return "The exported database passed its structural checks.";
  if(m.includes("import budget copy"))return "Staging the selected SQLite file for validation in private browser storage.";
  if(m.includes("install validated")||m.includes("load selected budget"))return "Opening the validated database as the local working copy.";
  if(m.includes("check in")||m.includes("checking in"))return "Checking the external file for changes before writing the working database.";
@@ -239,7 +239,7 @@ async function switchTo(handle){
    if(!await schemaNotice("Load same-named database","The selected file has the same name as the current budget, but its identity or contents differ. Replace the current working copy with this selected file? Neither external file will be overwritten.",true,"Load Selected Database")){loadStage("Load cancelled; current budget unchanged.");return false;}
   }
 
-  const sourceSchema=new DataView(candidate.bytes.buffer,candidate.bytes.byteOffset,candidate.bytes.byteLength).getUint32(60),targetSchema=9,upgrading=sourceSchema<targetSchema;
+  const sourceSchema=new DataView(candidate.bytes.buffer,candidate.bytes.byteOffset,candidate.bytes.byteLength).getUint32(60),targetSchema=10,upgrading=sourceSchema<targetSchema;
   if(upgrading&&!await schemaNotice("Database schema upgrade","This database is DS"+sourceSchema+". It must be upgraded to DS"+targetSchema+" to support financial planning. Existing undo/redo history will be cleared. The conversion affects the OPFS working copy; the external file is unchanged until you explicitly Check In Now. Continue?",true)){loadStage("Upgrade cancelled; current budget unchanged.");return false;}
   if(active){
    if(st.phase==="switching")throw Error("An interrupted budget switch is pending. Reopen the application first.");
@@ -282,7 +282,7 @@ export function installPanel(){
  const host=$("accountContent");if(!host||$("pageTitle")?.textContent!=="Settings")return;
  if($("mfp-database-storage")){render();return;}
  const section=document.createElement("section");section.id="mfp-database-storage";section.className="panel";section.innerHTML='<h3>Database Status</h3><p id="integration-storage-status" role="status"></p><p id="integration-status-warning" role="alert" style="color:#b52222;font-weight:600" hidden></p><div class="mfp-settings-actions"><button class="mfp-settings-action" id="integration-checkin">Check In Now</button><button class="mfp-settings-action" id="integration-status-export">Export Budget</button><button class="mfp-settings-action" id="integration-verify">Verify Database</button></div><p>All changes are committed to the local OPFS working database. Local automatic check-in runs silently when write permission is already available. OneDrive check-in is explicit. Otherwise, Check In Now requests permission and writes a verified snapshot to the external file. Check in before using another device. Conflicts stop external writes.</p><details><summary>Database diagnostics</summary><button class="mfp-settings-action" id="integration-copy-log">Copy Diagnostics</button><pre id="integration-diagnostics" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto"></pre></details><details><summary>Advanced storage recovery tools</summary><p>For a missing or conflicting external file, preserve the working copy in a new file. These are not encrypted backup operations.</p><div class="mfp-settings-actions"><button class="mfp-settings-action" id="integration-recover">Recover to new file — download</button><button class="mfp-settings-action" id="integration-attach" hidden>Connect recovered file</button><button class="mfp-settings-action" id="integration-clear">Clear failed open journal</button></div><p id="integration-recovery-name"></p></details>';
- const load=document.createElement("section");load.id="local-database-setup";load.className="panel";load.innerHTML='<h3>Load Budget</h3><p id="integration-load-status"></p><p id="integration-load-warning" role="alert" style="color:#b52222;font-weight:600" hidden></p><p>Choose a local or OneDrive schema-6 through schema-9 budget file. For an older schema-5 budget, use Upgrade Legacy Database in Backup &amp; Recovery. You can load a different budget even during a conflict. The selected file is validated first; unchecked-in changes require confirmation before replacement. Export creates a separate, unencrypted SQLite file.</p><div class="mfp-settings-actions"><button type="button" class="mfp-settings-action" id="integration-open">Load Budget</button><button type="button" class="mfp-settings-action" id="integration-export">Export Budget (Unencrypted)</button></div>';host.prepend(section);section.after(load);backups.install(host);
+ const load=document.createElement("section");load.id="local-database-setup";load.className="panel";load.innerHTML='<h3>Load Budget</h3><p id="integration-load-status"></p><p id="integration-load-warning" role="alert" style="color:#b52222;font-weight:600" hidden></p><p>Choose a local or OneDrive schema-6 through schema-10 budget file. For an older schema-5 budget, use Upgrade Legacy Database in Backup &amp; Recovery. You can load a different budget even during a conflict. The selected file is validated first; unchecked-in changes require confirmation before replacement. Export creates a separate, unencrypted SQLite file.</p><div class="mfp-settings-actions"><button type="button" class="mfp-settings-action" id="integration-open">Load Budget</button><button type="button" class="mfp-settings-action" id="integration-export">Export Budget (Unencrypted)</button></div>';host.prepend(section);section.after(load);backups.install(host);
  
  $("integration-open").onclick=choose();
  $("integration-attach").onclick=choose(true);

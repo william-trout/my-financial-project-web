@@ -1,4 +1,4 @@
-import {verifyBudgetImage,verifyLinks} from "./snapshot-integrity.js?v=20261210-486";
+import {verifyBudgetImage,verifyLinks} from "./snapshot-integrity.js?v=20261212-560";
 /* No connection to the live database, and no OPFS access. This worker owns
    an immutable exported image only until its external write completes. */
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
