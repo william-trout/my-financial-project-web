@@ -174,9 +174,10 @@ async function refreshPlanningReference(force=false){
  referenceJob=job;return job.promise;
 }
 async function read(method,...args){await initializeStorage();return exclusive(()=>rpc(method,...args));}
-async function write(method,args,{refresh=true,onCommitted=null}={}){
+async function write(method,args,{refresh=true,refreshCategories=false,onCommitted=null}={}){
  await initializeStorage();if(!active)throw Error("Open a budget in Settings.");
- const result=await exclusive(()=>rpc(method,...args));if(onCommitted){try{onCommitted(result);}catch(e){log("Post-commit cleanup: "+e.message);}}if(refresh)changed();else notifyHistory();void backups.daily();return result;
+ let categoryRefreshFailed=false;
+ const result=await exclusive(async()=>{const saved=await rpc(method,...args);if(refreshCategories){try{const metadata=await rpc("loadMetadata");if(!metadata)throw Error("Category metadata unavailable");window.TransactionLookups.setImportedCategories(metadata.categoryNames,metadata.visibleCategoryNames);}catch(e){categoryRefreshFailed=true;log("Post-commit category lookup refresh: "+e.message);}}return saved;});if(onCommitted){try{onCommitted(result);}catch(e){log("Post-commit cleanup: "+e.message);}}if(refresh||categoryRefreshFailed)changed();else notifyHistory();void backups.daily();return result;
 }
 function exportFilename(now=new Date()){
  const pad=n=>String(n).padStart(2,"0"),date=now.getFullYear()+pad(now.getMonth()+1)+pad(now.getDate()),time=pad(now.getHours())+pad(now.getMinutes())+pad(now.getSeconds())+"-"+String(now.getMilliseconds()).padStart(3,"0");
@@ -331,7 +332,7 @@ export const api=Object.freeze({
  saveAccountOrder:async ids=>{await initializeStorage();if(!active)throw Error("Open a budget in Settings.");const result=await exclusive(async()=>rpc("saveAccountOrder",ids,await rpc("captureConcurrency")));notifyHistory();return result;},
  saveBudgetAssignment:(month,id,amount,months,baseline,previous,previousHandling)=>write("saveBudgetAssignment",[month,id,amount,months,baseline,previous,previousHandling],{refresh:false}),
  saveBudgetOrder:(groups,categories,baseline)=>write("saveBudgetOrder",[groups,categories,baseline],{refresh:false}),
- saveBudgetCategory:(...args)=>write("saveBudgetCategory",args,{refresh:false}),
+ saveBudgetCategory:(...args)=>write("saveBudgetCategory",args,{refresh:false,refreshCategories:true}),
  saveOverspendingHandling:(...args)=>write("saveOverspendingHandling",args,{refresh:false}),
  copyBudgetForward:(...args)=>write("copyBudgetForward",args,{refresh:false}),
  historyInfo:()=>read("historyList"),
