@@ -572,19 +572,11 @@
   const actionable=d.rows.filter(x=>["remainingRmd","qcd","cashWithdrawal","taxReserve","conversion"].some(k=>Math.abs(x[k]??0)>.005));
   for(const x of [...actionable,d.totals]){const tr=el("tr");if(x===d.totals)tr.className="total";for(const [k] of columns)tr.append(el("td",k==="name"?x.name:fmt(x[k])));tbody.append(tr);}
   table.append(tbody);page.append(table);
-  const delta=Math.round((d.totals.totalCashNeeded-o.totalCashNeeded)*100)/100,taxDelta=Math.round((d.totals.taxReserve-(o.taxWithout+o.conversionTax))*100)/100,qcdDelta=Math.round((d.totals.qcd-o.qcd)*100)/100,convDelta=Math.round((d.totals.conversion-o.rothConversion)*100)/100;
-  const issues=[["Cash",delta],["Taxes",taxDelta],["QCD",qcdDelta],["Conversion",convDelta]].filter(x=>Math.abs(x[1])>.005);
-  page.append(el("p",issues.length?"Account allocation minus Overview: "+issues.map(([k,v])=>k+" "+fmt(v)).join(" · ")+". Review mandatory RMDs, funding limits and rounding.":"Account action totals reconcile to Overview."));
-  if(d.unfundedTax>0)page.append(el("p","Tax funding gap: "+fmt(d.unfundedTax)));
-  if(o.qcdTaxSavings)page.append(el("p","QCD: planned "+fmt(o.qcdTaxSavings.planned)+" · estimated tax savings "+fmt(o.qcdTaxSavings.estimatedTaxSavings)+" · additional giving "+fmt(o.qcdTaxSavings.additionalGiving)+"."));
-  for(const x of d.warnings)page.append(el("p",x));
-  for(const x of actionable.filter(x=>x.conversion>0&&x.note))page.append(el("p",x.name+": "+x.note));
-  page.append(el("p","Balance is the opening spendable balance; the total includes all accounts, including those without actions."),el("h2","Action Checklist"));
+  page.append(el("h2","Action Checklist"));
   const checklist=el("ul",null,"action-checklist");
   const tasks=d.actual?["Review historical living shortage against current cash before withdrawing.","Confirm remaining tax payments, QCD and conversion."]:["Establish monthly withdrawals and tax payments.","Complete QCD and RMD.","Recalculate conversion in December."];
   for(const task of tasks){const item=el("li"),label=el("div"),square=el("span",null,"check-square");square.setAttribute("aria-hidden","true");label.append(square,el("span",task));item.append(label,el("div",null,"notes"),el("div",null,"notes"));checklist.append(item);}
-  page.append(checklist,el("p","Taxes are included in Cash WD. QCD is paid directly to charity; conversion is separate. Monthly amounts are estimates; adjust final payment for rounding."),el("h2","Notes / Adjustments"));
-  for(let i=0;i<4;i++)page.append(el("div",null,"notes"));
+  page.append(checklist,el("p","Taxes are included in Cash WD. QCD is paid directly to charity; conversion is separate. Monthly amounts are estimates; adjust final payment for rounding."));
   section.append(page);
  }
  document.body.append(section);const clean=()=>{section.remove();style.remove();};window.addEventListener("afterprint",clean,{once:true});try{window.print();}catch(e){window.removeEventListener("afterprint",clean);clean();alert("Print failed: "+e.message);}
