@@ -201,7 +201,7 @@ function open({transaction=null,accounts,transactions,defaultAccount,defaultDate
  transferBudgetInput.value=transaction?.transferTo?(transaction.category||""):"";
  transferBudgetInput.placeholder="Select a budget category";
  transferBudgetWrap.append(transferBudgetInput);
- categoryContainer.after(transferBudgetWrap);
+ categoryContainer.after(transferBudgetWrap);transferBudgetWrap.after(income.wrap);
  attachAutocomplete(transferBudgetInput,"split",accounts,()=>account.value);
  function syncTransferBudgetCategory(){
   const destination=accountForCategory(category.value);
@@ -243,7 +243,7 @@ function updateDirection(reset=false){const type=accounts.find(a=>a.name===accou
  const budget=accounts.find(a=>a.name===account.value)?.onBudget===true;
  const transfer=!!accountForCategory(category.value)&&!splitCheck.checked;
  categoryContainer.hidden=splitCheck.checked;
- splitArea.hidden=!splitCheck.checked;
+ splitArea.hidden=!splitCheck.checked;for(const line of splitArea.querySelectorAll(".editor-split-line")){const ctl=line._incomeControl;if(ctl){ctl.select.disabled=!splitCheck.checked||ctl.wrap.hidden;ctl.select.required=splitCheck.checked&&!ctl.wrap.hidden&&!accountForCategory(line.querySelector('input[aria-label="Split category or account"]').value);}}
  splitToggle.hidden=false;
  category.required=false;
  syncTransferBudgetCategory();if(form.querySelector(".category-warning"))showCategoryWarning();

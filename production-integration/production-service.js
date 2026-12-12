@@ -1,6 +1,6 @@
 import {checkReferenceManifest,fetchReferenceSnapshot} from "./reference-data.js?v=20261210-497";
 import {DatabaseClient} from "./client.js?v=20261211-534";
-import {LocalCheckout,isCloud,sameSource,snapshot,matches} from "./checkout.js?v=20261210-486";
+import {LocalCheckout,isCloud,sameSource,snapshot,matches} from "./checkout.js?v=20261212-560";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261212-560";
 import {backupSettings} from "./backup-settings.js?v=20261212-560";
@@ -127,7 +127,7 @@ function changed(){window.dispatchEvent(new Event("mfp-undo-changed"));window.di
 function notifyHistory(){window.dispatchEvent(new Event("mfp-undo-changed"));}
 async function initializeStorage(){
  if(ready)return ready;
- ready=exclusive(async()=>{const r=await rpc("initializeStorage");await provider.load();active=!!r.connected;error="";await refreshPermission();sync.setEnabled(autoAllowed());sync.contextChanged();return r;},{guard:true,quiet:true}).catch(e=>{report(e);throw e;});ready.then(()=>backups.daily()).catch(()=>{});return ready;
+ ready=exclusive(async()=>{const r=await rpc("initializeStorage");await provider.load();if(r.upgradedFrom&&provider.record&&provider.record.id===provider.identity.id)await provider.save({...provider.record,schema:10,upgradePending:true,lastCheckedRevision:null});active=!!r.connected;error="";await refreshPermission();sync.setEnabled(autoAllowed());sync.contextChanged();return r;},{guard:true,quiet:true}).catch(e=>{report(e);throw e;});ready.then(()=>backups.daily()).catch(()=>{});return ready;
 }
 let referenceJob=null,lastReferenceCheck=null;
 async function refreshPlanningReference(force=false){
