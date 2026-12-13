@@ -21,7 +21,9 @@ async function prepare(bytes,revision,id){
   db.checkRc(sqlite.capi.sqlite3_deserialize(db.pointer,"main",ptr,bytes.byteLength,bytes.byteLength,sqlite.capi.SQLITE_DESERIALIZE_READONLY));
   db.exec("PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;");
   const value=(sql,bind=[])=>db.exec({sql,...(bind.length?{bind}:{}),rowMode:"array",returnValue:"resultRows"})[0]?.[0];
-  if(Number(value("PRAGMA user_version"))!==9||value("SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1")!==revision||value("SELECT value FROM mfp_s6_settings WHERE key=?",["local-checkout-session"])!==id)throw Error("Snapshot identity/revision mismatch; external file untouched.");
+  const schema=Number(value("PRAGMA user_version"));if(schema!==10)throw Error("Snapshot schema mismatch (DS"+schema+"; expected DS10); external file untouched.");
+  if(value("SELECT revision FROM mfp_opfs_stage1_meta WHERE id=1")!==revision)throw Error("Snapshot revision mismatch; external file untouched.");
+  if(value("SELECT value FROM mfp_s6_settings WHERE key=?",["local-checkout-session"])!==id)throw Error("Snapshot checkout identity mismatch; external file untouched.");
   progress("Verify immutable snapshot (database remains available)");
   const v=verifyBudgetImage(db,revision,progress),links=verifyLinks(db);
   if([...Object.values(v.checks),...Object.values(links)].some(n=>n!==0))throw Error("Snapshot integrity check failed; external file untouched.");
