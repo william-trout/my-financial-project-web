@@ -280,8 +280,7 @@ function deleteIncomeScenario(id,baseline,currentPlanId=null){
   const row=no("SELECT id,name,kind FROM mfp_planning_scenarios WHERE id=?",[id]);
   if(!row||row.kind!=="income")throw Error("Income scenario not found.");
   if(["Base Income Scenario","Base Income","Default Income"].includes(row.name))throw Error("The Base Income Scenario cannot be deleted.");
-  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND (? IS NULL OR plan_id<>?) LIMIT 1",[id,currentPlanId,currentPlanId]))throw Error("This scenario is used by another Plan. Remove it from that Plan before deleting.");
-  if(currentPlanId)nx("DELETE FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND plan_id=?",[id,currentPlanId]);
+  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("This scenario is used by a Plan. Remove it from every Plan and save before deleting.");
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete income scenario",null,null,true,{kind:"catalog",baseline});
 }
@@ -314,8 +313,7 @@ function deleteExpenseScenario(id,baseline,currentPlanId=null){
   const row=no("SELECT id,name,kind FROM mfp_planning_scenarios WHERE id=?",[id]);
   if(!row||row.kind!=="expense")throw Error("Expense scenario not found.");
   if(["Base Expense Scenario","Base Expenses","Default Expenses"].includes(row.name))throw Error("The Base Expense Scenario cannot be deleted.");
-  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND (? IS NULL OR plan_id<>?) LIMIT 1",[id,currentPlanId,currentPlanId]))throw Error("This scenario is used by another Plan. Remove it from that Plan before deleting.");
-  if(currentPlanId)nx("DELETE FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND plan_id=?",[id,currentPlanId]);
+  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("This scenario is used by a Plan. Remove it from every Plan and save before deleting.");
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete expense scenario",null,null,true,{kind:"catalog",baseline});
 }
@@ -353,8 +351,7 @@ function deleteAssumptionScenario(id,baseline,currentPlanId=null){
   const row=no("SELECT id,name,kind FROM mfp_planning_scenarios WHERE id=?",[id]);
   if(!row||row.kind!=="assumptions")throw Error("Assumption scenario not found.");
   if(["Base Economic Assumptions","Default Economic Assumptions","Base Assumption Scenario"].includes(row.name))throw Error("The Base Economic Assumptions cannot be deleted.");
-  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND (? IS NULL OR plan_id<>?) LIMIT 1",[id,currentPlanId,currentPlanId]))throw Error("This scenario is used by another Plan. Remove it from that Plan before deleting.");
-  if(currentPlanId)nx("DELETE FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND plan_id=?",[id,currentPlanId]);
+  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("This scenario is used by a Plan. Remove it from every Plan and save before deleting.");
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete assumption scenario",null,null,true,{kind:"catalog",baseline});
 }
@@ -393,8 +390,7 @@ function deleteStrategyScenario(id,baseline,currentPlanId=null){
   const row=no("SELECT id,name,kind FROM mfp_planning_scenarios WHERE id=?",[id]);
   if(!row||row.kind!=="strategies")throw Error("Strategy scenario not found.");
   if(["Base Strategies","Default Strategies","Base Strategies"].includes(row.name))throw Error("The Base Strategies cannot be deleted.");
-  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND (? IS NULL OR plan_id<>?) LIMIT 1",[id,currentPlanId,currentPlanId]))throw Error("This scenario is used by another Plan. Remove it from that Plan before deleting.");
-  if(currentPlanId)nx("DELETE FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND plan_id=?",[id,currentPlanId]);
+  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("This scenario is used by a Plan. Remove it from every Plan and save before deleting.");
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete strategy scenario",null,null,true,{kind:"catalog",baseline});
 }
@@ -436,8 +432,7 @@ function deleteHouseholdScenario(id,baseline,currentPlanId=null){
   const row=no("SELECT id,name,kind FROM mfp_planning_scenarios WHERE id=?",[id]);
   if(!row||row.kind!=="household")throw Error("Household scenario not found.");
   if(["Base Household","Default Household","Base Household"].includes(row.name))throw Error("The Base Household cannot be deleted.");
-  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND (? IS NULL OR plan_id<>?) LIMIT 1",[id,currentPlanId,currentPlanId]))throw Error("This scenario is used by another Plan. Remove it from that Plan before deleting.");
-  if(currentPlanId)nx("DELETE FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND plan_id=?",[id,currentPlanId]);
+  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("This scenario is used by a Plan. Remove it from every Plan and save before deleting.");
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete household scenario",null,null,true,{kind:"catalog",baseline});
 }
@@ -479,8 +474,7 @@ function deleteAssetsScenario(id,baseline,currentPlanId=null){
   const row=no("SELECT id,name,kind FROM mfp_planning_scenarios WHERE id=?",[id]);
   if(!row||row.kind!=="assets")throw Error("Assets and liabilities scenario not found.");
   if(["Base Assets & Liabilities","Default Assets & Liabilities","Base Assets & Liabilities"].includes(row.name))throw Error("The Base Assets & Liabilities cannot be deleted.");
-  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND (? IS NULL OR plan_id<>?) LIMIT 1",[id,currentPlanId,currentPlanId]))throw Error("This scenario is used by another Plan. Remove it from that Plan before deleting.");
-  if(currentPlanId)nx("DELETE FROM mfp_planning_plan_scenarios WHERE scenario_id=? AND plan_id=?",[id,currentPlanId]);
+  if(no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE scenario_id=? LIMIT 1",[id]))throw Error("This scenario is used by a Plan. Remove it from every Plan and save before deleting.");
   nx("DELETE FROM mfp_planning_scenarios WHERE id=?",[id]);
  },"Delete assets and liabilities scenario",null,null,true,{kind:"catalog",baseline});
 }
