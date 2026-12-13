@@ -2,7 +2,7 @@ import {checkReferenceManifest,fetchReferenceSnapshot} from "./reference-data.js
 import {DatabaseClient} from "./client.js?v=20261211-534";
 import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261212-560test";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
-import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261212-560";
+import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261212-599";
 import {backupSettings} from "./backup-settings.js?v=20261212-560test";
 
 const $=id=>document.getElementById(id);
