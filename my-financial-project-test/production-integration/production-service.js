@@ -1,6 +1,6 @@
 import {checkReferenceManifest,fetchReferenceSnapshot} from "./reference-data.js?v=20261210-497";
 import {DatabaseClient} from "./client.js?v=20261211-534";
-import {LocalCheckout,isCloud,sameSource,snapshot,matches} from "./checkout.js?v=20261212-560test";
+import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261212-560test";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
 import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261212-560";
 import {backupSettings} from "./backup-settings.js?v=20261212-560test";
@@ -230,16 +230,8 @@ async function switchTo(handle){
   
   step("Verify selected database: "+handle.name);
   const candidate=await snapshot(handle);await rpc("validateCheckoutFile",candidate.bytes);
-  // Name is a display label only. Compare file identity and exact content.
-  const sameName=active&&oldName===handle.name;
-  let sameFile=false;
-  if(active&&provider.record?.handle){try{sameFile=await sameSource(provider.record.handle,handle);}catch(e){log("Selected source identity comparison unavailable: "+e.message);}}
-  const sameBytes=matches(candidate.fingerprint,provider.record?.baseline);
-  if(active&&sameFile&&sameBytes&&st.clean){const msg="This exact database is already loaded. The working copy is unchanged.";loadStage(msg);await schemaNotice("Budget already loaded",msg);return false;}
-  if(active&&sameName&&(!sameFile||!sameBytes)&&st.clean){
-   if(!await schemaNotice("Load same-named database","The selected file has the same name as the current budget, but its identity or contents differ. Replace the current working copy with this selected file? Neither external file will be overwritten.",true,"Load Selected Database")){loadStage("Load cancelled; current budget unchanged.");return false;}
-  }
-
+  // Explicit Load Budget always installs the selected snapshot, even for the current file or identical bytes.
+  // Preserve the normal schema-upgrade and unchecked-in-changes safeguards below.
   const sourceSchema=new DataView(candidate.bytes.buffer,candidate.bytes.byteOffset,candidate.bytes.byteLength).getUint32(60),targetSchema=10,upgrading=sourceSchema<targetSchema;
   if(upgrading&&!await schemaNotice("Database schema upgrade","This database is DS"+sourceSchema+". It must be upgraded to DS"+targetSchema+" to support financial planning. Existing undo/redo history will be cleared. The conversion affects the OPFS working copy; the external file is unchanged until you explicitly Check In Now. Continue?",true)){loadStage("Upgrade cancelled; current budget unchanged.");return false;}
   if(active){
