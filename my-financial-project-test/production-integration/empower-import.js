@@ -211,10 +211,7 @@ function configUI(raw=[],onSave=()=>{}){return api().readImportConfiguration().t
   const focused=document.activeElement;
   // Commit any typed, exact autocomplete value before testing for changes.
   if(d.contains(focused)&&focused.matches("input[role=combobox]"))focused.blur();
-  if(configSnapshot(c)!==original&&!confirm("Abandon unsaved import configuration changes?")){
-   if(focused?.isConnected)focused.focus({preventScroll:true});
-   return false;
-  }
+  if(configSnapshot(c)!==original){window.MFPAbandonSave({onAbandon:()=>d.close(),onSave:()=>save.click()});return false;}
   d.close();return true;
  }
  d.addEventListener("cancel",e=>{e.preventDefault();e.stopPropagation();requestClose();});
@@ -413,7 +410,7 @@ async function bankConfigUI(raw,text,onSave,settings=null){
    body.append(el("small","Blank source fields match anything. Sorting does not change rule priority. More specific rules win."));
   }
   body.addEventListener("keydown",e=>{if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)||e.target.getAttribute("aria-expanded")==="true")return;const cell=e.target.closest("td"),row=cell?.parentElement;if(!cell||!row)return;const rows=[...row.parentElement.rows],i=rows.indexOf(row),j=cell.cellIndex,vertical=e.key==="ArrowUp"||e.key==="ArrowDown",delta=e.key==="ArrowUp"||e.key==="ArrowLeft"?-1:1;const next=vertical?rows[i+delta]?.cells[j]:row.cells[j+delta],control=next?.querySelector("input,button");if(control){e.preventDefault();e.stopPropagation();control.focus();}});
-  function requestClose(){if(!busy&&(!dirty||confirm("Abandon unsaved import configuration changes?")))d.close();}
+  function requestClose(){if(busy)return;if(!dirty){d.close();return;}window.MFPAbandonSave({onAbandon:()=>d.close(),onSave:()=>save.click()});}d._mfpRequestClose=requestClose;
   const cancel=button("Cancel",requestClose),save=button("Save Configuration",async()=>{if(busy)return;try{
    if(isCSV)syncFormat();
    const fields=new Set(sourceFieldsFor(workingFormat,scope).map(([k])=>k)),clean=rules.map(r=>categoryMapping({...r,scope,account:fields.has("account")?r.account:"",category:fields.has("category")?r.category:""})).filter(r=>r.target),keys=new Set();
