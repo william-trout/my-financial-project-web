@@ -378,6 +378,7 @@ dialog.mfp-import-config:not([open]){display:none}
 #home>.mfp-home-nav strong{font-size:clamp(9px,2.65vw,12px);line-height:1.15;white-space:nowrap;margin:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 #home>.mfp-home-nav small{display:none}
 #home>.mfp-home-nav>.tile:focus-visible{position:relative;z-index:1;outline:2px solid #2376b9;outline-offset:-2px}
+#home,#home *{cursor:default!important}
 #mfp-dashboard{display:grid;gap:7px;min-width:0;color:#173852}
 .mfp-dashboard-heading{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px}
 .mfp-dashboard-heading h2{font-size:16px;margin:0}.mfp-dashboard-heading span{font-size:11px;color:#526777}
@@ -486,7 +487,7 @@ document.addEventListener("keydown",function(e){
  <script src="payees.js?v=20261209-414" defer></script>
  <script src="schedule-core.js?v=20261209-447" defer></script>
 <script src="scheduled-transactions.js?v=20261209-459" defer></script>
-<script src="dashboard.js?v=20261212-591" defer></script>
+<script src="dashboard.js?v=20261212-595" defer></script>
 <script src="planning.js?v=20261212-590" defer></script>
 <script src="app.js?v=20261212-561" defer></script>
 <script src="ynab-schema.js?v=20261204-303" defer></script>
