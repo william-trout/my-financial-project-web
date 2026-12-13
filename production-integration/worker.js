@@ -1166,7 +1166,13 @@ async function queryGridBlock(options={}){
  appendTransactionPeriod(where,args,options.month);
  if(options.id!=null){where.push("t.entity_id=?");args.push(options.id);}
  if(options.search){where.push("(LOWER(COALESCE(p.name,'')) LIKE ? OR LOWER(COALESCE(pg.name,'')) LIKE ? OR LOWER(COALESCE(a.name,'')) LIKE ? OR LOWER(COALESCE(c.name,'')) LIKE ? OR LOWER(CASE t.category_id WHEN 'Category/__ImmediateIncome__' THEN 'Income Available This Month' WHEN 'Category/__DeferredIncome__' THEN 'Income Available Next Month' ELSE '' END) LIKE ?)");const v="%"+String(options.search).toLowerCase()+"%";args.push(v,v,v,v,v);}
- if(options.category&&options.category!=="all"&&options.category!=="__invalid_categories__"){const incomeCode=window.TransactionLookups.incomeCode(options.category);if(incomeCode){where.push("t.category_id=?");args.push(incomeCode);}else{where.push("(CASE WHEN cg.name IS NOT NULL AND cg.name<>c.name THEN cg.name || ' → ' || c.name ELSE c.name END)=?");args.push(options.category);}}
+ if(options.category==="__all_income__"){
+  const incomeIds=["Category/__ImmediateIncome__","Category/__DeferredIncome__"];
+  const clauses=["t.category_id IN (?,?)"];args.push(...incomeIds);
+  if(tables.has("transaction_splits")){clauses.push("EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id AND s.category_id IN (?,?))");args.push(...incomeIds);}
+  if(tables.has("transaction_splits")&&tables.has("mfp_split_transfers")){clauses.push("EXISTS(SELECT 1 FROM transaction_splits s JOIN mfp_split_transfers x ON x.split_id=s.entity_id JOIN transactions ct ON ct.entity_id=x.counterpart_id WHERE s.parent_transaction_id=t.entity_id AND COALESCE(ct.deleted,0)=0 AND ct.category_id IN (?,?))");args.push(...incomeIds);}
+  where.push("("+clauses.join(" OR ")+")");
+ }else if(options.category&&options.category!=="all"&&options.category!=="__invalid_categories__"){const incomeCode=window.TransactionLookups.incomeCode(options.category);if(incomeCode){where.push("t.category_id=?");args.push(incomeCode);}else{where.push("(CASE WHEN cg.name IS NOT NULL AND cg.name<>c.name THEN cg.name || ' → ' || c.name ELSE c.name END)=?");args.push(options.category);}}
  if(options.category==="__invalid_categories__")where.push("EXISTS(SELECT 1 FROM mfp_budget_lines l WHERE l.transaction_id=t.entity_id AND "+invalidBudgetLineCondition()+")");
  if(options.status&&options.status!=="all"){
  const cleared="LOWER(CAST(COALESCE(t.cleared,'') AS TEXT))";
