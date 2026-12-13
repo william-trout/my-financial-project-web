@@ -13,7 +13,7 @@ function tile(label,go){const b=button(null,go,"mfp-dashboard-tile");b.append(el
 function trend(container,model,open,range){
  const keys=model.keys,values=keys.map(k=>Number(model.net.values[k])||0);if(!keys.length){container.textContent="No balance history.";return;}
  const lo=Math.min(...values),hi=Math.max(...values),padding=Math.max((hi-lo)*.10,Math.abs(hi)*.005,100),min=lo-padding,max=hi+padding;
- const w=Math.max(300,Math.min(620,container.clientWidth||620)),h=150,x0=58,x1=w-15,y0=12,y1=118,x=i=>x0+(x1-x0)*i/Math.max(1,keys.length-1),y=v=>y1-(v-min)/(max-min)*(y1-y0);
+ const w=620,h=150,x0=82,x1=603,y0=12,y1=118,x=i=>x0+(x1-x0)*i/Math.max(1,keys.length-1),y=v=>y1-(v-min)/(max-min)*(y1-y0);
  const chart=svg("svg",{viewBox:"0 0 "+w+" "+h,role:"group","aria-label":"Monthly net worth trend, last twelve months"});
  for(let i=0;i<4;i++){const v=max-(max-min)*i/3,yy=y(v);chart.append(svg("line",{x1:x0,x2:x1,y1:yy,y2:yy,stroke:"#d3dce5"}),svg("text",{x:x0-7,y:yy+4,"text-anchor":"end","font-size":11,fill:"#526777"},short(v)));}
  const line=values.map((v,i)=>(i?"L":"M")+x(i)+" "+y(v)).join(" ");
