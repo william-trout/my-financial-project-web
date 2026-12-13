@@ -1,11 +1,12 @@
-import {DatabaseClient} from "./client.js?v=20261209-447";
-import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261209-448";
+import {checkReferenceManifest,fetchReferenceSnapshot} from "./reference-data.js?v=20261210-497";
+import {DatabaseClient} from "./client.js?v=20261211-534";
+import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261212-560";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
-import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261209-447";
-import {backupSettings} from "./backup-settings.js?v=20261209-448";
+import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261212-599";
+import {backupSettings} from "./backup-settings.js?v=20261212-560";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261209-466&slot=checkout",import.meta.url).href);
+const client=new DatabaseClient(new URL("./worker.js?v=20261212-596&slot=checkout",import.meta.url).href);
 let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,visibleGuards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionBusy=false,loadMessage="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
@@ -16,6 +17,8 @@ const background=new SnapshotSyncClient(log),provider=new LocalCheckout(rpc,log,
 let transferProgress=null;
 function stageExplanation(message){
  const m=String(message||"").toLowerCase();
+ if(m.includes("downloading planning reference data"))return "Downloading updated public tax, Social Security and other planning reference files.";
+ if(m.includes("validating and saving planning reference data"))return "Saving the verified reference snapshot to your local budget. Existing data is preserved if an update fails.";
  if(m.startsWith("downloading "))return "Reading the selected file from OneDrive.";
  if(m.startsWith("uploading "))return "Sending the file to OneDrive in upload-session chunks.";
  if(m.includes("verifying onedrive file version"))return "Checking that the file version did not change during the download.";
@@ -30,7 +33,7 @@ function stageExplanation(message){
  if(m.includes("verify restored working")||m.includes("verify working database"))return "Checking SQLite integrity, calculated budget totals and transaction relationships.";
  if(m.includes("validating restored")||m.includes("converting and verifying")||m.includes("verify selected database")||m.includes("reopen and verify"))return "Checking database structure, schema and consistency before accepting the file.";
  if(m.includes("capture consistent")||m.includes("export explicit")||m.includes("export converted"))return "Capturing a consistent SQLite image of the committed working data.";
- if(m.includes("verified schema-8 export"))return "The exported database passed its structural checks.";
+ if(m.includes("verified schema-10 export"))return "The exported database passed its structural checks.";
  if(m.includes("import budget copy"))return "Staging the selected SQLite file for validation in private browser storage.";
  if(m.includes("install validated")||m.includes("load selected budget"))return "Opening the validated database as the local working copy.";
  if(m.includes("check in")||m.includes("checking in"))return "Checking the external file for changes before writing the working database.";
@@ -51,7 +54,7 @@ function paintGuard(){
  const e=$("mfp-storage-guard");if(e){e.hidden=!visibleGuards;e.style.display=visibleGuards?"flex":"none";e.querySelector("strong").textContent=progress||"Checking database…";const note=e.querySelector("[data-stage-description]");if(note){note.textContent=stageExplanation(progress);note.hidden=!note.textContent;}let bar=e.querySelector("progress");if(!bar){bar=document.createElement("progress");bar.style.cssText="display:block;width:100%;margin-top:12px";e.querySelector("strong").after(bar);}bar.hidden=!transferProgress;if(transferProgress){bar.max=transferProgress.total||1;if(transferProgress.total)bar.value=transferProgress.loaded;else bar.removeAttribute("value");}}
  paintDatabaseStatus();
 }
-function paintDatabaseStatus(){const e=$("dbBuild");if(e)e.textContent=guards>visibleGuards?"DB opening…":active?"DB 8 · OPFS":"DB —";}
+function paintDatabaseStatus(){const e=$("dbBuild");if(e)e.textContent=guards>visibleGuards?"DB opening…":active?"DB "+(provider.identity?.schema??"?")+" · OPFS":"DB —";}
 export function holdStorageGuard({quiet=false}={}){guards++;if(!quiet)visibleGuards++;paintGuard();let done=false;return ()=>{if(!done){done=true;guards--;if(!quiet)visibleGuards--;paintGuard();}};}
 for(const type of ["pointerdown","click","keydown","beforeinput","submit"])window.addEventListener(type,e=>{if(guards&&!e.target?.closest?.("#mfp-switch-confirm")&&!(type==="click"&&!e.isTrusted&&e.target instanceof HTMLAnchorElement&&e.target.dataset.mfpVerifiedDownload==="true"&&e.target.href.startsWith("blob:")&&e.target.download)){e.preventDefault();e.stopImmediatePropagation();}},true);
 function stage(message){transferProgress=null;progress=message;paintGuard();}
@@ -124,12 +127,57 @@ function changed(){window.dispatchEvent(new Event("mfp-undo-changed"));window.di
 function notifyHistory(){window.dispatchEvent(new Event("mfp-undo-changed"));}
 async function initializeStorage(){
  if(ready)return ready;
- ready=exclusive(async()=>{const r=await rpc("initializeStorage");await provider.load();active=!!r.connected;error="";await refreshPermission();sync.setEnabled(autoAllowed());sync.contextChanged();return r;},{guard:true,quiet:true}).catch(e=>{report(e);throw e;});ready.then(()=>backups.daily()).catch(()=>{});return ready;
+ ready=exclusive(async()=>{const r=await rpc("initializeStorage");await provider.load();if(r.upgradedFrom&&provider.record&&provider.record.id===provider.identity.id)await provider.save({...provider.record,schema:10,upgradePending:true,lastCheckedRevision:null});active=!!r.connected;error="";await refreshPermission();sync.setEnabled(autoAllowed());sync.contextChanged();return r;},{guard:true,quiet:true}).catch(e=>{report(e);throw e;});ready.then(()=>backups.daily()).catch(()=>{});return ready;
+}
+let referenceJob=null,lastReferenceCheck=null;
+async function refreshPlanningReference(force=false){
+ await initializeStorage();if(!active)throw Error("Open a budget in Settings.");
+ const context=await exclusive(async()=>({id:(await rpc("checkoutIdentity")).id,cached:await rpc("loadPlanningReference")}));
+ if(!context.id)throw Error("No checkout identity.");
+ if(!force&&lastReferenceCheck?.id===context.id)return {...lastReferenceCheck.result,snapshot:context.cached};
+ if(referenceJob?.id===context.id)return referenceJob.promise;
+ const job={id:context.id,promise:null};
+ job.promise=(async()=>{
+  let result;
+  try{
+   const manifestStarted=performance.now();
+   let manifest;
+   try{manifest=await checkReferenceManifest(context.cached?.manifest);}
+   finally{log("Planning reference manifest check · "+(performance.now()-manifestStarted).toFixed(1)+" ms");}
+   let cached=context.cached;
+   if(manifest){
+    cached=await processing("Downloading planning reference data…",async()=>{
+     const started=performance.now();let next;
+     try{next=await fetchReferenceSnapshot(manifest);}
+     finally{log("Planning reference download and validation · "+(performance.now()-started).toFixed(1)+" ms");}
+     stage("Validating and saving planning reference data…");
+     return exclusive(async()=>{
+      if((await rpc("checkoutIdentity")).id!==context.id)throw Error("Budget changed during reference download.");
+      return rpc("savePlanningReference",next,context.id);
+     });
+    });
+   }else{
+    cached=await exclusive(async()=>{
+     if((await rpc("checkoutIdentity")).id!==context.id)throw Error("Budget changed during reference check.");
+     return rpc("loadPlanningReference");
+    });
+   }
+   result={snapshot:cached,status:manifest?"updated":"current",message:"Reference data "+cached.manifest.version+" · "+(manifest?"downloaded":"current")};
+   log(result.message);
+  }catch(e){
+   const cached=await exclusive(async()=>{if((await rpc("checkoutIdentity")).id!==context.id)throw Error("Budget changed during reference download.");return rpc("loadPlanningReference");});
+   result={snapshot:cached,status:cached?"cached":"unavailable",message:cached?"Offline or update unavailable; using cached "+cached.manifest.version:"Reference download unavailable; calculator can use bundled 2026–2027 values.",error:e.message};
+   log("Planning reference: "+e.message);
+  }
+  lastReferenceCheck={id:context.id,at:Date.now(),result};return result;
+ })().finally(()=>{if(referenceJob===job)referenceJob=null;});
+ referenceJob=job;return job.promise;
 }
 async function read(method,...args){await initializeStorage();return exclusive(()=>rpc(method,...args));}
-async function write(method,args,{refresh=true,onCommitted=null}={}){
+async function write(method,args,{refresh=true,refreshCategories=false,onCommitted=null}={}){
  await initializeStorage();if(!active)throw Error("Open a budget in Settings.");
- const result=await exclusive(()=>rpc(method,...args));if(onCommitted){try{onCommitted(result);}catch(e){log("Post-commit cleanup: "+e.message);}}if(refresh)changed();else notifyHistory();void backups.daily();return result;
+ let categoryRefreshFailed=false;
+ const result=await exclusive(async()=>{const saved=await rpc(method,...args);if(refreshCategories){try{const metadata=await rpc("loadMetadata");if(!metadata)throw Error("Category metadata unavailable");window.TransactionLookups.setImportedCategories(metadata.categoryNames,metadata.visibleCategoryNames);}catch(e){categoryRefreshFailed=true;log("Post-commit category lookup refresh: "+e.message);}}return saved;});if(onCommitted){try{onCommitted(result);}catch(e){log("Post-commit cleanup: "+e.message);}}if(refresh||categoryRefreshFailed)changed();else notifyHistory();void backups.daily();return result;
 }
 function exportFilename(now=new Date()){
  const pad=n=>String(n).padStart(2,"0"),date=now.getFullYear()+pad(now.getMonth()+1)+pad(now.getDate()),time=pad(now.getHours())+pad(now.getMinutes())+pad(now.getSeconds())+"-"+String(now.getMilliseconds()).padStart(3,"0");
@@ -161,12 +209,12 @@ function confirmSwitch(oldName,newName){
   document.body.append(d);d.showModal();d.querySelector("[data-cancel]").focus();
  });
 }
-function schemaNotice(title,message,question=false){
+function schemaNotice(title,message,question=false,actionLabel="Upgrade and Load"){
  return new Promise(resolve=>{
   const d=document.createElement("dialog");d.id="mfp-switch-confirm";d.style.cssText="max-width:min(92vw,420px);padding:16px;border:1px solid #aab8c5;border-radius:10px;color:#222;background:white";
   d.innerHTML='<h3 style="margin-top:0"></h3><p></p><div style="display:grid;gap:8px"><button type="button" data-ok></button><button type="button" data-cancel>Cancel</button></div>';
   d.querySelector("h3").textContent=title;d.querySelector("p").textContent=message;
-  const ok=d.querySelector("[data-ok]"),cancel=d.querySelector("[data-cancel]");ok.textContent=question?"Upgrade and Load":"OK";cancel.hidden=!question;
+  const ok=d.querySelector("[data-ok]"),cancel=d.querySelector("[data-cancel]");ok.textContent=question?actionLabel:"OK";cancel.hidden=!question;
   const finish=value=>{d.close();d.remove();resolve(value);};
   ok.onclick=()=>finish(true);cancel.onclick=()=>finish(false);d.addEventListener("cancel",e=>{e.preventDefault();finish(!question);});
   document.body.append(d);d.showModal();(question?cancel:ok).focus();
@@ -181,8 +229,10 @@ async function switchTo(handle){
   
   step("Verify selected database: "+handle.name);
   const candidate=await snapshot(handle);await rpc("validateCheckoutFile",candidate.bytes);
-  const sourceSchema=new DataView(candidate.bytes.buffer,candidate.bytes.byteOffset,candidate.bytes.byteLength).getUint32(60),targetSchema=8,upgrading=sourceSchema<targetSchema;
-  if(upgrading&&!await schemaNotice("Database schema upgrade","This database is DS"+sourceSchema+". It must be upgraded to DS"+targetSchema+" to support scheduled transactions. The conversion affects the OPFS working copy; the external file is unchanged until you explicitly Check In Now. Continue?",true)){loadStage("Upgrade cancelled; current budget unchanged.");return false;}
+  // Explicit Load Budget always installs the selected snapshot, even for the current file or identical bytes.
+  // Preserve the normal schema-upgrade and unchecked-in-changes safeguards below.
+  const sourceSchema=new DataView(candidate.bytes.buffer,candidate.bytes.byteOffset,candidate.bytes.byteLength).getUint32(60),targetSchema=10,upgrading=sourceSchema<targetSchema;
+  if(upgrading&&!await schemaNotice("Database schema upgrade","This database is DS"+sourceSchema+". It must be upgraded to DS"+targetSchema+" to support financial planning. Existing undo/redo history will be cleared. The conversion affects the OPFS working copy; the external file is unchanged until you explicitly Check In Now. Continue?",true)){loadStage("Upgrade cancelled; current budget unchanged.");return false;}
   if(active){
    if(st.phase==="switching")throw Error("An interrupted budget switch is pending. Reopen the application first.");
    if((!st.clean||st.restoreHold||st.recovery||st.simulation)&&!await confirmSwitch(oldName,handle.name)){loadStage("Load cancelled; current budget unchanged.");return false;}
@@ -194,7 +244,7 @@ async function switchTo(handle){
    const result=await provider.begin(handle,{confirmed:true,source:candidate});if(!result)throw Error("The selected database was not installed.");
   }
   const identity=await rpc("checkoutIdentity");
-  if(!identity.connected||identity.id!==provider.record?.id||!provider.status(client.revision).bound||!await sameSource(provider.record.handle,handle))throw Error("The selected file did not become the active budget.");
+  if(!identity.connected||identity.id!==provider.record?.id||!provider.status(client.revision).bound||!(provider.record.handle===handle||await sameSource(provider.record.handle,handle)))throw Error("The selected file did not become the active budget.");
   if(identity.schema!==targetSchema)throw Error("Loaded database schema could not be verified as DS"+targetSchema+".");
   active=true;await refreshPermission();sync.contextChanged();sync.setEnabled(autoAllowed());changed();
   if(upgrading){const notice="Database successfully upgraded from DS"+sourceSchema+" to DS"+identity.schema+".";loadStage(notice+" Loaded "+handle.name+".");await schemaNotice("Database upgrade complete",notice+" The upgraded working copy is saved in OPFS. Use Check In Now to update your selected external file.");}else loadStage("Loaded "+handle.name+".");void backups.daily();return true;
@@ -224,7 +274,7 @@ export function installPanel(){
  const host=$("accountContent");if(!host||$("pageTitle")?.textContent!=="Settings")return;
  if($("mfp-database-storage")){render();return;}
  const section=document.createElement("section");section.id="mfp-database-storage";section.className="panel";section.innerHTML='<h3>Database Status</h3><p id="integration-storage-status" role="status"></p><p id="integration-status-warning" role="alert" style="color:#b52222;font-weight:600" hidden></p><div class="mfp-settings-actions"><button class="mfp-settings-action" id="integration-checkin">Check In Now</button><button class="mfp-settings-action" id="integration-status-export">Export Budget</button><button class="mfp-settings-action" id="integration-verify">Verify Database</button></div><p>All changes are committed to the local OPFS working database. Local automatic check-in runs silently when write permission is already available. OneDrive check-in is explicit. Otherwise, Check In Now requests permission and writes a verified snapshot to the external file. Check in before using another device. Conflicts stop external writes.</p><details><summary>Database diagnostics</summary><button class="mfp-settings-action" id="integration-copy-log">Copy Diagnostics</button><pre id="integration-diagnostics" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto"></pre></details><details><summary>Advanced storage recovery tools</summary><p>For a missing or conflicting external file, preserve the working copy in a new file. These are not encrypted backup operations.</p><div class="mfp-settings-actions"><button class="mfp-settings-action" id="integration-recover">Recover to new file — download</button><button class="mfp-settings-action" id="integration-attach" hidden>Connect recovered file</button><button class="mfp-settings-action" id="integration-clear">Clear failed open journal</button></div><p id="integration-recovery-name"></p></details>';
- const load=document.createElement("section");load.id="local-database-setup";load.className="panel";load.innerHTML='<h3>Load Budget</h3><p id="integration-load-status"></p><p id="integration-load-warning" role="alert" style="color:#b52222;font-weight:600" hidden></p><p>Choose a local or OneDrive schema-6, schema-7 or schema-8 budget file. For an older schema-5 budget, use Upgrade Schema 5 in Backup &amp; Recovery. You can load a different budget even during a conflict. The selected file is validated first; unchecked-in changes require confirmation before replacement. Export creates a separate, unencrypted SQLite file.</p><div class="mfp-settings-actions"><button type="button" class="mfp-settings-action" id="integration-open">Load Budget</button><button type="button" class="mfp-settings-action" id="integration-export">Export Budget (Unencrypted)</button></div>';host.prepend(section);section.after(load);backups.install(host);
+ const load=document.createElement("section");load.id="local-database-setup";load.className="panel";load.innerHTML='<h3>Load Budget</h3><p id="integration-load-status"></p><p id="integration-load-warning" role="alert" style="color:#b52222;font-weight:600" hidden></p><p>Choose a local or OneDrive schema-6 through schema-10 budget file. For an older schema-5 budget, use Upgrade Legacy Database in Backup &amp; Recovery. You can load a different budget even during a conflict. The selected file is validated first; unchecked-in changes require confirmation before replacement. Export creates a separate, unencrypted SQLite file.</p><div class="mfp-settings-actions"><button type="button" class="mfp-settings-action" id="integration-open">Load Budget</button><button type="button" class="mfp-settings-action" id="integration-export">Export Budget (Unencrypted)</button></div>';host.prepend(section);section.after(load);backups.install(host);
  
  $("integration-open").onclick=choose();
  $("integration-attach").onclick=choose(true);
@@ -239,8 +289,25 @@ export function installPanel(){
  render();
 }
 window.addEventListener("mfp-resume-onedrive",async e=>{await initializeStorage();installPanel();await $("mfp-database-storage")?._resumeOneDrive?.(e.detail.purpose);});
-const reads=["loadScheduledTransactions","matchScheduledTransaction","loadNetWorth","loadNetWorthActivity","loadReportCatalog","loadReportPostings","loadPayeeCatalog","loadBudgetReconciliation","loadReconciliation","prepareBudgetFile","readImportConfiguration","readImportPreviewData","loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];
+const reads=["loadPlanning","loadPlanningPreparation","loadScheduledTransactions","matchScheduledTransaction","loadNetWorth","loadNetWorthActivity","loadReportCatalog","loadReportPostings","loadPayeeCatalog","loadBudgetReconciliation","loadReconciliation","prepareBudgetFile","readImportConfiguration","readImportPreviewData","loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];
 export const api=Object.freeze({
+ refreshPlanningReference,
+ savePlanningGeneral:(...args)=>write("savePlanningGeneral",args,{refresh:false}),
+ saveActualIncomeTypes:(...args)=>write("saveActualIncomeTypes",args,{refresh:false}),
+  saveIncomeScenario:(...args)=>write("saveIncomeScenario",args,{refresh:false}),
+  deleteIncomeScenario:(...args)=>write("deleteIncomeScenario",args,{refresh:false}),
+  saveExpenseScenario:(...args)=>write("saveExpenseScenario",args,{refresh:false}),
+  deleteExpenseScenario:(...args)=>write("deleteExpenseScenario",args,{refresh:false}),
+  saveAssumptionScenario:(...args)=>write("saveAssumptionScenario",args,{refresh:false}),
+  deleteAssumptionScenario:(...args)=>write("deleteAssumptionScenario",args,{refresh:false}),
+  saveStrategyScenario:(...args)=>write("saveStrategyScenario",args,{refresh:false}),
+  deleteStrategyScenario:(...args)=>write("deleteStrategyScenario",args,{refresh:false}),
+  saveHouseholdScenario:(...args)=>write("saveHouseholdScenario",args,{refresh:false}),
+  deleteHouseholdScenario:(...args)=>write("deleteHouseholdScenario",args,{refresh:false}),
+  saveAssetsScenario:(...args)=>write("saveAssetsScenario",args,{refresh:false}),
+  deleteAssetsScenario:(...args)=>write("deleteAssetsScenario",args,{refresh:false}),
+  savePlanningPlan:(...args)=>write("savePlanningPlan",args,{refresh:false}),
+  deletePlanningPlan:(...args)=>write("deletePlanningPlan",args,{refresh:false}),
  maintainScheduled:(...args)=>write("maintainScheduled",args,{refresh:false}),
  dashboardBackupStatus:()=>backups.dashboardStatus(),
  initializeStorage,
@@ -252,11 +319,11 @@ export const api=Object.freeze({
  ...Object.fromEntries(["deleteSelectedTransactions","changeSelectedTransactionCategory","moveSelectedTransactions","setSelectedTransactionStatus"].map(n=>[n,(...args)=>write(n,args)])),
  commitEmpowerImport:(raw,selection,baseline,draftId,onCommitted)=>write("commitEmpowerImport",[raw,selection,baseline,draftId],{onCommitted}),
  saveImportConfiguration:(config,baseline)=>write("saveImportConfiguration",[config,baseline],{refresh:false}),
- saveAccount:(account,values,baseline)=>write("maintainAccount",[account?.id??null,values,baseline]),
+ saveAccount:(account,values,baseline,options={})=>write("maintainAccount",[account?.id??null,values,baseline],{refresh:options.refresh!==false}),
  saveAccountOrder:async ids=>{await initializeStorage();if(!active)throw Error("Open a budget in Settings.");const result=await exclusive(async()=>rpc("saveAccountOrder",ids,await rpc("captureConcurrency")));notifyHistory();return result;},
  saveBudgetAssignment:(month,id,amount,months,baseline,previous,previousHandling)=>write("saveBudgetAssignment",[month,id,amount,months,baseline,previous,previousHandling],{refresh:false}),
  saveBudgetOrder:(groups,categories,baseline)=>write("saveBudgetOrder",[groups,categories,baseline],{refresh:false}),
- saveBudgetCategory:(...args)=>write("saveBudgetCategory",args,{refresh:false}),
+ saveBudgetCategory:(...args)=>write("saveBudgetCategory",args,{refresh:false,refreshCategories:true}),
  saveOverspendingHandling:(...args)=>write("saveOverspendingHandling",args,{refresh:false}),
  copyBudgetForward:(...args)=>write("copyBudgetForward",args,{refresh:false}),
  historyInfo:()=>read("historyList"),

@@ -1,0 +1,50 @@
+[
+	{
+		"Year": 2026,
+		"FilingStatus": "Single",
+		"BaseDeduction": 16100.00,
+		"Over65": 2050.00,
+		"OBB65Plus": 6000.00,
+		"Senior": 6000.00,
+		"MagiLower": 75000.00,
+		"MagiUpper": 175000.00,
+		"StartYear": 2026,
+		"ThruYear":  2028
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Mfs",
+		"BaseDeduction": 16100.00,
+		"Over65": 2050.00,
+		"OBB65Plus": 6000.00,
+		"Senior": 6000.00,
+		"MagiLower": 75000.00,
+		"MagiUpper": 175000.00,
+		"StartYear": 2026,
+		"ThruYear": 2028
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Mfj",
+		"BaseDeduction": 32200.00,
+		"Over65": 1650.00,
+		"OBB65Plus": 6000.00,
+		"Senior": 6000.00,
+		"MagiLower": 150000.00,
+		"MagiUpper": 350000.00,
+		"StartYear": 2026,
+		"ThruYear": 2028
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Hoh",
+		"BaseDeduction": 24150.00,
+		"Over65": 2050.00,
+		"OBB65Plus": 6000.00,
+		"Senior": 6000.00,
+		"MagiLower": 75000.00,
+		"MagiUpper": 175000.00,
+		"StartYear": 2026,
+		"ThruYear": 2028
+	}
+]

@@ -1,0 +1,173 @@
+[
+	{
+		"Year": 2026,
+		"FilingStatus": "Single",
+		"Tier": 0,
+		"Upper": 109000,
+		"PartB": 202.90,
+		"PartD": 0.00
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Single",
+		"Tier": 1,
+		"Upper": 137000,
+		"PartB": 284.10,
+		"PartD": 14.50
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Single",
+		"Tier": 2,
+		"Upper": 171000,
+		"PartB": 405.80,
+		"PartD": 37.50
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Single",
+		"Tier": 3,
+		"Upper": 205000,
+		"PartB": 527.50,
+		"PartD": 60.40
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Single",
+		"Tier": 4,
+		"Upper": 500000,
+		"PartB": 649.20,
+		"PartD": 83.30
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Single",
+		"Tier": 5,
+		"Upper": 99999999,
+		"PartB": 689.90,
+		"PartD": 91.00
+	},
+
+	{
+		"Year": 2026,
+		"FilingStatus": "Mfj",
+		"Tier": 0,
+		"Upper": 218000,
+		"PartB": 202.90,
+		"PartD": 0.00
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Mfj",
+		"Tier": 1,
+		"Upper": 274000,
+		"PartB": 284.10,
+		"PartD": 14.50
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Mfj",
+		"Tier": 2,
+		"Upper": 342000,
+		"PartB": 405.80,
+		"PartD": 37.50
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Mfj",
+		"Tier": 3,
+		"Upper": 410000,
+		"PartB": 527.50,
+		"PartD": 60.40
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Mfj",
+		"Tier": 4,
+		"Upper": 750000,
+		"PartB": 649.20,
+		"PartD": 83.30
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Mfj",
+		"Tier": 5,
+		"Upper": 99999999,
+		"PartB": 689.90,
+		"PartD": 91.00
+	},
+
+	{
+		"Year": 2026,
+		"FilingStatus": "Mfs",
+		"Tier": 0,
+		"Upper": 109000,
+		"PartB": 202.90,
+		"PartD": 0.00
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Mfs",
+		"Tier": 1,
+		"Upper": 391000,
+		"PartB": 649.20,
+		"PartD": 83.30
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Mfs",
+		"Tier": 2,
+		"Upper": 99999999,
+		"PartB": 689.90,
+		"PartD": 91.00
+	},
+
+	{
+		"Year": 2026,
+		"FilingStatus": "Hoh",
+		"Tier": 0,
+		"Upper": 109000,
+		"PartB": 202.90,
+		"PartD": 0.00
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Hoh",
+		"Tier": 1,
+		"Upper": 137000,
+		"PartB": 284.10,
+		"PartD": 14.50
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Hoh",
+		"Tier": 2,
+		"Upper": 171000,
+		"PartB": 405.80,
+		"PartD": 37.50
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Hoh",
+		"Tier": 3,
+		"Upper": 205000,
+		"PartB": 527.50,
+		"PartD": 60.40
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Hoh",
+		"Tier": 4,
+		"Upper": 500000,
+		"PartB": 649.20,
+		"PartD": 83.30
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Hoh",
+		"Tier": 5,
+		"Upper": 99999999,
+		"PartB": 689.90,
+		"PartD": 91.00
+	}
+]

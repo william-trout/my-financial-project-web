@@ -1,0 +1,26 @@
+[
+	{
+		"Year": 2026,
+		"FilingStatus": "Single",
+		"Threshold50": 25000.00,
+		"Threshold85": 34000.00
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Mfj",
+		"Threshold50": 32000.00,
+		"Threshold85": 44000.00
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Mfs",
+		"Threshold50": 25000.00,
+		"Threshold85": 34000.00
+	},
+	{
+		"Year": 2026,
+		"FilingStatus": "Hoh",
+		"Threshold50": 25000.00,
+		"Threshold85": 34000.00
+	}
+]

@@ -1,0 +1,1119 @@
+{
+  "source": "fb05b89e3cb0acd1994514838e2eb7929d5caa08",
+  "year": 2026,
+  "scope": "full projection, original assertions against first year",
+  "total": 27,
+  "passed": 27,
+  "results": [
+    {
+      "name": "Baseline_NoTaxes_NoSS_NoRMD",
+      "checks": [
+        {
+          "field": "WithdrawFromTaxable",
+          "expected": "≈42400",
+          "actual": 42434.8,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "40000",
+          "actual": 40000,
+          "pass": true
+        },
+        {
+          "field": "EndTaxable",
+          "expected": "≈960000",
+          "actual": 957565.2,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 19,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 0,
+        "SpendableIncome": 40000,
+        "TotalAssets": 957565.2
+      }
+    },
+    {
+      "name": "SS_Only_NoTaxes",
+      "checks": [
+        {
+          "field": "WithdrawFromTaxable",
+          "expected": "≈22400",
+          "actual": 22434.8,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "≈50000",
+          "actual": 50000,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 17,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 0,
+        "SpendableIncome": 50000,
+        "TotalAssets": 477565.2
+      }
+    },
+    {
+      "name": "SS_Taxation_50_85_Cliffs",
+      "checks": [
+        {
+          "field": "TaxableSs",
+          "expected": "≈11700",
+          "actual": 11669.58,
+          "pass": true
+        },
+        {
+          "field": "WithdrawFromTaxable",
+          "expected": "20000-25000",
+          "actual": 22434.8,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "≈60000",
+          "actual": 60000,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 17,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 0,
+        "SpendableIncome": 60000,
+        "TotalAssets": 477565.2
+      }
+    },
+    {
+      "name": "RMD_Enforced",
+      "checks": [
+        {
+          "field": "Rmd",
+          "expected": "≈40650",
+          "actual": 40650.41,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "≈80000",
+          "actual": 80000,
+          "pass": true
+        }
+      ],
+      "unchecked": [
+        {
+          "key": "withdrawForLiving",
+          "expected": "49000-55000",
+          "reason": "Not checked by original C# AssertCase"
+        }
+      ],
+      "pass": true,
+      "years": 12,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 91153.92,
+        "SpendableIncome": 80000,
+        "TotalAssets": 902148.93
+      }
+    },
+    {
+      "name": "RothWindow_Age60_63",
+      "checks": [
+        {
+          "field": "RothConversion",
+          "expected": "fills 12% and 22% brackets",
+          "pass": true,
+          "description": "TaxableIncome >= 12% upper"
+        },
+        {
+          "field": "RothConversion",
+          "expected": "fills 12% and 22% brackets",
+          "pass": true,
+          "description": "TaxableIncome <= 22% upper"
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "≈60000",
+          "actual": 60000,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 15,
+      "firstYear": {
+        "RothConversion": 243600,
+        "TaxableIncome": 211400,
+        "SpendableIncome": 60000,
+        "TotalAssets": 1104068
+      }
+    },
+    {
+      "name": "IRMAA_Cliff_Age64",
+      "checks": [
+        {
+          "field": "RothConversion",
+          "expected": "stops before IRMAA tier 0",
+          "pass": true,
+          "description": "MAGI below tier 0"
+        },
+        {
+          "field": "RothConversion",
+          "expected": "stops before IRMAA tier 0",
+          "pass": true,
+          "description": "No IRMAA applied"
+        }
+      ],
+      "unchecked": [
+        {
+          "key": "irmaaApplied",
+          "expected": "tier 0",
+          "reason": "Original C# AssertBehavior has no matching branch"
+        }
+      ],
+      "pass": true,
+      "years": 25,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 0,
+        "SpendableIncome": 60000,
+        "TotalAssets": 980000
+      }
+    },
+    {
+      "name": "ACA_Cliff_Age62",
+      "checks": [
+        {
+          "field": "RothConversion",
+          "expected": "stops before ACA cliff",
+          "pass": true,
+          "description": "No conversion"
+        },
+        {
+          "field": "RothConversion",
+          "expected": "stops before ACA cliff",
+          "pass": true,
+          "description": "Net premium below 200"
+        }
+      ],
+      "unchecked": [
+        {
+          "key": "netPremium",
+          "expected": "low or subsidized",
+          "reason": "Original C# AssertBehavior has no matching branch"
+        }
+      ],
+      "pass": true,
+      "years": 18,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 0,
+        "SpendableIncome": 40000,
+        "TotalAssets": 1010000
+      }
+    },
+    {
+      "name": "HighIncome_Retiree_PreSECURE",
+      "checks": [
+        {
+          "field": "Agi",
+          "expected": "≈60227",
+          "actual": 60226.6,
+          "pass": true
+        },
+        {
+          "field": "RothConversion",
+          "expected": "≈10825",
+          "actual": 10825,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "≈80000",
+          "actual": 80000.01,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 26,
+      "firstYear": {
+        "RothConversion": 10825,
+        "TaxableIncome": 30076.6,
+        "SpendableIncome": 80000.01,
+        "TotalAssets": 1779204
+      }
+    },
+    {
+      "name": "HighIncome_Retiree_SECURE2_OptimizeToIRMAA",
+      "checks": [
+        {
+          "field": "Rmd",
+          "expected": "≈56600",
+          "actual": 56603.77,
+          "pass": true
+        },
+        {
+          "field": "Agi",
+          "expected": "≈112854",
+          "actual": 112853.77,
+          "pass": true
+        },
+        {
+          "field": "RothConversion",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "≈80000",
+          "actual": 80000.00000000001,
+          "pass": true
+        },
+        {
+          "field": "QcdOptimized",
+          "expected": "≈2000",
+          "actual": 2000,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 26,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 84975,
+        "SpendableIncome": 80000.00000000001,
+        "TotalAssets": 1712554.93
+      }
+    },
+    {
+      "name": "HighIncome_Retiree_SECURE2_None",
+      "checks": [
+        {
+          "field": "Rmd",
+          "expected": "≈56600",
+          "actual": 56603.77,
+          "pass": true
+        },
+        {
+          "field": "Agi",
+          "expected": "≈133450",
+          "actual": 133458.77,
+          "pass": true
+        },
+        {
+          "field": "RothConversion",
+          "expected": "≈18605",
+          "actual": 18605,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "≈80000",
+          "actual": 80000.00000000001,
+          "pass": true
+        },
+        {
+          "field": "QcdOptimized",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 26,
+      "firstYear": {
+        "RothConversion": 18605,
+        "TaxableIncome": 105699.99999999999,
+        "SpendableIncome": 80000.00000000001,
+        "TotalAssets": 1707995.43
+      }
+    },
+    {
+      "name": "EarlyRetiree_Age55",
+      "checks": [
+        {
+          "field": "RothConversion",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "≈50000",
+          "actual": 50000,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 15,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 0,
+        "SpendableIncome": 50000,
+        "TotalAssets": 950000
+      }
+    },
+    {
+      "name": "NegativeWithdrawalNeed",
+      "checks": [
+        {
+          "field": "SpendableIncome",
+          "expected": "≈82209",
+          "actual": 82929.2,
+          "pass": true
+        }
+      ],
+      "unchecked": [
+        {
+          "key": "totalWithdrawal",
+          "expected": "0",
+          "reason": "Not checked by original C# AssertCase"
+        }
+      ],
+      "pass": true,
+      "years": 51,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 40700,
+        "SpendableIncome": 82929.2,
+        "TotalAssets": 500000
+      }
+    },
+    {
+      "name": "FullDepletion",
+      "checks": [
+        {
+          "field": "WithdrawFrom401k",
+          "expected": "≈20000",
+          "actual": 20000,
+          "pass": true
+        },
+        {
+          "field": "WithdrawFromTaxable",
+          "expected": "≈10000",
+          "actual": 10000,
+          "pass": true
+        },
+        {
+          "field": "WithdrawFromRoth",
+          "expected": "≈5000",
+          "actual": 5000,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "<100000",
+          "actual": 51575.1,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 1,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 0,
+        "SpendableIncome": 51575.1,
+        "TotalAssets": 0
+      }
+    },
+    {
+      "name": "RMD_Only_Depletion",
+      "checks": [
+        {
+          "field": "Rmd",
+          "expected": "≈610",
+          "actual": 609.76,
+          "pass": true
+        },
+        {
+          "field": "WithdrawFrom401k",
+          "expected": "≈13010",
+          "actual": 13009.76,
+          "pass": true
+        },
+        {
+          "field": "WithdrawFromTaxable",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "WithdrawFromRoth",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "RothConversion",
+          "expected": "≈12400",
+          "actual": 12400,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "≈27500",
+          "actual": 27565.200000000004,
+          "pass": true
+        }
+      ],
+      "unchecked": [
+        {
+          "key": "totalWithdrawal",
+          "expected": "≈11160",
+          "reason": "Not checked by original C# AssertCase"
+        }
+      ],
+      "pass": true,
+      "years": 42,
+      "firstYear": {
+        "RothConversion": 12400,
+        "TaxableIncome": 0,
+        "SpendableIncome": 27565.200000000004,
+        "TotalAssets": 14390.24
+      }
+    },
+    {
+      "name": "RothOnly_Depletion",
+      "checks": [
+        {
+          "field": "WithdrawFromRoth",
+          "expected": "≈20000",
+          "actual": 20000,
+          "pass": true
+        },
+        {
+          "field": "WithdrawFromTaxable",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "WithdrawFrom401k",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "<30000",
+          "actual": 17565.2,
+          "pass": true
+        }
+      ],
+      "unchecked": [
+        {
+          "key": "totalWithdrawal",
+          "expected": "≈20000",
+          "reason": "Not checked by original C# AssertCase"
+        }
+      ],
+      "pass": true,
+      "years": 1,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 0,
+        "SpendableIncome": 17565.2,
+        "TotalAssets": 0
+      }
+    },
+    {
+      "name": "TaxableOnly_Depletion",
+      "checks": [
+        {
+          "field": "WithdrawFromTaxable",
+          "expected": "≈15000",
+          "actual": 15000,
+          "pass": true
+        },
+        {
+          "field": "WithdrawFrom401k",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "WithdrawFromRoth",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "<40000",
+          "actual": 15000,
+          "pass": true
+        },
+        {
+          "field": "EndTaxable",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        }
+      ],
+      "unchecked": [
+        {
+          "key": "totalWithdrawal",
+          "expected": "≈15000",
+          "reason": "Not checked by original C# AssertCase"
+        }
+      ],
+      "pass": true,
+      "years": 1,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 0,
+        "SpendableIncome": 15000,
+        "TotalAssets": 0
+      }
+    },
+    {
+      "name": "QCD_Optimization",
+      "checks": [
+        {
+          "field": "Rmd",
+          "expected": "≈20300",
+          "actual": 20325.2,
+          "pass": true
+        },
+        {
+          "field": "QcdOptimized",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "TaxableSs",
+          "expected": "<20000",
+          "actual": 9876.42,
+          "pass": true
+        },
+        {
+          "field": "Agi",
+          "expected": "<70000",
+          "actual": 69453.18,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "≈60000",
+          "actual": 60000.00000000001,
+          "pass": true
+        },
+        {
+          "field": "RothConversion",
+          "expected": "≈12348",
+          "actual": 12348.38,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 13,
+      "firstYear": {
+        "RothConversion": 12348.38,
+        "TaxableIncome": 39303.17999999999,
+        "SpendableIncome": 60000.00000000001,
+        "TotalAssets": 452771.62
+      }
+    },
+    {
+      "name": "IRMAA_Cliff_Test",
+      "checks": [
+        {
+          "field": "RothConversion",
+          "expected": "<20000",
+          "actual": 12400,
+          "pass": true
+        },
+        {
+          "field": "IrmaaApplied",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "Agi",
+          "expected": "<109000",
+          "actual": 29834.8,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "≈50000",
+          "actual": 50000,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 23,
+      "firstYear": {
+        "RothConversion": 12400,
+        "TaxableIncome": 0,
+        "SpendableIncome": 50000,
+        "TotalAssets": 782565.2
+      }
+    },
+    {
+      "name": "ACA_Cliff_Test",
+      "checks": [
+        {
+          "field": "RothConversion",
+          "expected": "<15000",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "NetPremium",
+          "expected": "<5000",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "Agi",
+          "expected": "<55000",
+          "actual": 42977.26,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "≈40000",
+          "actual": 39999.990000000005,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 12,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 26877.260000000002,
+        "SpendableIncome": 39999.990000000005,
+        "TotalAssets": 557022.74
+      }
+    },
+    {
+      "name": "Depletion_WithSolverAdjustments",
+      "checks": [
+        {
+          "field": "WithdrawFrom401k",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "WithdrawFromTaxable",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "WithdrawFromRoth",
+          "expected": "60000",
+          "actual": 60000,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "140000-150000",
+          "actual": 141565.2,
+          "pass": true
+        },
+        {
+          "field": "EndRoth",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        }
+      ],
+      "unchecked": [
+        {
+          "key": "totalWithdrawal",
+          "expected": "≈56000",
+          "reason": "Not checked by original C# AssertCase"
+        }
+      ],
+      "pass": true,
+      "years": 1,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 0,
+        "SpendableIncome": 141565.2,
+        "TotalAssets": 0
+      }
+    },
+    {
+      "name": "QCD with Conversion",
+      "checks": [
+        {
+          "field": "QcdOptimized",
+          "expected": ">0",
+          "actual": 2000,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 16,
+      "firstYear": {
+        "RothConversion": 6814.15,
+        "TaxableIncome": 48394.08,
+        "SpendableIncome": 19999.99000000001,
+        "TotalAssets": 926270.0700000001
+      }
+    },
+    {
+      "name": "QCD reduces 401K balance",
+      "checks": [
+        {
+          "field": "QcdOptimized",
+          "expected": "≈20325",
+          "actual": 20325.2,
+          "pass": true
+        },
+        {
+          "field": "Rmd",
+          "expected": "≈20325",
+          "actual": 20325.2,
+          "pass": true
+        },
+        {
+          "field": "WithdrawFrom401k",
+          "expected": "≈25000",
+          "actual": 25000,
+          "pass": true
+        },
+        {
+          "field": "Magi",
+          "expected": "≈4675",
+          "actual": 4674.8,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 46,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 0,
+        "SpendableIncome": 0,
+        "TotalAssets": 475000
+      }
+    },
+    {
+      "name": "RMD Forced to Taxable",
+      "checks": [
+        {
+          "field": "QcdOptimized",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "Rmd",
+          "expected": "≈377358",
+          "actual": 377358.49,
+          "pass": true
+        },
+        {
+          "field": "WithdrawFrom401k",
+          "expected": "≈377358",
+          "actual": 377358.49,
+          "pass": true
+        },
+        {
+          "field": "Magi",
+          "expected": "≈377358",
+          "actual": 377358.49,
+          "pass": true
+        },
+        {
+          "field": "SpendableIncome",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "WithdrawFromTaxable",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 48,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 353208.49,
+        "SpendableIncome": 0,
+        "TotalAssets": 9622641.51
+      }
+    },
+    {
+      "name": "Insufficient_Pre-Retirement_Income",
+      "checks": [
+        {
+          "field": "QcdOptimized",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "Rmd",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "Agi",
+          "expected": "≈50000",
+          "actual": 50000,
+          "pass": true
+        },
+        {
+          "field": "NetIncome",
+          "expected": "≈41180",
+          "actual": 41180,
+          "pass": true
+        },
+        {
+          "field": "LeftoverCash",
+          "expected": "≈-28820",
+          "actual": -28820,
+          "pass": true
+        },
+        {
+          "field": "DepositToTaxable",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "DepositToTraditional",
+          "expected": "10000",
+          "actual": 10000,
+          "pass": true
+        },
+        {
+          "field": "DepositToRoth",
+          "expected": "5000",
+          "actual": 5000,
+          "pass": true
+        },
+        {
+          "field": "EndTaxable",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "End401k",
+          "expected": "10000",
+          "actual": 10000,
+          "pass": true
+        },
+        {
+          "field": "EndRoth",
+          "expected": "5000",
+          "actual": 5000,
+          "pass": true
+        }
+      ],
+      "unchecked": [
+        {
+          "key": "startTaxable",
+          "expected": "10000",
+          "reason": "Not checked by original C# AssertCase"
+        }
+      ],
+      "pass": true,
+      "years": 9,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 33900,
+        "SpendableIncome": 41180,
+        "TotalAssets": 15000
+      }
+    },
+    {
+      "name": "Pre-Retirement_Income_Exceeds_Need",
+      "checks": [
+        {
+          "field": "QcdOptimized",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "Rmd",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "Agi",
+          "expected": "110000",
+          "actual": 110000,
+          "pass": true
+        },
+        {
+          "field": "NetIncome",
+          "expected": "≈89630",
+          "actual": 89630,
+          "pass": true
+        },
+        {
+          "field": "LeftoverCash",
+          "expected": "≈29630",
+          "actual": 29630,
+          "pass": true
+        },
+        {
+          "field": "DepositToTaxable",
+          "expected": "≈29630",
+          "actual": 29630,
+          "pass": true
+        },
+        {
+          "field": "DepositToTraditional",
+          "expected": "10000",
+          "actual": 10000,
+          "pass": true
+        },
+        {
+          "field": "DepositToRoth",
+          "expected": "5000",
+          "actual": 5000,
+          "pass": true
+        },
+        {
+          "field": "EndTaxable",
+          "expected": "≈29630",
+          "actual": 29630,
+          "pass": true
+        },
+        {
+          "field": "End401k",
+          "expected": "10000",
+          "actual": 10000,
+          "pass": true
+        },
+        {
+          "field": "EndRoth",
+          "expected": "5000",
+          "actual": 5000,
+          "pass": true
+        }
+      ],
+      "unchecked": [
+        {
+          "key": "startTaxable",
+          "expected": "10000",
+          "reason": "Not checked by original C# AssertCase"
+        }
+      ],
+      "pass": true,
+      "years": 11,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 93900,
+        "SpendableIncome": 60000,
+        "TotalAssets": 44630
+      }
+    },
+    {
+      "name": "Traditional_Contributions_Increase_Traditional",
+      "checks": [
+        {
+          "field": "DepositToTraditional",
+          "expected": "15000",
+          "actual": 15000,
+          "pass": true
+        },
+        {
+          "field": "End401k",
+          "expected": "15000",
+          "actual": 15000,
+          "pass": true
+        },
+        {
+          "field": "EndRoth",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 9,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 0,
+        "SpendableIncome": 65000,
+        "TotalAssets": 15000
+      }
+    },
+    {
+      "name": "Roth_Contributions_Increase_Roth",
+      "checks": [
+        {
+          "field": "DepositToTraditional",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "DepositToRoth",
+          "expected": "15000",
+          "actual": 15000,
+          "pass": true
+        },
+        {
+          "field": "End401k",
+          "expected": "0",
+          "actual": 0,
+          "pass": true
+        },
+        {
+          "field": "EndRoth",
+          "expected": "15000",
+          "actual": 15000,
+          "pass": true
+        }
+      ],
+      "unchecked": [],
+      "pass": true,
+      "years": 9,
+      "firstYear": {
+        "RothConversion": 0,
+        "TaxableIncome": 0,
+        "SpendableIncome": 65000,
+        "TotalAssets": 15000
+      }
+    }
+  ]
+}

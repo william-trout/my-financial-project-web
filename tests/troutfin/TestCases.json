@@ -1,0 +1,643 @@
+[
+  {
+    "name": "Baseline_NoTaxes_NoSS_NoRMD",
+    "description": "Simple withdrawal: spendable must equal need.",
+    "inputs": {
+      "age": 65,
+      "ss": 0,
+      "pension": 0,
+      "otherIncome": 0,
+      "need": 40000,
+      "start401k": 0,
+      "startRoth": 0,
+      "startTaxable": 1000000,
+      "taxesOff": true,
+      "returnsOff": true,
+      "inflation": 0.025,
+      "filingStatus": "Single"
+    },
+    "expected": {
+      "withdrawFromTaxable": "≈42400",
+      "spendableIncome": "40000",
+      "endTaxable": "≈960000"
+    }
+  },
+
+  {
+    "name": "SS_Only_NoTaxes",
+    "description": "SS + withdrawal to fill gap.",
+    "inputs": {
+      "age": 67,
+      "ss": 30000,
+      "need": 50000,
+      "startTaxable": 500000,
+      "taxesOff": true,
+      "returnsOff": true,
+      "inflation": 0.025,
+      "filingStatus": "Single"
+    },
+    "expected": {
+      "withdrawFromTaxable": "≈22400",
+      "spendableIncome": "≈50000"
+    }
+  },
+
+  {
+    "name": "SS_Taxation_50_85_Cliffs",
+    "description": "Validates provisional income and SS taxation.",
+    "inputs": {
+      "age": 67,
+      "ss": 40000,
+      "need": 60000,
+      "startTaxable": 500000,
+      "inflation": 0.025,
+      "filingStatus": "Single",
+      "returnsOff": true
+    },
+    "expected": {
+      "taxableSS": "≈11700",
+      "withdrawFromTaxable": "20000-25000",
+      "spendableIncome": "≈60000"
+    }
+  },
+
+  {
+    "name": "RMD_Enforced",
+    "description": "RMD must be forced and spendable.",
+    "inputs": {
+      "age": 75,
+      "ss": 40000,
+      "need": 80000,
+      "start401k": 1000000,
+      "startTaxable": 0,
+      "inflation": 0.025,
+      "filingStatus": "Single",
+      "returnsOff": true,
+      "rothIntensity": 0.0
+    },
+    "expected": {
+      "rmd": "≈40650",
+      "withdrawForLiving": "49000-55000",
+      "spendableIncome": "≈80000"
+    }
+  },
+
+  {
+    "name": "RothWindow_Age60_63",
+    "description": "Large conversions before SS and RMD.",
+    "inputs": {
+      "age": 60,
+      "ss": 0,
+      "need": 60000,
+      "start401k": 1000000,
+      "startTaxable": 200000,
+      "filingStatus": "Mfj",
+      "inflation": 0.025,
+      "returnsOff": true,
+      "RothStrategyType": "BracketFill_IgnoreAllLimits"
+    },
+    "expected": {
+      "rothConversion": "fills 12% and 22% brackets",
+      "spendableIncome": "≈60000"
+    }
+  },
+
+  {
+    "name": "IRMAA_Cliff_Age64",
+    "description": "Conversions limited by IRMAA tier 0.",
+    "inputs": {
+      "age": 64,
+      "ss": 40000,
+      "need": 60000,
+      "start401k": 1000000,
+      "filingStatus": "Mfj",
+      "inflation": 0.025,
+      "returnsOff": true
+    },
+    "expected": {
+      "rothConversion": "stops before IRMAA tier 0",
+      "irmaaApplied": "tier 0"
+    }
+  },
+
+  {
+    "name": "ACA_Cliff_Age62",
+    "description": "Conversions limited by ACA subsidy cliff.",
+    "inputs": {
+      "age": 62,
+      "ss": 0,
+      "need": 40000,
+      "start401k": 1000000,
+      "startTaxable": 50000,
+      "filingStatus": "Single",
+      "inflation": 0.025,
+      "returnsOff": true
+    },
+    "expected": {
+      "rothConversion": "stops before ACA cliff",
+      "netPremium": "low or subsidized"
+    }
+  },
+
+  {
+    "name": "HighIncome_Retiree_PreSECURE",
+    "description": "Retirement income > working income.",
+    "inputs": {
+      "age": 72,
+      "ss": 45000,
+      "pension": 20000,
+      "start401k": 1500000,
+      "startTaxable": 300000,
+      "need": 80000,
+      "inflation": 0.025,
+      "filingStatus": "Single",
+      "returnsOff": true
+    },
+    "expected": {
+      "agi": "≈60227",
+      "rothConversion": "≈10825",
+      "spendableIncome": "≈80000"
+    }
+  },
+
+  {
+    "name": "HighIncome_Retiree_SECURE2_OptimizeToIRMAA",
+    "description": "Retirement income > working income.",
+    "inputs": {
+      "age": 73,
+      "ss": 45000,
+      "pension": 20000,
+      "start401k": 1500000,
+      "startTaxable": 300000,
+      "need": 80000,
+      "inflation": 0.025,
+      "filingStatus": "Single",
+      "returnsOff": true,
+      "qcdStrategyType": "OptimizeToIRMAA",
+      "rothStrategyType": "BracketFill_IRMAA"
+    },
+    "expected": {
+      "rmd": "≈56600",
+      "agi": "≈112854",
+      "rothConversion": "0",
+      "spendableIncome": "≈80000",
+      "qcd": "≈2000"
+    }
+  },
+
+  {
+    "name": "HighIncome_Retiree_SECURE2_None",
+    "description": "Retirement income > working income.",
+    "inputs": {
+      "age": 73,
+      "ss": 45000,
+      "pension": 20000,
+      "start401k": 1500000,
+      "startTaxable": 300000,
+      "need": 80000,
+      "inflation": 0.025,
+      "filingStatus": "Single",
+      "returnsOff": true,
+      "qcdStrategyType": "None",
+      "rothStrategyType": "IRMAA_Ignore"
+    },
+    "expected": {
+      "rmd": "≈56600",
+      "agi": "≈133450",
+      "rothConversion": "≈18605",
+      "spendableIncome": "≈80000",
+      "qcd": "0"
+    }
+  },
+
+  {
+    "name": "EarlyRetiree_Age55",
+    "description": "No SS, no RMD, low income → no conversions.",
+    "inputs": {
+      "age": 55,
+      "ss": 0,
+      "need": 50000,
+      "start401k": 800000,
+      "startTaxable": 200000,
+      "inflation": 0.025,
+      "filingStatus": "Single",
+      "returnsOff": true
+    },
+    "expected": {
+      "rothConversion": "0",
+      "spendableIncome": "≈50000"
+    }
+  },
+
+  {
+    "name": "NegativeWithdrawalNeed",
+    "description": "Income > need → no withdrawals.",
+    "inputs": {
+      "age": 70,
+      "ss": 50000,
+      "pension": 40000,
+      "need": 60000,
+      "start401k": 500000,
+      "inflation": 0.025,
+      "filingStatus": "Single",
+      "returnsOff": true
+    },
+    "expected": {
+      "totalWithdrawal": "0",
+      "spendableIncome": "≈82209"
+    }
+  },
+
+  {
+    "name": "FullDepletion",
+    "description": "Withdrawals exceed assets → depletion.",
+    "inputs": {
+      "age": 80,
+      "ss": 20000,
+      "need": 100000,
+      "start401k": 20000,
+      "startTaxable": 10000,
+      "startRoth": 5000,
+      "inflation": 0.025,
+      "filingStatus": "Single",
+      "returnsOff": true
+    },
+    "expected": {
+      "withdrawFrom401k": "≈20000",
+      "withdrawFromTaxable": "≈10000",
+      "withdrawFromRoth": "≈5000",
+      "spendableIncome": "<100000"
+    }
+  },
+
+  {
+    "name": "RMD_Only_Depletion",
+    "description": "Small 401k at RMD age; RMD forced even though need is low.",
+    "inputs": {
+      "age": 75,
+      "ss": 30000,
+      "pension": 0,
+      "need": 20000,
+      "start401k": 15000,
+      "startTaxable": 0,
+      "startRoth": 0,
+      "inflation": 0.025,
+      "filingStatus": "Single",
+      "returnsOff": true,
+      "qcdStrategyType": "None"
+    },
+    "expected": {
+      "rmd": "≈610",
+      "withdrawFrom401k": "≈13010",
+      "withdrawFromTaxable": "0",
+      "withdrawFromRoth": "0",
+      "rothConversion": "≈12400",
+      "spendableIncome": "≈27500",
+      "totalWithdrawal": "≈11160"
+    }
+  },
+
+  {
+    "name": "RothOnly_Depletion",
+    "description": "Only Roth assets available; Roth fully depleted to meet need.",
+    "inputs": {
+      "age": 65,
+      "ss": 0,
+      "pension": 0,
+      "need": 30000,
+      "start401k": 0,
+      "startTaxable": 0,
+      "startRoth": 20000,
+      "inflation": 0.025,
+      "filingStatus": "Single",
+      "returnsOff": true
+    },
+    "expected": {
+      "withdrawFromRoth": "≈20000",
+      "withdrawFromTaxable": "0",
+      "withdrawFrom401k": "0",
+      "spendableIncome": "<30000",
+      "totalWithdrawal": "≈20000"
+    }
+  },
+
+  {
+    "name": "TaxableOnly_Depletion",
+    "description": "Only taxable assets available; depletion limited by balance.",
+    "inputs": {
+      "age": 62,
+      "ss": 0,
+      "pension": 0,
+      "need": 40000,
+      "start401k": 0,
+      "startTaxable": 15000,
+      "startRoth": 0,
+      "inflation": 0.025,
+      "filingStatus": "Single",
+      "returnsOff": true
+    },
+    "expected": {
+      "withdrawFromTaxable": "≈15000",
+      "withdrawFrom401k": "0",
+      "withdrawFromRoth": "0",
+      "spendableIncome": "<40000",
+      "endTaxable": "0",
+      "totalWithdrawal": "≈15000"
+    }
+  },
+
+  {
+    "name": "QCD_Optimization",
+    "description": "No planned charitable giving; QCD correctly not used even though RMD is large.",
+    "inputs": {
+      "age": 75,
+      "ss": 40000,
+      "pension": 0,
+      "otherIncome": 0,
+      "need": 60000,
+      "donations": 0,
+      "start401k": 500000,
+      "startTaxable": 0,
+      "startRoth": 0,
+      "inflation": 0.025,
+      "filingStatus": "Single",
+      "returnsOff": true,
+      "qcdStrategyType": "PlannedOnly",
+      "rothStrategyType": "BracketFill_IRMAA"
+    },
+    "expected": {
+      "rmd": "≈20300",
+      "qcd": "0",
+      "taxableSS": "<20000",
+      "agi": "<70000",
+      "spendableIncome": "≈60000",
+      "rothConversion": "≈12348"
+    }
+  },
+
+  {
+    "name": "IRMAA_Cliff_Test",
+    "description": "MAGI near IRMAA threshold; conversion limited by headroom.",
+    "inputs": {
+      "age": 67,
+      "ss": 35000,
+      "pension": 0,
+      "need": 50000,
+      "start401k": 800000,
+      "startTaxable": 0,
+      "startRoth": 0,
+      "inflation": 0.025,
+      "filingStatus": "Single",
+      "returnsOff": true,
+      "rothStrategyType": "BracketFill_IRMAA",
+      "rothIntensity": 1.0
+    },
+    "expected": {
+      "rothConversion": "<20000",
+      "irmaaApplied": "0",
+      "agi": "<109000",
+      "spendableIncome": "≈50000"
+    }
+  },
+
+  {
+    "name": "ACA_Cliff_Test",
+    "description": "MAGI near ACA subsidy cliff; conversion limited to preserve credit.",
+    "inputs": {
+      "age": 60,
+      "ss": 0,
+      "pension": 0,
+      "need": 40000,
+      "start401k": 600000,
+      "startTaxable": 0,
+      "startRoth": 0,
+      "inflation": 0.025,
+      "filingStatus": "Single",
+      "returnsOff": true,
+      "rothStrategyType": "BracketFill_IRMAA",
+      "rothIntensity": 1.0
+    },
+    "expected": {
+      "rothConversion": "<15000",
+      "netPremium": "<5000",
+      "agi": "<55000",
+      "spendableIncome": "≈40000"
+    }
+  },
+
+  {
+    "name": "Depletion_WithSolverAdjustments",
+    "description": "Engine must withdraw remaining assets instead of skipping withdrawal.",
+    "inputs": {
+      "age": 89,
+      "ss": 84000,
+      "need": 150000,
+      "start401k": 0,
+      "startTaxable": 0,
+      "startRoth": 60000,
+      "inflation": 0.025,
+      "filingStatus": "Single",
+      "returnsOff": true,
+      "taxesOff": false,
+      "rothStrategyType": "BracketFill_IRMAA",
+      "qcdStrategyType": "OptimizeToIRMAA"
+    },
+    "expected": {
+      "withdrawFrom401k": "0",
+      "withdrawFromTaxable": "0",
+      "withdrawFromRoth": "60000",
+      "totalWithdrawal": "≈56000",
+      "spendableIncome": "140000-150000",
+      "endRoth": "0"
+    }
+  },
+
+  {
+    "name": "QCD with Conversion",
+    "description": "At age 73 with a large IRA, planned giving of 2400 should produce QCD > 0 even when conversions are turned on.",
+    "inputs": {
+      "age": 73,
+      "ss": 0,
+      "need": 20000,
+      "donations": 10000,
+      "start401k": 1000000,
+      "startTaxable": 0,
+      "startRoth": 0,
+      "filingStatus": "Single",
+      "returnsOff": true,
+      "taxesOff": false,
+      "rothStrategyType": "BracketFill_IRMAA",
+      "rothIntensity": 1.0,
+      "qcdStrategyType": "OptimizeToIRMAA"
+    },
+    "expected": {
+      "qcd": ">0"
+    }
+  },
+
+  {
+    "name": "QCD reduces 401K balance",
+    "description": "At age 75 with a large IRA, with QCD optimzed to RMD should reduce 401K.",
+    "inputs": {
+      "age": 75,
+      "ss": 0,
+      "need": 0,
+      "donations": 25000,
+      "start401k": 500000,
+      "startTaxable": 0,
+      "startRoth": 0,
+      "filingStatus": "Single",
+      "returnsOff": true,
+      "taxesOff": false,
+      "rothStrategyType": "BracketFill_IRMAA",
+      "rothIntensity": 0,
+      "qcdStrategyType": "PlannedPlusOptimize"
+    },
+    "expected": {
+      "qcd": "≈20325",
+      "rmd": "≈20325",
+      "withdrawFrom401k": "≈25000",
+      "magi": "≈4675",
+      "SpendableIncome": "0"
+    }
+  },
+
+  {
+    "name": "RMD Forced to Taxable",
+    "description": "At age 73 with a large IRA, with ow spending need moved additional money to the taxable account.",
+    "inputs": {
+      "age": 73,
+      "ss": 0,
+      "need": 0,
+      "donations": 0,
+      "start401k": 10000000,
+      "startTaxable": 0,
+      "startRoth": 0,
+      "filingStatus": "Single",
+      "returnsOff": true,
+      "taxesOff": false,
+      "rothStrategyType": "BracketFill_IRMAA",
+      "rothIntensity": 0,
+      "qcdStrategyType": "None"
+    },
+    "expected": {
+      "qcd": "0",
+      "rmd": "≈377358",
+      "withdrawFrom401k": "≈377358",
+      "magi": "≈377358",
+      "SpendableIncome": "0",
+      "WithdrawFromTaxable": "0"
+    }
+  },
+
+  {
+    "name": "Insufficient_Pre-Retirement_Income",
+    "description": "At age 60 income does not meet the need does reduces taxable.",
+    "inputs": {
+      "age": 60,
+      "socialSecurityStartAge": 67,
+      "otherIncomeEndsAtAge": 66,
+      "ss": 0,
+      "need": 70000,
+      "otherIncome": 60000,
+      "traditional": 10000,
+      "roth": 5000,
+      "returnsOff": true,
+      "filingStatus": "Single",
+      "taxesOff": false
+    },
+    "expected": {
+      "qcd": "0",
+      "rmd": "0",
+      "agi": "≈50000",
+      "startTaxable": "10000",
+      "netIncome": "≈41180",
+      "leftoverCash": "≈-28820",
+      "depositToTaxable": "0",
+      "depositToTraditional": "10000",
+      "depositToRoth": "5000",
+      "endTaxable": "0",
+      "end401k": "10000",
+      "endRoth": "5000"
+    }
+  },
+
+  {
+    "name": "Pre-Retirement_Income_Exceeds_Need",
+    "description": "At age 60 income does exceeds need and leftoverCash is deposited to taxable.",
+    "inputs": {
+      "age": 60,
+      "socialSecurityStartAge": 67,
+      "otherIncomeEndsAtAge": 66,
+      "ss": 0,
+      "need": 60000,
+      "otherIncome": 120000,
+      "traditional": 10000,
+      "roth": 5000,
+      "returnsOff": true,
+      "filingStatus": "Single",
+      "taxesOff": false
+    },
+    "expected": {
+      "qcd": "0",
+      "rmd": "0",
+      "agi": "110000",
+      "startTaxable": "10000",
+      "netIncome": "≈89630",
+      "leftoverCash": "≈29630",
+      "depositToTaxable": "≈29630",
+      "depositToTraditional": "10000",
+      "depositToRoth": "5000",
+      "endTaxable": "≈29630",
+      "end401k": "10000",
+      "endRoth": "5000"
+    }
+  },
+
+  {
+    "name": "Traditional_Contributions_Increase_Traditional",
+    "description": "At age 60 contributions increase Traditional.",
+    "inputs": {
+      "age": 60,
+      "socialSecurityStartAge": 67,
+      "otherIncomeEndsAtAge": 66,
+      "ss": 0,
+      "need": 80000,
+      "otherIncome": 80000,
+      "traditional": 15000,
+      "roth": 0,
+      "returnsOff": true,
+      "filingStatus": "Single",
+      "taxesOff": true
+    },
+    "expected": {
+      "depositToTraditional": "15000",
+      "end401k": "15000",
+      "endRoth": "0"
+    }
+  },
+
+  {
+    "name": "Roth_Contributions_Increase_Roth",
+    "description": "At age 60 contributions increase Roth.",
+    "inputs": {
+      "age": 60,
+      "socialSecurityStartAge": 67,
+      "otherIncomeEndsAtAge": 66,
+      "ss": 0,
+      "need": 80000,
+      "otherIncome": 80000,
+      "traditional": 0,
+      "roth": 15000,
+      "returnsOff": true,
+      "filingStatus": "Single",
+      "taxesOff": true
+    },
+    "expected": {
+      "depositToTraditional": "0",
+      "depositToRoth": "15000",
+      "end401k": "0",
+      "endRoth": "15000"
+    }
+  }
+]
