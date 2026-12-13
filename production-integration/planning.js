@@ -87,7 +87,7 @@
    input.name=key;input.required=!!opts.required;if(type==="checkbox"){input.checked=v[key]===true;l.style.cssText="display:flex;align-items:center;gap:8px";l.prepend(input);}else{input.value=v[key]??opts.defaultValue??"";compactControl(input,type==="date"?"11em":type==="number"?"6em":key==="maritalStatus"?"11em":key==="filingStatus"?"19em":key==="state"?"15em":"16em");l.append(input);if(title.includes("$"))dollarControl(input,title);}
    host.append(l);controls[key]=input;return input;};
   function group(title){const g=el("fieldset");g.style.cssText="display:grid;gap:8px;border:1px solid #aab3bf;border-radius:6px;padding:10px;min-width:0";g.append(el("legend",title));form.append(g);return g;}
-  function accordion(title){const panel=el("details",null,"mfp-settings-accordion"),heading=el("summary",title),body=el("div");panel.style.cssText="min-width:0";body.style.cssText="display:grid;gap:8px;padding:8px 10px;min-width:0";panel.append(heading,body);form.append(panel);return body;}
+  function accordion(title){const panel=el("details",null,"mfp-settings-accordion"),heading=el("summary",title),body=el("div");panel.style.cssText="min-width:0;border:1px solid #b9c7d5;border-radius:9px;margin:0;background:var(--panel-bg,#fff);overflow:hidden";heading.tabIndex=0;heading.style.cssText="padding:14px 16px;font-weight:700;cursor:pointer;min-height:20px";body.style.cssText="display:grid;gap:8px;padding:8px 16px 12px;min-width:0";panel.append(heading,body);form.append(panel);return body;}
   form.addEventListener("invalid",e=>{for(let d=e.target.closest("details");d;d=d.parentElement?.closest("details"))d.open=true;},true);
   const household=group("Household");
   add(household,"birthDate","Your birth date","date",{required:true,max:today()});
@@ -635,7 +635,7 @@ function show(key,remember=true){if(key!==active)persistLayout();active=key;cons
   function renderNetWorth(){
    chartHost.replaceChildren();const heading=el("h3","Net Worth");heading.style.cssText="margin:2px 0 5px";chartHost.append(heading);
    if(!resultRows.length){chartHost.append(el("p","No projected balances available."));return;}
-   const n=v=>Number(v)||0,colors={traditional:"#356b9a",roth:"#55a38b",taxable:"#e0aa52",other:"#9b8abe",spendable:"#287b79",protected:"#a5b9cf",net:"#202f3b"};
+   const n=v=>Number(v)||0,colors={traditional:"#4b8ade",roth:"#cf5148",taxable:"#e5b31e",other:"#87919b",spendable:"#237e50",protected:"#b9c7d5",net:"#1c426b"};
    // The first stack groups gross assets by account type. Protected cash belongs to taxable assets.
    // The second groups the same gross assets by availability; other non-liquid assets are protected.
    const rows=resultRows.map(r=>({year:r.year,traditional:n(r.traditional),roth:n(r.roth),taxable:n(r.taxable)+n(r.protected),other:n(r.assets),spendable:n(r.spendable),protected:n(r.protected)+n(r.assets),net:n(r.netWorth),debt:-n(r.debt)}));
