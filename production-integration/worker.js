@@ -1,6 +1,6 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261212-560";
-import {prepareInputs,monthAt} from "./mfp-plan-engine.js?v=20261212-555";
-import {actualIncomePeriod,aggregateActualIncome,retirementActuals,actualSocialSecurity} from "./mfp-actual-income.js?v=20261212-562";
+import {prepareInputs,monthAt,occurrences} from "./mfp-plan-engine.js?v=20261212-555";
+import {actualIncomePeriod,aggregateActualIncome,retirementActuals,actualSocialSecurity,remainingBudgetExpenses,remainingIncomeForecast} from "./mfp-actual-income.js?v=20261215-openmonths";
 import {createDispatcher} from "./service-contract.js?v=20261211-534";
 import "./empower-preview-core.js?v=20261209-414";
 import "./schedule-core.js?v=20261209-447";
@@ -249,7 +249,7 @@ async function saveActualIncomeTypes(input,baseline){
   if(!baseline||baseline.revision!==revision)throw conflict();
   const {calculateHistoricalMagi}=await import("./mfp-retirement-adapter.js?v=20261212-562");
   if(baseline.revision!==revision)throw conflict();
-  tax=calculateHistoricalMagi(readActualIncome(data,period,Object.fromEntries(existing)),general,planningAssumptionDefaults(),loadPlanningReference());
+  const inputActual=incomeForMagi(data,plan,period,Object.fromEntries(existing));tax={...calculateHistoricalMagi(inputActual,general,planningAssumptionDefaults(),loadPlanningReference()),projected:!!inputActual.projected};
   if(!Number.isFinite(tax?.magi))throw Error("MAGI calculation did not return a valid amount.");
   general.historicalMagi={...general.historicalMagi,[period.year]:Math.round(tax.magi*100)/100};
  }
@@ -485,7 +485,7 @@ function readRetirementActuals(period){
  const categoryLines=nr("WITH lines AS (SELECT t.account_id,t.category_id,CAST(ROUND(t.amount_milliunits*100) AS INTEGER) cents FROM transactions t WHERE "+date+" AND NOT EXISTS(SELECT 1 FROM transaction_splits s WHERE s.parent_transaction_id=t.entity_id) AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers x WHERE x.counterpart_id=t.entity_id) UNION ALL SELECT t.account_id,s.category_id,CAST(ROUND(s.amount_milliunits*100) AS INTEGER) FROM transactions t JOIN transaction_splits s ON s.parent_transaction_id=t.entity_id WHERE "+date+" AND NOT EXISTS(SELECT 1 FROM mfp_split_transfers x WHERE x.split_id=s.entity_id)) SELECT CAST(l.account_id AS TEXT) accountId,COALESCE(NULLIF(c.planning_class,''),NULLIF(g.planning_class,''),'Living') classification,l.cents FROM lines l JOIN categories c ON c.entity_id=l.category_id LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(NULLIF(c.planning_class,''),NULLIF(g.planning_class,''),'Living') IN ('Income Taxes','Donations','Employer Matching Contribution')",[...args,...args]);
  return retirementActuals(accounts,transfers,categoryLines);
 }
-function readActualIncome(data,period,pendingTypes={}){
+function readActualIncome(data,period,pendingTypes=data.general.actualIncomeGroups?.[period?.year]??{}){
  if(!period)return null;
  const codes=["Category/__ImmediateIncome__","Category/__DeferredIncome__"];
  const categories=nr("SELECT CAST(c.entity_id AS TEXT) id,COALESCE(NULLIF(c.planning_class,''),NULLIF(g.planning_class,''),'Living') class FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(c.deleted,0)=0");
@@ -500,9 +500,35 @@ function readActualIncome(data,period,pendingTypes={}){
  let socialSecurity=null,socialSecurityError=null;try{socialSecurity=actualSocialSecurity(c["Social Security"]??0,taxOverrides.grossSocialSecurity,explicitPremiums);}catch(e){socialSecurityError=e.message;}
  return {...period,...income,retirement,taxOverrides,socialSecurity,socialSecurityError};
 }
+// Current-year tax forecast: keep recorded retirement actions separate from expected ordinary income.
+function projectOpenYearIncome(data,plan,actual,pendingTypes){
+ if(actual.year!==Number(actual.through.slice(0,4)))throw Error("Invalid actual-year forecast.");
+ const open=Number(actual.through.slice(5,7)),year=actual.year,first=actual.through.slice(0,7)+"-01",closedThrough=new Date(Date.parse(first)-86400000).toISOString().slice(0,10),closed=open===1?null:readActualIncome(data,{year,through:closedThrough,completed:false},pendingTypes),selected=new Set(plan.scenarioIds),rows=data.scenarios.filter(s=>selected.has(s.id)&&s.kind==="income").flatMap(s=>s.details?.rows??[]),manualSS=rows.some(r=>r.incomeType==="Social Security"),allowed=new Set(["Social Security","W2 Wages","Self-Employment","Pension","Interest","Dividends","Capital Gains","Other Taxable","Non-Taxable"]),months={};
+ const households=plan.scenarioIds.map(id=>data.scenarios.find(s=>s.id===id)).filter(s=>s?.kind==="household"),overrides={};for(const s of households)for(const [k,v] of Object.entries(s.details?.overrides??{}))if(v!=null&&!Object.hasOwn(overrides,k))overrides[k]=v;
+ const g={...data.general,...overrides},ss=g.socialSecurity,estimate=overrides.socialSecurityEstimate??(ss?.mode==="estimate"?ss:null),people=[overrides.primarySocialSecurity??ss?.primary,...(g.maritalStatus==="Married"?[overrides.spouseSocialSecurity??ss?.spouse]:[])],recordedSS=Number(actual.classifiedIncome?.["Social Security"]??0),closedSS=Number(closed?.classifiedIncome?.["Social Security"]??0),receivedThisMonth=recordedSS>closedSS,paidMonths=open-1+(receivedThisMonth?1:0);
+ for(let m=open;m<=12;m++){const from=year+"-"+String(m).padStart(2,"0")+"-01",to=new Date(Date.parse(monthAt(from,1))-86400000).toISOString().slice(0,10),v=months[from.slice(0,7)]={};
+  for(const r of rows)if(allowed.has(r.incomeType))v[r.incomeType]=(v[r.incomeType]??0)+r.amount*occurrences(r,from,to);
+  if(!manualSS){
+   let gross=0;
+   if(estimate){const sel=estimate.selection??{},annual=(sel.planIncomeByYear??sel.cumulativeByYear??[]).find(r=>r.year===year);if(annual){const monthly=(amount,date)=>{if(date&&date.slice(0,4)>String(year))return 0;const begin=date?.slice(0,4)===String(year)?Number(date.slice(5,7)):1;return m>=begin?Number(amount??0)/(13-begin):0;};gross=monthly(annual.primaryIncome,sel.primaryClaimDate)+(g.maritalStatus==="Married"?monthly(annual.spouseIncome,sel.spouseClaimDate):0);}}
+   else for(const p of people)if(p&&p.mode!=="none"&&(p.mode==="receiving"||p.beginDate?.slice(0,7)<=from.slice(0,7)))gross+=Number(p.monthly??0);
+   // Household benefit may already be entered in next year's dollars. Prefer recorded current-year gross for ongoing benefits.
+   if(!estimate&&people.filter(Boolean).length&&people.filter(Boolean).every(p=>p.mode==="receiving"||p.mode==="none")&&paidMonths>0&&actual.socialSecurity?.gross>0)gross=actual.socialSecurity.gross/paidMonths;
+   v["Social Security"]=gross;
+  }
+ }
+ return remainingIncomeForecast(actual,closed,months);
+}
+function incomeForMagi(data,plan,period,pendingTypes){
+ const actual=readActualIncome(data,period,pendingTypes);
+ if(!actual||period.through===period.year+"-12-31")return actual;
+ const forecast=projectOpenYearIncome(data,plan,actual,pendingTypes);
+ return {...actual,...forecast,projected:true};
+}
+
 async function loadPlanningPreparation(planId,asOf,options={}){
  const initial=revision,data=loadPlanning(),plan=data.plans.find(p=>p.id===planId);if(!plan)throw Error("Plan not found.");if(!data.householdReady)throw Error("Complete the Base Household Scenario before running this Plan.");if(!realDate(asOf))throw Error("Invalid plan date.");const actualYear=Number(asOf.slice(0,4)),useCurrentActuals=Number(asOf.slice(5,7))>6,start=useCurrentActuals?`${actualYear+1}-01-01`:asOf,openingCutoff=useCurrentActuals?new Date(Date.parse(asOf)+86400000).toISOString().slice(0,10):start,actualThrough=new Date(Date.parse(openingCutoff)-86400000).toISOString().slice(0,10),actualPeriod=useCurrentActuals?{year:actualYear,through:asOf,completed:false}:null;
- if(options.incomeOnly){const actual=readActualIncome(data,historicalMagiPeriod(asOf,options.historicalYear));if(options.calculateMagi){const {calculateHistoricalMagi}=await import("./mfp-retirement-adapter.js?v=20261212-562");return {actual,tax:calculateHistoricalMagi(actual,data.general,planningAssumptionDefaults(),loadPlanningReference()),_occ:occToken(revision)};}return {actual,_occ:occToken(revision)};}
+ if(options.incomeOnly){const actual=readActualIncome(data,historicalMagiPeriod(asOf,options.historicalYear));if(options.calculateMagi){const {calculateHistoricalMagi}=await import("./mfp-retirement-adapter.js?v=20261212-562");const inputActual=incomeForMagi(data,plan,historicalMagiPeriod(asOf,options.historicalYear));return {actual,tax:{...calculateHistoricalMagi(inputActual,data.general,planningAssumptionDefaults(),loadPlanningReference()),projected:!!inputActual.projected},_occ:occToken(revision)};}return {actual,_occ:occToken(revision)};}
  const selected=new Set(plan.scenarioIds),expenses=data.scenarios.filter(s=>selected.has(s.id)&&s.kind==="expense"&&s.details.source!=="none");if(expenses.length>1)throw Error("Select only one imported expense baseline.");
  const metadata=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog(),categoryRows=nr("SELECT CAST(c.entity_id AS TEXT) id,c.name name,g.name groupName,COALESCE(NULLIF(c.planning_class,\'\'),NULLIF(g.planning_class,\'\'),\'Living\') class FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(c.deleted,0)=0"),classes=new Map(categoryRows.map(c=>[c.id,c.class])),baselines={},baselineDetails=[];
  for(const s of expenses){const d=s.details,b={Living:0,Medical:0,Donations:0},totals=new Map(),add=(id,value)=>{id=String(id);const k=classes.get(id);if(Object.hasOwn(b,k))b[k]+=value;if(value!==0)totals.set(id,(totals.get(id)||0)+value);};
@@ -520,10 +546,15 @@ async function loadPlanningPreparation(planId,asOf,options={}){
  }
  const currentIncome=readActualIncome(data,actualPeriod),actuals=currentIncome?readActuals(actualYear,actualThrough,false,currentIncome):null;
  const projectionReference=loadPlanningReference(),prepared=prepareInputs({data,planId,accounts:ordered,baselines,defaults:planningAssumptionDefaults(),reference:projectionReference,start});if(actuals){
- const c=actuals.classifiedIncome,o=actuals.taxOverrides,n=k=>Number(c[k]??0),gross=actuals.socialSecurity?.gross,pools=prepared.opening.pools;if(!actuals.socialSecurity)throw Error(actuals.socialSecurityError);
+ const forecast=projectOpenYearIncome(data,plan,actuals),openMonth=asOf.slice(0,7),monthStart=openMonth+"-01",closedThrough=new Date(Date.parse(monthStart)-86400000).toISOString().slice(0,10),categoryIds=categoryRows.filter(c=>["Living","Medical","Donations"].includes(c.class)).map(c=>c.id),accountIds=metadata.accounts.filter(a=>a.onBudget).map(a=>String(a.id));
+ const budgetRows=nr("SELECT strftime('%Y-%m',m.month) month,CAST(a.category_id AS TEXT) categoryId,SUM(CAST(ROUND(COALESCE(a.budgeted_milliunits,0)*100) AS INTEGER)) cents FROM monthly_allocations a JOIN monthly_budgets m ON m.entity_id=a.monthly_budget_id WHERE date(m.month,'start of month')>=? AND date(m.month,'start of month')<? GROUP BY 1,2",[monthStart,(actualYear+1)+"-01-01"]);
+ const postedRows=loadReportPostings({from:monthStart,to:actualThrough,categoryIds,accountIds}),contributions=[...(actuals.retirement?.contributionPostings??[])],expensePostings=postedRows.filter(r=>!contributions.some(x=>x.id===String(r.id)&&x.categoryId===r.categoryId&&x.cents===r.cents)),currentQcdCents=Math.round(100*Math.max(0,(actuals.retirement?.qcd??0)-(readRetirementActuals({year:actualYear,through:closedThrough}).qcd??0))),remaining=remainingBudgetExpenses(budgetRows,expensePostings,classes,openMonth,currentQcdCents);
+ actuals.forecast={...forecast,remainingExpenses:remaining,Living:Math.round((actuals.living+remaining.Living)*100)/100,Medical:Math.round((actuals.medical+remaining.Medical)*100)/100,Donations:Math.round((actuals.donations+remaining.Donations)*100)/100};
+ const c=forecast.classifiedIncome,o=actuals.taxOverrides,n=k=>Number(c[k]??0),gross=forecast.socialSecurity.gross,pools=prepared.opening.pools;
  const I={Year:actualYear,Ssi:gross,ActualNetSsi:actuals.socialSecurity.net,ActualMedicare:actuals.socialSecurity.medicare,Pension:n("Pension"),Interest:n("Interest"),Dividend:n("Dividends"),Other:n("W2 Wages")+n("Other Taxable"),Wages:n("W2 Wages"),OtherTaxable:n("Other Taxable"),SelfEmployment:n("Self-Employment"),NonTaxable:n("Non-Taxable"),CapitalGains:n("Capital Gains"),TraditionalDeposit:actuals.retirement.traditionalContribution,RothDeposit:actuals.retirement.rothContribution,DeductibleDeposit:actuals.retirement.traditional401kContribution+(o.deductibleTraditionalIra??0),EmployerMatch:actuals.retirement.employerMatch,Withholding:actuals.taxesPaid};
- prepared.income.unshift(I);prepared.expenses.unshift({Year:actualYear,Living:actuals.living,Medical:actuals.medical,Donations:actuals.donations,SpendingNeed:actuals.living+actuals.medical});prepared.cashFlows.unshift({year:actualYear,nonTaxableIncome:I.NonTaxable,assetCashIn:0,capitalOutflow:0,loanPayments:0,loanInterest:0,cardPayoff:0,cardPayoffSpendable:0,cardPayoffProtected:0});prepared.asset.rows.unshift({year:actualYear,protectedCash:pools.Protected,otherAssets:pools.OtherAsset,liabilities:-pools.Liability,nonLiquidNetWorth:pools.Protected+pools.OtherAsset+pools.Liability,loanPrincipalPaid:0,events:[]});prepared.start=asOf;
- prepared.warnings.push(actualYear+" uses recorded income and expenses through "+actualThrough+" and current account balances. Recorded transfers, QCDs and withholding offset optimized current-year actions; remaining unrecorded income, spending and investment growth are not estimated. "+year+" onward uses the selected plan. RMDs use recorded distributions and any explicit satisfaction confirmation.");
+ prepared.income.unshift(I);prepared.expenses.unshift({Year:actualYear,Living:actuals.forecast.Living,Medical:actuals.forecast.Medical,Donations:actuals.forecast.Donations,SpendingNeed:Math.round((actuals.forecast.Living+actuals.forecast.Medical)*100)/100});prepared.cashFlows.unshift({year:actualYear,nonTaxableIncome:I.NonTaxable,assetCashIn:0,capitalOutflow:0,loanPayments:0,loanInterest:0,cardPayoff:0,cardPayoffSpendable:0,cardPayoffProtected:0});prepared.asset.rows.unshift({year:actualYear,protectedCash:pools.Protected,otherAssets:pools.OtherAsset,liabilities:-pools.Liability,nonLiquidNetWorth:pools.Protected+pools.OtherAsset+pools.Liability,loanPrincipalPaid:0,events:[]});prepared.start=asOf;
+ prepared.warnings.push(actualYear+" uses recorded transactions through "+actualThrough+", remaining open-month category budgets, and expected ordinary income from the selected Income and Household scenarios. Recorded expenses exceeding the current month's budget are retained. Recorded transfers, QCDs and withholding offset optimized current-year actions; future investment growth and unrecorded contributions are not estimated. "+year+" onward uses the selected plan. RMDs use recorded distributions and any explicit satisfaction confirmation.");
+ const budgetMonths=new Set(budgetRows.map(r=>r.month));for(let m=Number(asOf.slice(5,7));m<=12;m++){const key=actualYear+"-"+String(m).padStart(2,"0");if(!budgetMonths.has(key))prepared.warnings.push("No expense budget found for "+key+"; unrecorded spending may be understated.");}
  }return {...prepared,asOf,actuals,historicalActuals:null,accountPlanningEnabled:true,assumeRmdMetYear:actuals&&(Object.hasOwn(data.general,"completedActionYear")?data.general.completedActionYear:2026)===actualYear?actualYear:null,projectionReference,baselineDetails,baselineTotals:Object.values(baselines)[0]??{Living:0,Medical:0,Donations:0}};
 }
 function savePlanningPlan(input,baseline){
