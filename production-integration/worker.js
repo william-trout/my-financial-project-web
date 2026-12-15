@@ -1,6 +1,6 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261212-560";
 import {prepareInputs,monthAt,occurrences} from "./mfp-plan-engine.js?v=20261212-555";
-import {actualIncomePeriod,aggregateActualIncome,retirementActuals,actualSocialSecurity,remainingBudgetExpenses,remainingIncomeForecast} from "./mfp-actual-income.js?v=20261215-openmonths";
+import {actualIncomePeriod,aggregateActualIncome,retirementActuals,actualSocialSecurity,remainingBudgetExpenses,remainingIncomeForecast} from "./mfp-actual-income.js?v=20261215-606";
 import {createDispatcher} from "./service-contract.js?v=20261211-534";
 import "./empower-preview-core.js?v=20261209-414";
 import "./schedule-core.js?v=20261209-447";
@@ -247,7 +247,7 @@ async function saveActualIncomeTypes(input,baseline){
  let tax=null;
  if(input.calculateMagi===true){
   if(!baseline||baseline.revision!==revision)throw conflict();
-  const {calculateHistoricalMagi}=await import("./mfp-retirement-adapter.js?v=20261212-562");
+  const {calculateHistoricalMagi}=await import("./mfp-retirement-adapter.js?v=20261215-606");
   if(baseline.revision!==revision)throw conflict();
   const inputActual=incomeForMagi(data,plan,period,Object.fromEntries(existing));tax={...calculateHistoricalMagi(inputActual,general,planningAssumptionDefaults(),loadPlanningReference()),projected:!!inputActual.projected};
   if(!Number.isFinite(tax?.magi))throw Error("MAGI calculation did not return a valid amount.");
@@ -528,7 +528,7 @@ function incomeForMagi(data,plan,period,pendingTypes){
 
 async function loadPlanningPreparation(planId,asOf,options={}){
  const initial=revision,data=loadPlanning(),plan=data.plans.find(p=>p.id===planId);if(!plan)throw Error("Plan not found.");if(!data.householdReady)throw Error("Complete the Base Household Scenario before running this Plan.");if(!realDate(asOf))throw Error("Invalid plan date.");const actualYear=Number(asOf.slice(0,4)),useCurrentActuals=Number(asOf.slice(5,7))>6,start=useCurrentActuals?`${actualYear+1}-01-01`:asOf,openingCutoff=useCurrentActuals?new Date(Date.parse(asOf)+86400000).toISOString().slice(0,10):start,actualThrough=new Date(Date.parse(openingCutoff)-86400000).toISOString().slice(0,10),actualPeriod=useCurrentActuals?{year:actualYear,through:asOf,completed:false}:null;
- if(options.incomeOnly){const actual=readActualIncome(data,historicalMagiPeriod(asOf,options.historicalYear));if(options.calculateMagi){const {calculateHistoricalMagi}=await import("./mfp-retirement-adapter.js?v=20261212-562");const inputActual=incomeForMagi(data,plan,historicalMagiPeriod(asOf,options.historicalYear));return {actual,tax:{...calculateHistoricalMagi(inputActual,data.general,planningAssumptionDefaults(),loadPlanningReference()),projected:!!inputActual.projected},_occ:occToken(revision)};}return {actual,_occ:occToken(revision)};}
+ if(options.incomeOnly){const actual=readActualIncome(data,historicalMagiPeriod(asOf,options.historicalYear));if(options.calculateMagi){const {calculateHistoricalMagi}=await import("./mfp-retirement-adapter.js?v=20261215-606");const inputActual=incomeForMagi(data,plan,historicalMagiPeriod(asOf,options.historicalYear));return {actual,tax:{...calculateHistoricalMagi(inputActual,data.general,planningAssumptionDefaults(),loadPlanningReference()),projected:!!inputActual.projected},_occ:occToken(revision)};}return {actual,_occ:occToken(revision)};}
  const selected=new Set(plan.scenarioIds),expenses=data.scenarios.filter(s=>selected.has(s.id)&&s.kind==="expense"&&s.details.source!=="none");if(expenses.length>1)throw Error("Select only one imported expense baseline.");
  const metadata=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog(),categoryRows=nr("SELECT CAST(c.entity_id AS TEXT) id,c.name name,g.name groupName,COALESCE(NULLIF(c.planning_class,\'\'),NULLIF(g.planning_class,\'\'),\'Living\') class FROM categories c LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE COALESCE(c.deleted,0)=0"),classes=new Map(categoryRows.map(c=>[c.id,c.class])),baselines={},baselineDetails=[];
  for(const s of expenses){const d=s.details,b={Living:0,Medical:0,Donations:0},totals=new Map(),add=(id,value)=>{id=String(id);const k=classes.get(id);if(Object.hasOwn(b,k))b[k]+=value;if(value!==0)totals.set(id,(totals.get(id)||0)+value);};
