@@ -1,0 +1,22 @@
+name: Open-month planning checks
+on:
+  push:
+    branches: [fix/open-month-planning-magi]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax checks
+        run: |
+          node --check production-integration/worker.js
+          node --check production-integration/mfp-actual-income.js
+          node --check production-integration/mfp-retirement-adapter.js
+          node --check production-integration/planning.js
+      - name: Actual income and open-month regression
+        run: node --experimental-default-type=module tests/troutfin/actual-income-regression.mjs
