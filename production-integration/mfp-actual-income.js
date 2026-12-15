@@ -43,4 +43,24 @@ function actualSocialSecurity(recorded,grossOverride,explicitPremiums=0){
  if(![posted,deductions,gross,net].every(Number.isFinite)||gross<net||net<0||deductions<0)throw Error("Review recorded Social Security, Medicare Withholding, and gross Social Security override for the selected year.");
  return {gross:gross/100,net:net/100,medicare:(gross-net)/100,recorded:posted/100,explicitPremiums:deductions/100,grossOverride:grossOverride!=null};
 }
-export {actualIncomePeriod,aggregateActualIncome,retirementActuals,actualSocialSecurity};
+function remainingBudgetExpenses(budgetRows,postedRows,classes,openMonth,currentQcdCents=0){
+ const posted=new Map();for(const r of postedRows){const id=String(r.categoryId);posted.set(id,(posted.get(id)||0)-Number(r.cents));}
+ const out={Living:0,Medical:0,Donations:0},currentDonations={value:0};
+ for(const r of budgetRows){const id=String(r.categoryId),k=classes.get(id);if(!Object.hasOwn(out,k))continue;const budget=Number(r.cents);const v=r.month===openMonth?Math.max(0,budget-(posted.get(id)||0)):budget;if(k==="Donations"&&r.month===openMonth)currentDonations.value+=v;else out[k]+=v;}
+ out.Donations+=Math.max(0,currentDonations.value-currentQcdCents);
+ return Object.fromEntries(Object.entries(out).map(([k,v])=>[k,v/100]));
+}
+function remainingIncomeForecast(actual,closed,plannedMonths){
+ const round=n=>Math.round(n*100)/100,c=actual.classifiedIncome??{},prior=closed?.classifiedIncome??{},ss=actual.socialSecurity;
+ if(!ss)throw Error(actual.socialSecurityError??"Review recorded Social Security.");
+ const extra={},openMonth=actual.through.slice(0,7);
+ for(const [month,values] of Object.entries(plannedMonths))for(const [type,amount] of Object.entries(values)){
+  const posted=month===openMonth?Math.max(0,Number(c[type]??0)-Number(prior[type]??0)):0;
+  const remaining=type==="Social Security"&&posted>0?0:Math.max(0,amount-posted);
+  extra[type]=round((extra[type]??0)+remaining);
+ }
+ const additionalGross=extra["Social Security"]??0,premiumRate=ss.gross>0?ss.medicare/ss.gross:0,additionalPremium=round(additionalGross*premiumRate),gross=round(ss.gross+additionalGross),net=round(ss.net+additionalGross-additionalPremium);
+ const classifiedIncome={...c};for(const [k,v] of Object.entries(extra))classifiedIncome[k]=round((classifiedIncome[k]??0)+v);
+ return {extra,classifiedIncome,socialSecurity:{...ss,gross,net,medicare:round(gross-net)},taxOverrides:{...actual.taxOverrides,grossSocialSecurity:gross}};
+}
+export {actualIncomePeriod,aggregateActualIncome,retirementActuals,actualSocialSecurity,remainingBudgetExpenses,remainingIncomeForecast};
