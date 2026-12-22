@@ -44,5 +44,50 @@ function projectedIncome(rows,accounts,from,to,{budget=false}={}){
  }
  return out;
 }
-root.MFPScheduleCore=Object.freeze({frequencies,validDate,addDays,nextDate,occurrences,today,importMatches,projectedTypes,projectedIncome});
+// Estimate total net worth, not on-budget cash. All amounts are integer cents.
+function netWorthForecast({asOf,opening,budgets,postings,booked,rows,accounts}){
+ if(!validDate(asOf))throw Error("Invalid projection date.");
+ const first=asOf.slice(0,7),budgetMonths=new Map(),byId=new Map(accounts.map(a=>[String(a.id),a]));
+ for(const b of budgets){if(!(Number(b.cents)>0))continue;const m=String(b.month).slice(0,7);if(!budgetMonths.has(m))budgetMonths.set(m,new Map());const cats=budgetMonths.get(m),id=String(b.categoryId);cats.set(id,(cats.get(id)||0)+Number(b.cents));}
+ const nextMonth=m=>monthDay(Number(m.slice(0,4)),Number(m.slice(5,7)),1).slice(0,7);
+ const endMonth=m=>addDays(nextMonth(m)+"-01",-1);
+ const months=[];let m=asOf===endMonth(first)?nextMonth(first):first;
+ // A blank budget month is not a zero-expense month. Never project across a gap.
+ while(budgetMonths.has(m)&&months.length<12000){months.push(m);m=nextMonth(m);}
+ if(!months.length)return {asOf,opening,months:[],stoppedAt:m};
+ const end=endMonth(months.at(-1)),posted=new Map(),ledger=new Map(),scheduled=new Map(),transfers=new Map();
+ const key=(month,category)=>JSON.stringify([month,String(category)]);
+ for(const p of postings){const k=key(String(p.month).slice(0,7),p.categoryId);posted.set(k,(posted.get(k)||0)-Number(p.cents||0));}
+ for(const p of booked){const month=String(p.month).slice(0,7);ledger.set(month,(ledger.get(month)||0)+Number(p.cents||0));}
+ const incomeIds=new Set(["Category/__ImmediateIncome__","Category/__DeferredIncome__"]);
+ for(const r of rows){
+  if(r.paused||r.deleted||r.include_forecast===0||r.include_forecast===false)continue;
+  const account=byId.get(String(r.account_id));if(!account||account.closed)continue;
+  const p=typeof r.payload_json==="string"?JSON.parse(r.payload_json):r.payload_json||{};
+  const lines=p.splits?.length?p.splits:[{categoryId:r.category_id,targetId:r.target_account_id,amount:r.amount_milliunits}];
+  for(const date of occurrences(r,end,100001)){
+   if(date<=asOf)continue;const month=date.slice(0,7);if(!budgetMonths.has(month))continue;
+   for(const l of lines){
+    const cents=Math.round(Number(l.amount)*100);if(!Number.isSafeInteger(cents))continue;
+    if(l.targetId){
+     // Both accounts belong to this net worth. A categorized budget-to-tracking
+     // transfer can consume an expense budget but cannot reduce net worth.
+     const target=byId.get(String(l.targetId));if(!target||target.closed||!!target.onBudget===!!account.onBudget)continue;
+     const budgetCents=account.onBudget?cents:-cents;
+     if(budgetCents<0&&l.categoryId&&!incomeIds.has(l.categoryId)){const k=key(month,l.categoryId);transfers.set(k,(transfers.get(k)||0)-budgetCents);}
+     continue;
+    }
+    if(cents>0&&incomeIds.has(l.categoryId))scheduled.set(month,(scheduled.get(month)||0)+cents);
+   }
+  }
+ }
+ let balance=opening;const result=[];
+ for(const month of months){
+  let budget=0,remaining=0;for(const [id,cents] of budgetMonths.get(month)){budget+=cents;const k=key(month,id),spent=Math.max(0,posted.get(k)||0),transfer=transfers.get(k)||0;remaining+=Math.max(0,cents-spent-transfer);}
+  const income=scheduled.get(month)||0,bookedNet=ledger.get(month)||0,change=income+bookedNet-remaining;balance+=change;
+  result.push({month,through:endMonth(month),budget,remaining,income,bookedNet,change,balance});
+ }
+ return {asOf,opening,months:result,stoppedAt:m};
+}
+root.MFPScheduleCore=Object.freeze({frequencies,validDate,addDays,nextDate,occurrences,today,importMatches,projectedTypes,projectedIncome,netWorthForecast});
 })(globalThis);

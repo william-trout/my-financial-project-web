@@ -3,7 +3,7 @@ import {prepareInputs,monthAt,occurrences} from "./mfp-plan-engine.js?v=20261212
 import {actualIncomePeriod,aggregateActualIncome,retirementActuals,actualSocialSecurity,remainingBudgetExpenses,remainingIncomeForecast} from "./mfp-actual-income.js?v=20261221-610";
 import {createDispatcher} from "./service-contract.js?v=20261211-534";
 import "./empower-preview-core.js?v=20261209-414";
-import "./schedule-core.js?v=20261221-610";
+import "./schedule-core.js?v=20261222-622";
 
 const CDN=new URL("../vendor/sqlite-wasm/",import.meta.url).href;
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
@@ -2454,13 +2454,32 @@ function netWorthRange(filter){
  if(!filter||!Array.isArray(filter.accountIds)||!valid(filter.from)||!valid(filter.to)||filter.from>filter.to)throw Error("Invalid net worth filter.");
  return [...new Set(filter.accountIds.map(String))];
 }
+function loadNetWorthForecast(asOf,opening){
+ const start=asOf.slice(0,7)+"-01";
+ const budgets=nr("SELECT substr(a.month,1,7) month,CAST(a.category_id AS TEXT) categoryId,a.budgeted_cents cents FROM mfp_category_allocations a JOIN categories c ON c.entity_id=a.category_id LEFT JOIN category_groups g ON g.entity_id=c.group_id WHERE a.month>=? AND a.budgeted_cents>0 AND COALESCE(c.deleted,0)=0 AND a.category_id NOT IN ('Category/__ImmediateIncome__','Category/__DeferredIncome__','Category/__Split__') AND COALESCE(c.group_id,'')<>'MasterCategory/__Internal__' AND lower(COALESCE(c.name,''))<>'__internal__' AND lower(COALESCE(g.name,''))<>'__internal__' ORDER BY month",[start]);
+ const end=budgets.at(-1)?.month;
+ if(!end)return scheduleCore.netWorthForecast({asOf,opening,budgets,postings:[],booked:[],rows:[],accounts:[]});
+ const through=scheduleCore.addDays(monthAt(end+"-01",1),-1);
+ const postings=nr("SELECT substr(l.month,1,7) month,CAST(l.category_id AS TEXT) categoryId,SUM(l.cents) cents FROM mfp_budget_lines l WHERE l.month>=? AND l.month<=? GROUP BY 1,2",[start,end+"-01"]);
+ const booked=nr("SELECT substr(t.txn_date,1,7) month,SUM(CAST(ROUND(t.amount_milliunits*100) AS INTEGER)) cents FROM transactions t JOIN accounts a ON a.entity_id=t.account_id WHERE COALESCE(t.deleted,0)=0 AND COALESCE(a.deleted,0)=0 AND t.txn_date>? AND t.txn_date<=? GROUP BY 1",[asOf,through]);
+ const accounts=nr("SELECT CAST(a.entity_id AS TEXT) id,a.on_budget onBudget,CASE WHEN COALESCE(a.hidden,0)<>0 OR EXISTS(SELECT 1 FROM mfp_closed_accounts c WHERE c.account_id=a.entity_id) THEN 1 ELSE 0 END closed FROM accounts a WHERE COALESCE(a.deleted,0)=0");
+ const rows=nr("SELECT * FROM scheduled_transactions WHERE deleted=0 AND paused=0 AND include_forecast=1 AND txn_date<=?",[through]);
+ return scheduleCore.netWorthForecast({asOf,opening,budgets,postings,booked,rows,accounts});
+}
 function loadNetWorth(filter){
  const ids=netWorthRange(filter);if(!ids.length)return {opening:[],periods:[]};
  const where=" FROM transactions t JOIN accounts a ON a.entity_id=t.account_id WHERE COALESCE(t.deleted,0)=0 AND COALESCE(a.deleted,0)=0 AND CAST(t.account_id AS TEXT) IN ("+ids.map(()=>"?").join(",")+")";
  const amount="CAST(ROUND(t.amount_milliunits*100) AS INTEGER)";
  const opening=nr("SELECT CAST(t.account_id AS TEXT) accountId,COALESCE(SUM("+amount+"),0) cents"+where+" AND t.txn_date<? GROUP BY t.account_id",[...ids,filter.from]);
  const periods=nr("SELECT CAST(t.account_id AS TEXT) accountId,substr(t.txn_date,1,7) period,SUM(CASE WHEN "+amount+"<0 THEN -"+amount+" ELSE 0 END) debits,SUM(CASE WHEN "+amount+">0 THEN "+amount+" ELSE 0 END) credits,COUNT(*) count"+where+" AND t.txn_date>=? AND t.txn_date<=? GROUP BY t.account_id,substr(t.txn_date,1,7) ORDER BY period",[...ids,filter.from,filter.to]);
- return {opening,periods};
+ let forecast=null;
+ if(filter.includeForecast){
+  const today=scheduleCore.today(),all=nr("SELECT CAST(entity_id AS TEXT) id FROM accounts WHERE COALESCE(deleted,0)=0"),selected=new Set(ids);
+  if(filter.to!==today||all.some(a=>!selected.has(a.id))||selected.size!==all.length)throw Error("Net worth projection requires all accounts and actuals through today.");
+  const balance=opening.reduce((sum,r)=>sum+Number(r.cents||0),0)+periods.reduce((sum,r)=>sum+Number(r.credits||0)-Number(r.debits||0),0);
+  forecast=loadNetWorthForecast(today,balance);
+ }
+ return {opening,periods,forecast};
 }
 function loadNetWorthActivity(filter){
  const ids=netWorthRange(filter);if(!ids.length)return [];
