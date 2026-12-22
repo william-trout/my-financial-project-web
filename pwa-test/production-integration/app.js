@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 619";
+document.getElementById("appBuild").textContent="JS 620";
 // Shared unsaved-change decision for editors that offer Save and Abandon.
 window.MFPAbandonSave=function({onAbandon,onSave,message="You have unsaved changes."}){if(document.querySelector("dialog.mfp-abandon-save[open]"))return;const d=document.createElement("dialog");d.className="mfp-abandon-save";d.setAttribute("aria-label","Unsaved Changes");d.style.cssText="box-sizing:border-box;width:min(92vw,360px);max-height:90dvh;padding:16px;border:0;border-radius:8px;background:#fff;color:#173852;box-shadow:0 6px 25px #0005";const p=document.createElement("p");p.textContent=message;p.style.margin="0 0 16px";const actions=document.createElement("div");actions.className="editor-actions";actions.style.cssText="display:flex;justify-content:flex-end;gap:8px";const make=(label,cls,fn)=>{const b=document.createElement("button");b.type="button";b.className=cls;b.textContent=label;b.style.cssText="flex:0 0 auto;width:auto;min-width:0;margin:0";b.onclick=()=>{d.close();d.remove();fn?.();};return b;};const abandon=make("Abandon","editor-secondary",onAbandon),save=make("Save","editor-primary",onSave);actions.append(abandon,save);d.append(p,actions);d.addEventListener("cancel",e=>{e.preventDefault();e.stopPropagation();d.close();});d.addEventListener("close",()=>d.remove(),{once:true});d.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();e.stopPropagation();save.click();}});document.body.append(d);d.showModal();save.focus({preventScroll:true});};
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
@@ -978,12 +978,15 @@ document.getElementById("navigationMenuButton").onclick=()=>{
   const name=document.createElement("strong");name.textContent=label;b.append(icon,name);
   b.onclick=()=>{navigated=true;menu.close();show(page);};list.append(b);
  }
- item(null,"Dashboard","🏠");
- for(const tile of document.querySelectorAll("#home button.tile[data-page]"))item(tile.dataset.page,tile.querySelector("strong")?.textContent||tile.dataset.page,tile.querySelector(".symbol")?.textContent||"",tile.disabled);
  if(window.MFPPwa?.canInstall()){
-  const install=document.createElement("button");install.type="button";install.className="mfp-navigation-item";install.textContent="Install MFP";
+  const install=document.createElement("button");install.type="button";install.className="mfp-navigation-item";
+  const installIcon=document.createElement("span");installIcon.className="symbol";installIcon.setAttribute("aria-hidden","true");
+  const logo=document.createElement("img");logo.src=document.querySelector('link[rel="icon"]')?.href||new URL("icons/mfp-618-192.png",window.MFPPwa.updateURL).href;logo.alt="";logo.width=25;logo.height=25;logo.style.cssText="display:block;object-fit:contain";installIcon.append(logo);
+  const installLabel=document.createElement("strong");installLabel.textContent="Install MFP";install.append(installIcon,installLabel);
   install.onclick=()=>{menu.close();window.MFPPwa.install().catch(e=>alert("Installation unavailable: "+e.message));};list.append(install);
  }
+ item(null,"Dashboard","🏠");
+ for(const tile of document.querySelectorAll("#home button.tile[data-page]"))item(tile.dataset.page,tile.querySelector("strong")?.textContent||tile.dataset.page,tile.querySelector(".symbol")?.textContent||"",tile.disabled);
  const exit=document.createElement("button");exit.type="button";exit.className="mfp-navigation-item";
  const exitIcon=document.createElement("span");exitIcon.className="symbol";exitIcon.setAttribute("aria-hidden","true");exitIcon.innerHTML='<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M3 21h18M6 21V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v17M7 4l8 3v14l-8 2V4z" fill="#e4edf6"/><path d="M12 13v1"/></svg>';
  const exitLabel=document.createElement("strong");exitLabel.textContent="Exit MFP";exit.append(exitIcon,exitLabel);

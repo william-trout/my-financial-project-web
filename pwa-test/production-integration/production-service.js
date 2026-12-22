@@ -1,12 +1,12 @@
 import {checkReferenceManifest,fetchReferenceSnapshot} from "./reference-data.js?v=20261210-497";
-import {DatabaseClient} from "./client.js?v=20261221-619";
+import {DatabaseClient} from "./client.js?v=20261221-620";
 import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261212-560";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
-import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261221-619";
-import {backupSettings} from "./backup-settings.js?v=20261221-619";
+import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261221-620";
+import {backupSettings} from "./backup-settings.js?v=20261221-620";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261221-619&slot=checkout",import.meta.url).href);
+const client=new DatabaseClient(new URL("./worker.js?v=20261221-620&slot=checkout",import.meta.url).href);
 let exiting=false,queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,visibleGuards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionBusy=false,loadMessage="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
