@@ -51,7 +51,7 @@ jobs:
           if git rev-parse --verify "refs/tags/v$VERSION" >/dev/null 2>&1; then exit 1; fi
           mkdir -p "$dest"
           paths=(index.html js css)
-          if git cat-file -e "$SOURCE:manifest.webmanifest" 2>/dev/null; then paths+=(manifest.webmanifest pwa-register.js sw.js update.html icons vendor); fi
+          if git cat-file -e "$SOURCE:manifest.webmanifest" 2>/dev/null; then paths+=(manifest.webmanifest pwa-register.js display-mode.js sw.js update.html icons vendor); fi
           if git cat-file -e "$SOURCE:production-integration" 2>/dev/null; then paths+=(production-integration); fi
           git archive "$SOURCE" "${paths[@]}" | tar -x -C "$dest"
           grep -q "v$VERSION" "$dest/index.html"
