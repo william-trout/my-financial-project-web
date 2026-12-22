@@ -1,6 +1,6 @@
 /* MFP PWA — bump this build and refresh the asset list for every release.
    No financial data, external requests, or authentication results are cached. */
-const BUILD = "616";
+const BUILD = "617";
 const ROOT = new URL(self.registration.scope);
 const PREFIX = "mfp-shell:" + ROOT.pathname + ":";
 const CACHE = PREFIX + BUILD;
@@ -77,9 +77,9 @@ const ASSETS = [
   "vendor/sqlite-wasm/index.mjs",
   "vendor/sqlite-wasm/sqlite3-opfs-async-proxy.js",
   "vendor/sqlite-wasm/sqlite3.wasm",
-  "icons/mfp-180.png",
-  "icons/mfp-192.png",
-  "icons/mfp-512.png"
+  "icons/mfp-617-180.png",
+  "icons/mfp-617-192.png",
+  "icons/mfp-617-512.png"
 ];
 const assetURLs = new Set(ASSETS.map(path => new URL(path, ROOT).href));
 // The worker's slot query is functional, not just a cache-buster. Preserve the
