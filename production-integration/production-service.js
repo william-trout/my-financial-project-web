@@ -1,13 +1,13 @@
 import {checkReferenceManifest,fetchReferenceSnapshot} from "./reference-data.js?v=20261210-497";
-import {DatabaseClient} from "./client.js?v=20261221-620";
+import {DatabaseClient} from "./client.js?v=20261221-621";
 import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261212-560";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
-import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261221-620";
-import {backupSettings} from "./backup-settings.js?v=20261221-620";
+import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261221-621";
+import {backupSettings} from "./backup-settings.js?v=20261221-621";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261221-620&slot=checkout",import.meta.url).href);
-let exiting=false,queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,visibleGuards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionBusy=false,loadMessage="";
+const client=new DatabaseClient(new URL("./worker.js?v=20261221-621&slot=checkout",import.meta.url).href);
+let exiting=false,exitRequested=false,exitJob=null,queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,visibleGuards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionBusy=false,loadMessage="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
 async function rpc(method,...args){const {value,ms}=await client.request(method,...args);log(method+" · "+ms.toFixed(1)+" ms");return value;}
@@ -74,16 +74,16 @@ async function storageTask(fn){
  try{return await fn();}finally{storageBusy=false;render();sync.wake();}
 }
 const autoAllowed=()=>!isCloud(provider.record?.handle)&&!provider.record?.restoreHold&&!provider.record?.upgradePending;
-const sync=new AutoSync({provider,revision:()=>client.revision,canRun:()=>active&&provider.record?.phase!=="switching"&&!storageBusy&&!guards&&!permissionBusy,execute:fn=>storageTask(async()=>{log("External check-in started");try{await fn();}catch(e){log("ERROR "+e.message);throw e;}})});
+const sync=new AutoSync({provider,revision:()=>client.revision,canRun:()=>!exitRequested&&active&&provider.record?.phase!=="switching"&&!storageBusy&&!guards&&!permissionBusy,execute:fn=>storageTask(async()=>{log("External check-in started");try{await fn();}catch(e){log("ERROR "+e.message);throw e;}})});
 client.addEventListener("progress",e=>{stage(e.detail.stage);log(progress);});
 client.addEventListener("log",e=>log(e.detail.message));
 client.addEventListener("revision",()=>sync.revisionChanged());
 client.addEventListener("closed",e=>{active=false;window.MFPRealData=false;error=e.detail;sync.close();background.close(e.detail);render();});
 sync.addEventListener("state",render);
 const backups=backupSettings({status:()=>({...provider.status(client.revision),connected:active,id:provider.record?.id,revision:client.revision,sourceKey:isCloud(provider.record?.handle)?provider.record.handle.driveId+"/"+provider.record.handle.id:null}),snapshot:async()=>{await initializeStorage();return exclusive(async()=>{const r=provider.record;if(!active||!r||!provider.status(client.revision).bound)throw Error("Load a budget first.");const data=await rpc("checkoutExport",r.id,client.revision);return {...data,filename:r.name,id:r.id};});},prepare:async bytes=>{await initializeStorage();stage("Converting and verifying database…");return exclusive(()=>rpc("prepareBudgetFile",bytes),{guard:true});},restoreCurrent:restoreCurrent,processing,stage,pick:()=>provider.pick(),log,onError:report});
-window.addEventListener("online",()=>{sync.wake({verify:true,retry:true});void backups.daily();});
-document.addEventListener("visibilitychange",()=>{if(!document.hidden){refreshPermission();sync.wake({verify:true,retry:true});void backups.daily();}});
-window.addEventListener("pageshow",e=>{if(e.persisted){refreshPermission();sync.wake({verify:true,retry:true});}});
+window.addEventListener("online",()=>{if(exitRequested||exiting)return;sync.wake({verify:true,retry:true});void backups.daily();});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!exitRequested&&!exiting){refreshPermission();sync.wake({verify:true,retry:true});void backups.daily();}});
+window.addEventListener("pageshow",e=>{if(e.persisted&&!exitRequested&&!exiting){refreshPermission();sync.wake({verify:true,retry:true});}});
 async function restoreCurrent(bytes,expected){
  await initializeStorage();
  return storageTask(()=>exclusive(async()=>{
@@ -293,16 +293,32 @@ export function installPanel(){
 }
 window.addEventListener("mfp-resume-onedrive",async e=>{await initializeStorage();installPanel();await $("mfp-database-storage")?._resumeOneDrive?.(e.detail.purpose);});
 const reads=["loadPlanning","loadPlanningPreparation","loadScheduledTransactions","matchScheduledTransaction","loadNetWorth","loadNetWorthActivity","loadReportCatalog","loadReportPostings","loadPayeeCatalog","loadBudgetReconciliation","loadReconciliation","prepareBudgetFile","readImportConfiguration","readImportPreviewData","loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];
-// Never terminate the OPFS worker while a database or external-file operation is active.
+// Stop starting background work, but let existing jobs finish (including any
+// database requests they need). Only terminate the worker at a safe idle point.
 function exitApplication(){
- if(exiting)return;
- if(busy||storageBusy||guards||permissionBusy||sync.running||backups.running||referenceJob)
-  throw Error("A database, backup or check-in operation is running. Wait until it finishes, then try again.");
- exiting=true;
- sync.close();
- // Committed SQLite transactions use synchronous=FULL; terminating this idle
- // dedicated worker releases its OPFS handles and exclusive Web Lock.
- client.close("MFP session closed.");
+ if(exiting)return Promise.resolve();
+ if(exitJob)return exitJob;
+ exitRequested=true;
+ sync.cancel();
+ backups.pauseDaily(true);
+ const idle=()=>!(busy||storageBusy||guards||permissionBusy||sync.running||backups.running||referenceJob);
+ exitJob=(async()=>{
+  const deadline=Date.now()+120000;
+  try{
+   while(!idle()){
+    if(Date.now()>=deadline)throw Error("Database work is still running. MFP remains open; try Exit again later.");
+    await new Promise(resolve=>setTimeout(resolve,100));
+   }
+   exiting=true;
+   sync.close();
+   // Committed SQLite transactions use synchronous=FULL. Terminating this
+   // idle worker releases its OPFS handles and exclusive Web Lock.
+   client.close("MFP session closed.");
+  }finally{
+   if(!exiting){exitRequested=false;backups.pauseDaily(false);sync.wake();}
+  }
+ })().finally(()=>{exitJob=null;});
+ return exitJob;
 }
 export const api=Object.freeze({
  exitApplication,

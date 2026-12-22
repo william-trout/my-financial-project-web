@@ -1,4 +1,4 @@
-document.getElementById("appBuild").textContent="JS 620";
+document.getElementById("appBuild").textContent="JS 621";
 // Shared unsaved-change decision for editors that offer Save and Abandon.
 window.MFPAbandonSave=function({onAbandon,onSave,message="You have unsaved changes."}){if(document.querySelector("dialog.mfp-abandon-save[open]"))return;const d=document.createElement("dialog");d.className="mfp-abandon-save";d.setAttribute("aria-label","Unsaved Changes");d.style.cssText="box-sizing:border-box;width:min(92vw,360px);max-height:90dvh;padding:16px;border:0;border-radius:8px;background:#fff;color:#173852;box-shadow:0 6px 25px #0005";const p=document.createElement("p");p.textContent=message;p.style.margin="0 0 16px";const actions=document.createElement("div");actions.className="editor-actions";actions.style.cssText="display:flex;justify-content:flex-end;gap:8px";const make=(label,cls,fn)=>{const b=document.createElement("button");b.type="button";b.className=cls;b.textContent=label;b.style.cssText="flex:0 0 auto;width:auto;min-width:0;margin:0";b.onclick=()=>{d.close();d.remove();fn?.();};return b;};const abandon=make("Abandon","editor-secondary",onAbandon),save=make("Save","editor-primary",onSave);actions.append(abandon,save);d.append(p,actions);d.addEventListener("cancel",e=>{e.preventDefault();e.stopPropagation();d.close();});d.addEventListener("close",()=>d.remove(),{once:true});d.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();e.stopPropagation();save.click();}});document.body.append(d);d.showModal();save.focus({preventScroll:true});};
 function matchesBankStatus(t,status){const reconciled=t.reconciled===true||t.reconciliation_id!=null;const cleared=t.cleared===true||reconciled;return status==="cleared-or-reconciled"?cleared:status==="uncleared"?!cleared:status==="cleared"?cleared&&!reconciled:status==="reconciled"?reconciled:false;}
@@ -895,7 +895,7 @@ document.querySelectorAll("[data-page]").forEach(button=>button.addEventListener
 window.openPrototypeModal=function(overlay,onCancel){overlay.dataset.modalOpen="true";overlay._onModalCancel=onCancel;overlay._mfpParentState=history.state;history.pushState({screen:"modal",parentScreen:history.state?.screen,parentToken:history.state?.token},"",location.href);};
 let modalClosePending=false,modalReturnState=null;
 window.closePrototypeModal=function(overlay){if(!overlay||!overlay.isConnected)return;overlay.dataset.modalOpen="";overlay.remove();if(history.state?.screen==="modal"){modalClosePending=true;modalReturnState=overlay._mfpParentState||null;history.back();}};
-window.addEventListener("popstate",event=>{const config=document.querySelector("dialog.mfp-import-config[open]");if(config){const screen=document.getElementById("pageTitle")?.textContent==="Settings"?"Settings":"Import";history.pushState({screen},"","#"+screen);const dialogs=[...document.querySelectorAll("dialog[open]")],top=dialogs.at(-1);if(top!==config){if(top.dispatchEvent(new Event("cancel",{cancelable:true}))&&top.open)top.close();return;}config._mfpRequestClose?.();return;}if(window.MFPImportProcessing){history.pushState({screen:"Import"},"","#Import");return;}budgetBackPending=false;if(modalClosePending){modalClosePending=false;const expected=modalReturnState;modalReturnState=null;if(expected&&event.state?.screen===expected.screen&&event.state?.token===expected.token)return;if(!expected&&event.state?.screen==="register")return;}const openModal=document.querySelector('.editor-overlay[data-modal-open="true"]');if(openModal){if(openModal._mfpRequestClose){history.pushState({screen:"modal",parentScreen:openModal._mfpParentState?.screen,parentToken:openModal._mfpParentState?.token},"",location.href);openModal._mfpRequestClose();return;}openModal.dataset.modalOpen="";openModal.remove();openModal._onModalCancel?.();return;}if(window.MFPBudgetPickerActive){history.pushState({screen:"Settings"},"","#Settings");if(document.getElementById("pageTitle")?.textContent!=="Settings"||document.getElementById("detail")?.hidden)show("Settings",true);return;}if(searchClosePending){searchClosePending=false;if(event.state?.screen==="register"||event.state?.screen==="Transactions")return;}if(allFilterOpen&&event.state?.screen!=="transactions-search"){allFilterOpen=false;const panel=document.querySelector(".register-filter-panel");const button=document.querySelector(".filter-toggle");if(panel){panel.hidden=true;returnSearchFocus();}if(button)button.setAttribute("aria-expanded","false");if(event.state?.screen==="Transactions")return;}if(registerFilterOpen&&event.state?.screen!=="register-search"){registerFilterOpen=false;const panel=document.querySelector(".register-filter-panel");const button=document.querySelector(".filter-toggle");if(panel)panel.hidden=true;if(button)button.setAttribute("aria-expanded","false");if(activeAccount&&event.state?.screen==="register")return;}const active=document.querySelector('.editor-overlay[data-modal-open="true"]');if(active){active.dataset.modalOpen="";active.remove();active._onModalCancel?.();return;}const state=event.state||{screen:"home"};
+window.addEventListener("popstate",event=>{if(exitPending)return;const config=document.querySelector("dialog.mfp-import-config[open]");if(config){const screen=document.getElementById("pageTitle")?.textContent==="Settings"?"Settings":"Import";history.pushState({screen},"","#"+screen);const dialogs=[...document.querySelectorAll("dialog[open]")],top=dialogs.at(-1);if(top!==config){if(top.dispatchEvent(new Event("cancel",{cancelable:true}))&&top.open)top.close();return;}config._mfpRequestClose?.();return;}if(window.MFPImportProcessing){history.pushState({screen:"Import"},"","#Import");return;}budgetBackPending=false;if(modalClosePending){modalClosePending=false;const expected=modalReturnState;modalReturnState=null;if(expected&&event.state?.screen===expected.screen&&event.state?.token===expected.token)return;if(!expected&&event.state?.screen==="register")return;}const openModal=document.querySelector('.editor-overlay[data-modal-open="true"]');if(openModal){if(openModal._mfpRequestClose){history.pushState({screen:"modal",parentScreen:openModal._mfpParentState?.screen,parentToken:openModal._mfpParentState?.token},"",location.href);openModal._mfpRequestClose();return;}openModal.dataset.modalOpen="";openModal.remove();openModal._onModalCancel?.();return;}if(window.MFPBudgetPickerActive){history.pushState({screen:"Settings"},"","#Settings");if(document.getElementById("pageTitle")?.textContent!=="Settings"||document.getElementById("detail")?.hidden)show("Settings",true);return;}if(searchClosePending){searchClosePending=false;if(event.state?.screen==="register"||event.state?.screen==="Transactions")return;}if(allFilterOpen&&event.state?.screen!=="transactions-search"){allFilterOpen=false;const panel=document.querySelector(".register-filter-panel");const button=document.querySelector(".filter-toggle");if(panel){panel.hidden=true;returnSearchFocus();}if(button)button.setAttribute("aria-expanded","false");if(event.state?.screen==="Transactions")return;}if(registerFilterOpen&&event.state?.screen!=="register-search"){registerFilterOpen=false;const panel=document.querySelector(".register-filter-panel");const button=document.querySelector(".filter-toggle");if(panel)panel.hidden=true;if(button)button.setAttribute("aria-expanded","false");if(activeAccount&&event.state?.screen==="register")return;}const active=document.querySelector('.editor-overlay[data-modal-open="true"]');if(active){active.dataset.modalOpen="";active.remove();active._onModalCancel?.();return;}const state=event.state||{screen:"home"};
  const planningEdit=document.querySelector("#accountContent .mfp-planning")?._planningHistory;if(planningEdit&&window.MFPPlanning?.canLeave?.(()=>history.back())===false){history.pushState(planningEdit,"", "#"+encodeURIComponent(planningEdit.screen));return;}
  if(state.screen==="Budget Reserve"&&state.reserveReturn&&document.getElementById("pageTitle")?.textContent==="Budget"){document.activeElement?.blur?.();}
  if(state.screen==="Budget"&&state.reserveTarget){window.MFPSetReserveBudgetTarget?.(state.reserveTarget.month,state.reserveTarget.id);show("Budget",true);return;}
@@ -940,25 +940,36 @@ async function requestExitMFP(){
  }
  if(!confirm("Exit MFP?\n\nSaved changes remain in your local working budget. Check in first if you need to update the external budget file."))return;
  exitPending=true;
+ // A normal page, not a browser dialog: Android Back must never dismiss it
+ // and reveal the previous dashboard after the database has been closed.
+ const closed=document.createElement("section");
+ closed.id="mfp-exit-screen";closed.tabIndex=-1;closed.setAttribute("aria-label","Exiting MFP");
+ closed.style.cssText="position:fixed;inset:0;z-index:2147483647;box-sizing:border-box;background:#f1f5fb;color:#173a59;padding:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;";
+ const title=document.createElement("h2");title.textContent="Closing MFP…";
+ const note=document.createElement("p");note.setAttribute("role","status");note.textContent="Waiting for database, backup and check-in operations to finish safely.";
+ const reopen=document.createElement("button");reopen.type="button";reopen.textContent="Reopen MFP";reopen.hidden=true;reopen.style.cssText="background:#173a59;color:white;border:0;border-radius:8px;padding:12px 24px;font:inherit;font-weight:600";
+ reopen.onclick=()=>location.reload();
+ closed.append(title,note,reopen);document.body.append(closed);
+ const style=document.createElement("style");
+ style.textContent="body > :not(#mfp-exit-screen) { visibility:hidden !important; }";
+ document.head.append(style);closed.focus();
+ const originalState=history.state,originalURL=location.href;
+ const resetHistory=()=>history.replaceState({screen:"closed"},"",location.pathname+location.search);
+ const preventBack=e=>{e.stopImmediatePropagation();if(reopen.hidden)history.replaceState(originalState,"",originalURL);else resetHistory();};
+ window.addEventListener("popstate",preventBack,true);
  try{
   window.MFPEmpowerImport?.flushDraft?.();
   await window.MFPInstalledDatabase.exitApplication();
- }catch(e){exitPending=false;alert(e.message||"Unable to close MFP.");return;}
- // Android and other browsers may not permit JavaScript to close an installed
- // PWA. Keep the session closed and prevent historical in-app pages reopening.
- const closed=document.createElement("dialog");
- closed.setAttribute("aria-label","MFP closed");
- closed.style.cssText="position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;box-sizing:border-box;border:0;background:#f1f5fb;color:#173a59;padding:24px;";
- const panel=document.createElement("div");panel.style.cssText="height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center";
- const title=document.createElement("h2");title.textContent="MFP is closed";
- const note=document.createElement("p");note.textContent="Your database session has ended. Use Home or your app switcher to leave MFP.";
- const reopen=document.createElement("button");reopen.type="button";reopen.textContent="Reopen MFP";reopen.style.cssText="background:#173a59;color:white;border:0;border-radius:8px;padding:12px 24px;font:inherit;font-weight:600";
- reopen.onclick=()=>location.reload();
- panel.append(title,note,reopen);closed.append(panel);document.body.append(closed);
- closed.addEventListener("cancel",e=>e.preventDefault());
- const resetHistory=()=>history.replaceState({screen:"home"},"",location.pathname+location.search);
- window.addEventListener("popstate",e=>{e.stopImmediatePropagation();resetHistory();},true);
- resetHistory();closed.showModal();reopen.focus();
+ }catch(e){
+  window.removeEventListener("popstate",preventBack,true);
+  style.remove();closed.remove();exitPending=false;alert(e.message||"Unable to close MFP.");return;
+ }
+ resetHistory();
+ // Hide the actual app permanently, including any stale or delayed redraws.
+ style.textContent="body > :not(#mfp-exit-screen) { display:none !important; }";
+ closed.setAttribute("aria-label","MFP closed");title.textContent="MFP is closed";
+ note.textContent="Your database session has ended. Use Home or your app switcher to leave MFP.";
+ reopen.hidden=false;reopen.focus();
  // Works only in browsers that allow this window to be closed by script.
  try{window.close();}catch{}
 }
@@ -990,7 +1001,7 @@ document.getElementById("navigationMenuButton").onclick=()=>{
  const exit=document.createElement("button");exit.type="button";exit.className="mfp-navigation-item";
  const exitIcon=document.createElement("span");exitIcon.className="symbol";exitIcon.setAttribute("aria-hidden","true");exitIcon.innerHTML='<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M3 21h18M6 21V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v17M7 4l8 3v14l-8 2V4z" fill="#e4edf6"/><path d="M12 13v1"/></svg>';
  const exitLabel=document.createElement("strong");exitLabel.textContent="Exit MFP";exit.append(exitIcon,exitLabel);
- exit.onclick=()=>{navigated=true;menu.close();void requestExitMFP();};list.append(exit);
+ exit.onclick=()=>{navigated=true;menu.close();menu.remove();void requestExitMFP();};list.append(exit);
  function outside(e){if(!menu.contains(e.target)&&!trigger.contains(e.target))menu.close();}
  menu.addEventListener("keydown",e=>{
   if(e.key==="Escape"){e.preventDefault();e.stopPropagation();menu.close();return;}
