@@ -86,6 +86,11 @@ function request(url, options = {}) {
   assert.equal(await legacy.text(),'cached production-integration/worker.js');
   assert.equal(await (await request(scope+'vendor/sqlite-wasm/sqlite3.wasm')).text(),'cached vendor/sqlite-wasm/sqlite3.wasm');
   assert.equal(request(scope+'private.sqlite'),undefined);
+  assert.equal(request(scope+'update.html',{mode:'navigate'}),undefined);
+  assert(!list.includes('update.html'));
+  assert.match(read('update.html'),/r.scope === scope/);
+  assert.match(read('update.html'),/reg.unregister\(\)/);
+  assert(!/caches\.delete|indexedDB\.deleteDatabase|localStorage\.clear/.test(read('update.html')));
   assert.equal(request(scope+'releases/v484/',{mode:'navigate'}),undefined);
   assert.equal(request('https://graph.microsoft.com/v1.0/me'),undefined);
   assert.equal(request(scope+'index.html',{headers:new Headers({Authorization:'Bearer test'})}),undefined);
