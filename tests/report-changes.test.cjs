@@ -31,3 +31,15 @@ dialog.children[3].onclick();assert.equal(dialog.open,false);assert.equal(line.c
 const printed=chartFooter(12345678,true,false,true);assert.equal(printed.children[1].tag,'small');assert.match(printed.children[1].textContent,/Forecast assumes/);
 const actual=chartFooter(12345678,false,true,false);assert.equal(actual.children[0].children.length,1);assert.match(actual.children[1].textContent,/Select a bar/);
 console.log('Net worth Note popup and printed notes tests passed.');
+
+// Net worth plot fills available viewport space, preserves readable periods and print sizing.
+const chartDimensions=ctx.window.MFPNetWorthReport.chartDimensions;
+const portrait=chartDimensions(6,false,false,390,580);
+assert.equal(portrait.W,390);assert.equal(portrait.H,580);assert.equal(portrait.ih,545);
+const landscape=chartDimensions(6,false,false,840,225);
+assert.equal(landscape.W,840);assert.equal(landscape.H,225);assert.equal(landscape.ih,190);
+const long=chartDimensions(48,true,false,390,580);
+assert.ok(long.W>390);assert.equal(long.H,580);assert.ok(long.iw/48>=48);
+const printSize=chartDimensions(12,true,true,390,580);
+assert.equal(printSize.W,858);assert.equal(printSize.H,270);
+console.log('Responsive Net Worth plot sizing tests passed.');
