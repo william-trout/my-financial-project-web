@@ -1,7 +1,7 @@
 import {verifyBudgetImage,verifyLinks} from "./snapshot-integrity.js?v=20261212-560";
 /* No connection to the live database, and no OPFS access. This worker owns
    an immutable exported image only until its external write completes. */
-const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
+const CDN=new URL("../vendor/sqlite-wasm/",import.meta.url).href;
 let sqlitePromise,prepared=null,queue=Promise.resolve();
 const progress=message=>postMessage({type:"progress",message});
 const matches=(a,b)=>!!a&&!!b&&a.size===b.size&&a.hash===b.hash;

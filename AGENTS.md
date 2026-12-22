@@ -11,3 +11,7 @@ After every approved production update, verify the intended version, check the G
 Production: https://william-trout.github.io/my-financial-project-web/
 Actions: https://github.com/william-trout/my-financial-project-web/actions
 Pages settings: https://github.com/william-trout/my-financial-project-web/settings/pages
+
+## PWA releases
+
+The root app is installable and caches an explicit static snapshot in `sw.js`. For every app release, update its BUILD to match the displayed version and keep ASSETS in sync with all required root/production scripts, style sheets, icons and vendored runtime files. Run `node tests/pwa-cache.test.cjs`. Never add budgets, backups, OneDrive requests or other personal data to the service worker cache. Do not force an update/reload while an older budget session is open; updates activate after old app windows close.

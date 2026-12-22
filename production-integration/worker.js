@@ -5,7 +5,7 @@ import {createDispatcher} from "./service-contract.js?v=20261211-534";
 import "./empower-preview-core.js?v=20261209-414";
 import "./schedule-core.js?v=20261221-610";
 
-const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
+const CDN=new URL("../vendor/sqlite-wasm/",import.meta.url).href;
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
 const PATH=SLOT==="onedrive"?"/onedrive-checkout-budget.sqlite":CHECKOUT_MODE?"/integration-budget.sqlite":"/migration-budget.sqlite",SCHEMA=10,LOCK="mfp-opfs-production-integration-v1";
 let sqlite,pool,native,adapter,revision=null,lockRelease;

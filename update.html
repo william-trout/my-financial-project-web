@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#173a59"><title>MFP Application Updates</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f0f4fa;color:#173a59;font:16px system-ui,sans-serif}header{background:#173a59;color:white;padding:1rem;font-size:1.25rem;font-weight:700}main{max-width:38rem;margin:1rem auto;padding:1rem}h1{font-size:1.4rem;margin:0 0 .75rem}.panel{background:white;border:1px solid #bac9d6;border-radius:.7rem;padding:1rem}button,a.action{font:inherit;display:block;width:100%;padding:.8rem;margin:.75rem 0;border-radius:.5rem;background:#173a59;color:white;text-decoration:none;text-align:center;border:1px solid #173a59;font-weight:600;cursor:pointer}button.secondary,a.secondary{color:#173a59;background:white}button:disabled{opacity:.55}p{line-height:1.5}#status{min-height:3rem}
+</style>
+</head>
+<body>
+<header>MFP Application Updates</header>
+<main><section class="panel">
+<h1>Check for Updates</h1>
+<p id="status" role="status" aria-live="polite">Checking the offline app registration…</p>
+<button id="check" type="button">Check for Updates</button>
+<button id="repair" class="secondary" type="button">Repair Stuck Update</button>
+<p>Repair removes only this app's offline update registration. It does not delete budget data, preferences, or backups. Close any other MFP windows first.</p>
+<a class="action secondary" id="open" href="./">Return to MFP</a>
+</section></main>
+<script>
+(() => {
+  const scope = new URL("./", location.href).href;
+  const status = document.getElementById("status");
+  const check = document.getElementById("check"), repair = document.getElementById("repair");
+  const tell = message => {status.textContent = message;};
+  const own = async () => {
+    const registrations = await navigator.serviceWorker.getRegistrations();
+    return registrations.find(r => r.scope === scope);
+  };
+  const describe = reg => {
+    if (!reg) return "No offline registration found. Return to MFP while online to install the latest release.";
+    if (reg.waiting) return "An update is ready. Close all MFP windows, including this page, then relaunch MFP.";
+    if (reg.installing) return "An update is downloading. Keep this page open until it is ready.";
+    return "The app has an active offline registration. Check for updates; if the old version remains, use Repair Stuck Update.";
+  };
+  async function busy(fn) {
+    check.disabled = repair.disabled = true;
+    try {await fn();}catch(e){tell("Update operation failed: " + e.message);}
+    finally {check.disabled = repair.disabled = false;}
+  }
+  if (!("serviceWorker" in navigator)) {
+    tell("This browser does not support offline app updates.");check.disabled = repair.disabled = true;return;
+  }
+  check.onclick = () => busy(async () => {
+    const reg = await own();
+    if (!reg) {tell(describe(reg));return;}
+    if (!reg.waiting) {
+      tell("Checking the server for an update…");
+      await reg.update();
+      const installing = reg.installing;
+      if (installing) await new Promise(resolve => {
+        const done = () => {
+          if (["installed","activated","redundant"].includes(installing.state)) {
+            installing.removeEventListener("statechange",done);resolve();
+          }
+        };
+        installing.addEventListener("statechange",done);done();
+        setTimeout(() => {installing.removeEventListener("statechange",done);resolve();},45000);
+      });
+    }
+    tell(describe(reg));
+  });
+  repair.onclick = () => busy(async () => {
+    if (!confirm("Close any other MFP windows first. Repair the offline update registration without removing your data?")) return;
+    const reg = await own();
+    if (reg && !await reg.unregister()) throw Error("The offline registration could not be removed.");
+    tell("Repair complete. Close this browser tab, close the installed MFP app, and relaunch MFP while online. Your budget data has not been deleted.");
+    document.getElementById("open").href = new URL("./?repair=" + Date.now(), scope).href;
+  });
+  own().then(reg => tell(describe(reg))).catch(e => tell("Cannot check updates: " + e.message));
+})();
+</script>
+</body>
+</html>

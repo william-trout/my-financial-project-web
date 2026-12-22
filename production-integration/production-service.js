@@ -1,13 +1,13 @@
 import {checkReferenceManifest,fetchReferenceSnapshot} from "./reference-data.js?v=20261210-497";
-import {DatabaseClient} from "./client.js?v=20261215-606";
+import {DatabaseClient} from "./client.js?v=20261221-620";
 import {LocalCheckout,isCloud,sameSource,snapshot} from "./checkout.js?v=20261212-560";
 import {AutoSync} from "./auto-sync.js?v=20261206-363";
-import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261212-599";
-import {backupSettings} from "./backup-settings.js?v=20261212-560";
+import {SnapshotSyncClient} from "./snapshot-sync-client.js?v=20261221-620";
+import {backupSettings} from "./backup-settings.js?v=20261221-620";
 
 const $=id=>document.getElementById(id);
-const client=new DatabaseClient(new URL("./worker.js?v=20261221-610&slot=checkout",import.meta.url).href);
-let queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,visibleGuards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionBusy=false,loadMessage="";
+const client=new DatabaseClient(new URL("./worker.js?v=20261221-620&slot=checkout",import.meta.url).href);
+let exiting=false,queue=Promise.resolve(),busy=0,storageBusy=false,guards=0,visibleGuards=0,active=false,ready=null,error="",progress="",filePermission="unknown",permissionBusy=false,loadMessage="";
 const logs=[];
 function log(message){logs.push(new Date().toLocaleTimeString()+" "+message);if(logs.length>500)logs.shift();console.info("MFP integration",message);}
 async function rpc(method,...args){const {value,ms}=await client.request(method,...args);log(method+" · "+ms.toFixed(1)+" ms");return value;}
@@ -61,12 +61,14 @@ function stage(message){transferProgress=null;progress=message;paintGuard();}
 window.addEventListener("mfp-storage-progress",e=>{const d=e.detail;transferProgress=d.total?d:null;progress=d.message+(d.total?" — "+(d.loaded/1048576).toFixed(1)+" / "+(d.total/1048576).toFixed(1)+" MB ("+Math.round(d.loaded/d.total*100)+"%)":"");paintGuard();});
 async function processing(message,fn){stage(message);const release=holdStorageGuard();try{return await fn();}finally{transferProgress=null;release();}}
 function exclusive(fn,{guard=false,quiet=false}={}){
+ if(exiting)return Promise.reject(Error("MFP is closed. Reopen to continue."));
  busy++;const release=guard?holdStorageGuard({quiet}):()=>{};const work=queue.then(fn);
  queue=work.catch(()=>{});return work.finally(()=>{busy--;release();render();sync.wake();});
 }
 // The storage gate protects provider/journal transitions only. It never holds
 // the database request queue during a background check-in.
 async function storageTask(fn){
+ if(exiting)throw Error("MFP is closed. Reopen to continue.");
  if(storageBusy)throw Error("A storage operation is already running.");
  storageBusy=true;render();
  try{return await fn();}finally{storageBusy=false;render();sync.wake();}
@@ -78,7 +80,7 @@ client.addEventListener("log",e=>log(e.detail.message));
 client.addEventListener("revision",()=>sync.revisionChanged());
 client.addEventListener("closed",e=>{active=false;window.MFPRealData=false;error=e.detail;sync.close();background.close(e.detail);render();});
 sync.addEventListener("state",render);
-const backups=backupSettings({status:()=>({...provider.status(client.revision),id:provider.record?.id,revision:client.revision,sourceKey:isCloud(provider.record?.handle)?provider.record.handle.driveId+"/"+provider.record.handle.id:null}),snapshot:async()=>{await initializeStorage();return exclusive(async()=>{const r=provider.record;if(!active||!r||!provider.status(client.revision).bound)throw Error("Load a budget first.");const data=await rpc("checkoutExport",r.id,client.revision);return {...data,filename:r.name,id:r.id};});},prepare:async bytes=>{await initializeStorage();stage("Converting and verifying database…");return exclusive(()=>rpc("prepareBudgetFile",bytes),{guard:true});},restoreCurrent:restoreCurrent,processing,stage,pick:()=>provider.pick(),log,onError:report});
+const backups=backupSettings({status:()=>({...provider.status(client.revision),connected:active,id:provider.record?.id,revision:client.revision,sourceKey:isCloud(provider.record?.handle)?provider.record.handle.driveId+"/"+provider.record.handle.id:null}),snapshot:async()=>{await initializeStorage();return exclusive(async()=>{const r=provider.record;if(!active||!r||!provider.status(client.revision).bound)throw Error("Load a budget first.");const data=await rpc("checkoutExport",r.id,client.revision);return {...data,filename:r.name,id:r.id};});},prepare:async bytes=>{await initializeStorage();stage("Converting and verifying database…");return exclusive(()=>rpc("prepareBudgetFile",bytes),{guard:true});},restoreCurrent:restoreCurrent,processing,stage,pick:()=>provider.pick(),log,onError:report});
 window.addEventListener("online",()=>{sync.wake({verify:true,retry:true});void backups.daily();});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){refreshPermission();sync.wake({verify:true,retry:true});void backups.daily();}});
 window.addEventListener("pageshow",e=>{if(e.persisted){refreshPermission();sync.wake({verify:true,retry:true});}});
@@ -126,6 +128,7 @@ function report(e){if(e?.name==="AbortError"){log("File picker cancelled.");retu
 function changed(){window.dispatchEvent(new Event("mfp-undo-changed"));window.dispatchEvent(new CustomEvent("mfp-database-installed",{detail:{}}));}
 function notifyHistory(){window.dispatchEvent(new Event("mfp-undo-changed"));}
 async function initializeStorage(){
+ if(exiting)throw Error("MFP is closed. Reopen to continue.");
  if(ready)return ready;
  ready=exclusive(async()=>{const r=await rpc("initializeStorage");await provider.load();if(r.upgradedFrom&&provider.record&&provider.record.id===provider.identity.id)await provider.save({...provider.record,schema:10,upgradePending:true,lastCheckedRevision:null});active=!!r.connected;error="";await refreshPermission();sync.setEnabled(autoAllowed());sync.contextChanged();return r;},{guard:true,quiet:true}).catch(e=>{report(e);throw e;});ready.then(()=>backups.daily()).catch(()=>{});return ready;
 }
@@ -290,7 +293,19 @@ export function installPanel(){
 }
 window.addEventListener("mfp-resume-onedrive",async e=>{await initializeStorage();installPanel();await $("mfp-database-storage")?._resumeOneDrive?.(e.detail.purpose);});
 const reads=["loadPlanning","loadPlanningPreparation","loadScheduledTransactions","matchScheduledTransaction","loadNetWorth","loadNetWorthActivity","loadReportCatalog","loadReportPostings","loadPayeeCatalog","loadBudgetReconciliation","loadReconciliation","prepareBudgetFile","readImportConfiguration","readImportPreviewData","loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];
+// Never terminate the OPFS worker while a database or external-file operation is active.
+function exitApplication(){
+ if(exiting)return;
+ if(busy||storageBusy||guards||permissionBusy||sync.running||backups.running||referenceJob)
+  throw Error("A database, backup or check-in operation is running. Wait until it finishes, then try again.");
+ exiting=true;
+ sync.close();
+ // Committed SQLite transactions use synchronous=FULL; terminating this idle
+ // dedicated worker releases its OPFS handles and exclusive Web Lock.
+ client.close("MFP session closed.");
+}
 export const api=Object.freeze({
+ exitApplication,
  refreshPlanningReference,
  savePlanningGeneral:(...args)=>write("savePlanningGeneral",args,{refresh:false}),
  saveActualIncomeTypes:(...args)=>write("saveActualIncomeTypes",args,{refresh:false}),

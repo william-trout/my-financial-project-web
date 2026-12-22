@@ -220,5 +220,5 @@ export function backupSettings({status,snapshot,prepare,restoreCurrent,processin
   if(dailyStatus)announce(dailyStatus,dailyLink);
   savedKey().then(k=>{if(panel.isConnected&&!busy&&!message.textContent)message.textContent=k?"Backup password configured.":"Set a backup password to enable daily backups.";}).catch(e=>message.textContent=e.message);
  }
- return {install,daily,dashboardStatus:()=>dailyStatusId===status().id?dailyStatus:"",resume:purpose=>document.getElementById("backup-recovery-settings")?._resumeOneDrive?.(purpose)};
+ return {install,daily,get running(){return running;},dashboardStatus:()=>dailyStatusId===status().id?dailyStatus:"",resume:purpose=>document.getElementById("backup-recovery-settings")?._resumeOneDrive?.(purpose)};
 }
