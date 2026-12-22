@@ -1,0 +1,17 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const path=require('node:path');
+const ctx=vm.createContext({window:{},MFPEmpowerPreviewCore:{normalize:s=>s,similarity:()=>0}});
+const read=f=>fs.readFileSync(path.join(__dirname,'..','production-integration',f),'utf8');
+for(const f of ['net-worth-report.js','budget-reserve-report.js','payees.js'])vm.runInContext(read(f),ctx);
+assert.equal(ctx.window.MFPNetWorthReport.pointLabel('2026-12',12345678),'2026-12 Net Worth: $123,457');
+const reserve=ctx.window.MFPBudgetReserveReport;
+const groups=[{kind:'group',name:'Living',months:6,children:[{kind:'category',name:'Utilities',months:5},{kind:'category',name:'Groceries',months:7}]}];
+assert.equal(Array.from(reserve.rankedChartRows({groups,total:{kind:'total',name:'Total',months:6}}),r=>r.name).join(','),'Groceries,Total,Utilities');
+const payees=[{id:'recent',lastDate:'2024-12-22'},{id:'old',lastDate:'2024-12-21'},{id:'unused'}];
+const filter=ctx.window.MFPPayees.filterHistory;
+assert.equal(Array.from(filter(payees,'24',new Date(2026,11,22)),p=>p.id).join(','),'recent');
+assert.equal(filter(payees,'all').length,3);
+assert.equal(filter([{lastDate:'2022-02-28'}],'24',new Date(2024,1,29)).length,1);
+console.log('Net worth, reserve and payee history regression tests passed.');

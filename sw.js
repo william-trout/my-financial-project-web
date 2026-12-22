@@ -1,6 +1,6 @@
 /* MFP PWA — bump this build and refresh the asset list for every release.
    No financial data, external requests, or authentication results are cached. */
-const BUILD = "621";
+const BUILD = "622";
 const ROOT = new URL(self.registration.scope);
 const PREFIX = "mfp-shell:" + ROOT.pathname + ":";
 const CACHE = PREFIX + BUILD;

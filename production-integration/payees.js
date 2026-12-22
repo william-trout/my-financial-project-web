@@ -3,6 +3,11 @@
 "use strict";
 const api=()=>window.MFPInstalledDatabase;
 const {normalize,similarity}=globalThis.MFPEmpowerPreviewCore;
+function filterHistory(payees,period,today=new Date()){
+ if(period==="all")return payees;
+ const year=today.getFullYear()-2,month=today.getMonth(),day=Math.min(today.getDate(),new Date(year,month+1,0).getDate()),cutoff=year+"-"+String(month+1).padStart(2,"0")+"-"+String(day).padStart(2,"0");
+ return payees.filter(p=>p.lastDate&&String(p.lastDate).slice(0,10)>=cutoff);
+}
 function suggestions(payees){
  const rows=payees.filter(p=>!p.groupId).map(p=>({...p,normalized:normalize(p.name)})).filter(p=>p.normalized.length>=3);
  const buckets=new Map(),used=new Set(),result=[];
@@ -52,6 +57,7 @@ function render(host){
  const {details:existing,content:groupList}=payeeAccordion("Existing Payee Groups");
  const {details:discover,content:findPanel}=payeeAccordion("Find New Payee Groups");
  root.append(existing,discover);exclusivePayeeAccordions([existing,discover]);
+ const historyFilter=el("select");historyFilter.setAttribute("aria-label","Payee transaction history");historyFilter.add(new Option("Last 24 months","24"));historyFilter.add(new Option("All history","all"));root.insertBefore(historyFilter,existing);
  const search=el("input");search.type="search";search.placeholder="Search original payee or group";search.setAttribute("aria-label","Search payees");
  const mode=el("select");mode.setAttribute("aria-label","Payee view");for(const [v,t] of [["similar","Similar payees"],["ungrouped","All ungrouped payees"],["all","All payees"]])mode.add(new Option(t,v));
  const tools=el("div");tools.style.cssText="display:flex;gap:6px;flex-wrap:wrap;align-items:center";search.style.cssText="flex:1 1 140px;min-width:0";mode.style.cssText="flex:0 1 auto;max-width:100%";tools.append(search,mode);findPanel.append(tools);
@@ -79,7 +85,7 @@ function render(host){
  const actions=el("div",undefined,"mfp-payee-actions");actions.append(clear,save);
  assign.append(field("Action",action),groupField,nameField,parentField,selection,actions);
  findPanel.append(results);
- let data=null,clusters=[],busy=false,selected=new Set(),limit=80,groupMap=new Map();
+ let data=null,visiblePayees=[],clusters=[],busy=false,selected=new Set(),limit=80,groupMap=new Map();
  const expanded=new Set(),suggestionDrafts=new Map(),suggestionExpanded=new Set();
  function groupPath(id){const map=groupMap,parts=[],seen=new Set();while(id&&map.has(id)&&!seen.has(id)){seen.add(id);const g=map.get(id);parts.unshift(g.name);id=g.parentId;}return parts.join(" → ");}
  function updateSelection(){
@@ -146,7 +152,7 @@ function render(host){
    if(!shown.length)results.append(el("p","No similar ungrouped payees found. Use All payees to select names manually."));
    if(shown.length>limit)results.append(button("Show More",()=>{limit+=80;draw();}));
   }else{
-   const shown=data.payees.filter(p=>(mode.value==="all"||!p.groupId)&&matches(p,q));
+   const shown=visiblePayees.filter(p=>(mode.value==="all"||!p.groupId)&&matches(p,q));
    for(const p of shown.slice(0,limit))results.append(row(p));
    if(!shown.length)results.append(el("p","No matching payees."));
    if(shown.length>limit)results.append(button("Show More",()=>{limit+=80;draw();}));
@@ -158,7 +164,7 @@ function render(host){
   groupList.replaceChildren();
   if(!data.groups.length){groupList.append(el("p","No groups created yet. Open Find New Payee Groups to create one."));return;}
   const members=new Map();
-  for(const p of data.payees)if(p.groupId){if(!members.has(p.groupId))members.set(p.groupId,[]);members.get(p.groupId).push(p);}
+  for(const p of visiblePayees)if(p.groupId){if(!members.has(p.groupId))members.set(p.groupId,[]);members.get(p.groupId).push(p);}
   const sorted=[...data.groups].sort((a,b)=>groupPath(a.id).localeCompare(groupPath(b.id)));
   for(const g of sorted){
    const direct=members.get(g.id)||[],section=el("details");
@@ -201,7 +207,7 @@ function render(host){
     function drawMembers(){
      memberRows.replaceChildren();const q=memberSearch.value.trim().toLowerCase(),shown=direct.filter(p=>matches(p,q));
      for(const p of shown.slice(0,memberLimit))memberRows.append(memberRow(p,unlinkIds));
-     if(!shown.length)memberRows.append(el("p",direct.length?"No matching linked payees.":"No payees linked directly to this group."));
+     if(!shown.length)memberRows.append(el("p",direct.length?"No matching linked payees.":historyFilter.value==="all"?"No payees linked directly to this group.":"No recently active linked payees. Choose All history to see older payees."));
      if(shown.length>memberLimit)memberRows.append(button("Show More",()=>{memberLimit+=80;drawMembers();}));
     }
     memberSearch.oninput=()=>{memberLimit=80;drawMembers();};
@@ -227,7 +233,7 @@ function render(host){
   data=await api().loadPayeeCatalog();if(!root.isConnected)return;
   groupMap=new Map(data.groups.map(g=>[g.id,g]));
   stage("Finding similar payees…");await paint();if(!root.isConnected)return;
-  clusters=suggestions(data.payees);
+  applyHistory();
   const validKeys=new Set(clusters.map(c=>JSON.stringify(c.payees.map(p=>p.id).sort())));
   for(const key of suggestionDrafts.keys())if(!validKeys.has(key))suggestionDrafts.delete(key);
   for(const key of suggestionExpanded)if(!validKeys.has(key))suggestionExpanded.delete(key);
@@ -237,9 +243,12 @@ function render(host){
   for(const g of data.groups){const path=groupPath(g.id);group.add(new Option(path,g.id));parent.add(new Option(path,g.id));}
   drawExisting();
   if(data.groups.some(g=>g.id===previousGroup))group.value=previousGroup;if(data.groups.some(g=>g.id===previousParent))parent.value=previousParent;
-  const valid=new Set(data.payees.map(p=>p.id));selected=new Set([...selected].filter(id=>valid.has(id)));
-  status.textContent=data.payees.length.toLocaleString()+" original payees · "+clusters.length.toLocaleString()+" possible groups";draw();
+  const valid=new Set(visiblePayees.map(p=>p.id));selected=new Set([...selected].filter(id=>valid.has(id)));
+  updateStatus();draw();
  }
+ function applyHistory(){visiblePayees=filterHistory(data.payees,historyFilter.value);clusters=suggestions(visiblePayees);}
+ function updateStatus(){status.textContent=visiblePayees.length.toLocaleString()+" of "+data.payees.length.toLocaleString()+" original payees · "+clusters.length.toLocaleString()+" possible groups";}
+ historyFilter.onchange=()=>{if(!data)return;limit=80;selected.clear();suggestionDrafts.clear();applyHistory();drawExisting();updateStatus();draw();};
  search.oninput=()=>{limit=80;draw();};mode.onchange=()=>{limit=80;draw();};action.onchange=updateSelection;group.onchange=updateSelection;name.oninput=updateSelection;updateSelection();
  const loading=el("dialog");loading.setAttribute("aria-label","Loading payees");loading.style.cssText="width:min(85vw,340px);box-sizing:border-box;padding:18px;border:1px solid #aab8c5;border-radius:10px;background:var(--panel-bg,#fff);color:inherit";
  const loadMessage=el("p","Reading payees and transaction counts…");loadMessage.setAttribute("role","status");
@@ -248,5 +257,5 @@ function render(host){
  loading.addEventListener("cancel",e=>e.preventDefault());loading.showModal();
  (async()=>{try{await paint();await refresh(message=>{loadMessage.textContent=message;status.textContent=message;});}catch(e){if(root.isConnected)status.textContent="Could not load payees: "+e.message;}finally{loading.close();loading.remove();await paint();if(root.isConnected&&document.getElementById("pageTitle")?.textContent==="Payees"&&!document.querySelector("dialog[open],.editor-overlay,.amount-calculator-overlay")){const heading=existing.querySelector("summary");if(heading){heading.focus({preventScroll:true});heading.scrollIntoView({block:"nearest",inline:"nearest"});}}}})();
 }
-window.MFPPayees=Object.freeze({render});
+window.MFPPayees=Object.freeze({render,filterHistory});
 })();

@@ -28,7 +28,7 @@ function buildModel(categories,maps,count){
  const result=[...groups.values()].map(g=>{g.children=[...g.children.values()].map(finish).filter(r=>r.months!=null);for(const r of g.children){add(g,r);add(total,r);}return finish(g);}).filter(g=>g.children.length);return {groups:result,total:finish(total)};
 }
 function coverageColor(n){return n<3?"#b91c1c":n<6?"#80752a":"#16703c";}
-function rankedChartRows(model){const ranked=model.groups.flatMap(g=>[g,...g.children.map(r=>({...r,groupName:g.name}))]);if(model.total.months!=null)ranked.push(model.total);return ranked.sort((a,b)=>b.months-a.months);}
+function rankedChartRows(model){const ranked=model.groups.flatMap(g=>g.children.map(r=>({...r,groupName:g.name})));if(model.total.months!=null)ranked.push(model.total);return ranked.sort((a,b)=>b.months-a.months);}
 function coverageLegend(){
  const legend=el("small",null,"display:flex;gap:4px 12px;flex-wrap:wrap;flex:none");
  for(const [label,color] of [["< 3","#b91c1c"],["3–5","#80752a"],["6+","#16703c"]]){
@@ -148,5 +148,5 @@ function render(host,returnView=null){
  }
  const observer=new MutationObserver(()=>{if(!root.isConnected){observer.disconnect();window.removeEventListener("resize",resize);api?.destroy();api=null;}});observer.observe(document.body,{childList:true,subtree:true});window.addEventListener("resize",resize);controls();void load();
 }
-window.MFPBudgetReserveReport=Object.freeze({menu,render,buildModel});
+window.MFPBudgetReserveReport=Object.freeze({menu,render,buildModel,rankedChartRows});
 })();
