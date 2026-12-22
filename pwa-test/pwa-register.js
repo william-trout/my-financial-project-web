@@ -13,6 +13,7 @@
     navigator.storage?.persist?.().catch(() => {});
   });
   window.MFPPwa = Object.freeze({
+    updateURL: new URL("update.html", scope).href,
     canInstall: () => Boolean(installPrompt),
     install: async () => {
       const prompt = installPrompt;
