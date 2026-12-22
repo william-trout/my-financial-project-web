@@ -1,6 +1,6 @@
 /* MFP PWA — bump this build and refresh the asset list for every release.
    No financial data, external requests, or authentication results are cached. */
-const BUILD = "612";
+const BUILD = "613";
 const ROOT = new URL(self.registration.scope);
 const PREFIX = "mfp-shell:" + ROOT.pathname + ":";
 const CACHE = PREFIX + BUILD;
@@ -81,6 +81,10 @@ const ASSETS = [
   "icons/mfp-512.png"
 ];
 const assetURLs = new Set(ASSETS.map(path => new URL(path, ROOT).href));
+// The worker's slot query is functional, not just a cache-buster. Preserve the
+// response URL, since workers may use it as self.location.href.
+const checkoutWorkerURL = new URL("production-integration/worker.js?v=20261221-" + BUILD + "&slot=checkout", ROOT).href;
+const precacheURLs = [...assetURLs, checkoutWorkerURL];
 const shell = new URL("index.html", ROOT).href;
 
 self.addEventListener("install", event => {
@@ -88,7 +92,7 @@ self.addEventListener("install", event => {
     const cache = await caches.open(CACHE);
     try {
       // Use fresh release files. A failed download must not activate a partial release.
-      await cache.addAll([...assetURLs].map(url => new Request(url, {cache: "reload", credentials: "omit"})));
+      await cache.addAll(precacheURLs.map(url => new Request(url, {cache: "reload", credentials: "omit"})));
     } catch (error) {
       await caches.delete(CACHE);
       throw error;
@@ -115,9 +119,21 @@ self.addEventListener("fetch", event => {
     event.respondWith((async () => (await (await caches.open(CACHE)).match(shell)) || fetch(request))());
     return;
   }
-  // Known static assets use the release snapshot, ignoring legacy cache-busting and worker slot queries.
+  // Known static assets use the release snapshot. Never return a cached
+  // response with a different URL for a query-bearing worker or module:
+  // the browser can use the response URL as the worker's location.
+  const requestedURL = url.href;
   url.search = "";
   url.hash = "";
   if (!assetURLs.has(url.href)) return;
-  event.respondWith((async () => (await (await caches.open(CACHE)).match(url.href)) || fetch(request))());
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const exact = await cache.match(requestedURL);
+    if (exact) return exact;
+    const cached = await cache.match(url.href);
+    if (!cached) return fetch(request);
+    // A constructed response has no stored response URL, preserving the
+    // original request URL and its functional query parameters.
+    return new Response(cached.body, {status: cached.status, statusText: cached.statusText, headers: cached.headers});
+  })());
 });

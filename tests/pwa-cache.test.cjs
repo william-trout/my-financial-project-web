@@ -21,17 +21,19 @@ const caches = {
         for (const req of requests) {
           const file = new URL(req.url).pathname.slice(new URL(scope).pathname.length);
           assert(fs.statSync(path.join(root, file)).isFile(), 'Missing asset: ' + file);
-          entries.set(req.url, 'cached ' + file);
+          const response = new Response('cached ' + file, {headers:{'Content-Type':'application/javascript'}});
+          Object.defineProperty(response,'url',{value:req.url});
+          entries.set(req.url,response);
         }
       },
-      async match(url) { return entries.get(url); }
+      async match(url) { const r=entries.get(url); if(!r)return undefined; const c=r.clone();Object.defineProperty(c,"url",{value:r.url});return c; }
     };
   },
   async keys() { return [...storage.keys()]; },
   async delete(key) { return storage.delete(key); }
 };
 vm.runInNewContext(sw, {
-  URL, Request, caches, fetch: async () => 'network',
+  URL, Request, Response, caches, fetch: async () => 'network',
   self: {registration: {scope}, clients: {claim: async () => { claimed = true; }}, addEventListener: (type, fn) => { handlers[type] = fn; }}
 });
 const list = JSON.parse(sw.match(/const ASSETS = (\[[\s\S]*?\]);/)[1]);
@@ -63,17 +65,26 @@ function request(url, options = {}) {
   fail = true;
   await assert.rejects(lifecycle('install')); assert(!storage.has(cacheID));
   fail = false; await lifecycle('install');
-  assert.equal(storage.get(cacheID).size, list.length);
+  assert.equal(storage.get(cacheID).size, list.length + 1);
   storage.set('mfp-shell:/my-financial-project-web/:old', new Map());
   storage.set('mfp-shell:/other/:old', new Map());
   storage.set('unrelated', new Map());
   await lifecycle('activate'); assert(claimed);
   assert(!storage.has('mfp-shell:/my-financial-project-web/:old'));
   assert(storage.has('mfp-shell:/other/:old')); assert(storage.has('unrelated'));
-  assert.equal(await request(scope, {mode:'navigate'}), 'cached index.html');
-  assert.equal(await request(scope+'index.html?v=612',{mode:'navigate'}),'cached index.html');
-  assert.equal(await request(scope+'production-integration/worker.js?v=612&slot=checkout'),'cached production-integration/worker.js');
-  assert.equal(await request(scope+'vendor/sqlite-wasm/sqlite3.wasm'),'cached vendor/sqlite-wasm/sqlite3.wasm');
+  assert.equal(await (await request(scope, {mode:'navigate'})).text(), 'cached index.html');
+  assert.equal(await (await request(scope+'index.html?v='+version,{mode:'navigate'})).text(),'cached index.html');
+  const checkoutURL=scope+'production-integration/worker.js?v=20261221-'+version+'&slot=checkout';
+  const checkout=await request(checkoutURL);
+  assert.equal(checkout.url,checkoutURL);
+  assert.equal(new URL(checkout.url).searchParams.get('slot'),'checkout');
+  assert.equal(await checkout.text(),'cached production-integration/worker.js');
+  const legacyURL=scope+'production-integration/worker.js?v=old&slot=onedrive';
+  const legacy=await request(legacyURL);
+  assert.equal(legacy.url,'');
+  assert.equal(new URL(legacy.url || legacyURL).searchParams.get('slot'),'onedrive');
+  assert.equal(await legacy.text(),'cached production-integration/worker.js');
+  assert.equal(await (await request(scope+'vendor/sqlite-wasm/sqlite3.wasm')).text(),'cached vendor/sqlite-wasm/sqlite3.wasm');
   assert.equal(request(scope+'private.sqlite'),undefined);
   assert.equal(request(scope+'releases/v484/',{mode:'navigate'}),undefined);
   assert.equal(request('https://graph.microsoft.com/v1.0/me'),undefined);
