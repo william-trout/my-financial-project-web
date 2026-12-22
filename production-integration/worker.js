@@ -1,9 +1,9 @@
 import {verify,verifyLinks,verifyBudgetImage} from "./snapshot-integrity.js?v=20261212-560";
 import {prepareInputs,monthAt,occurrences} from "./mfp-plan-engine.js?v=20261212-555";
-import {actualIncomePeriod,aggregateActualIncome,retirementActuals,actualSocialSecurity,remainingBudgetExpenses,remainingIncomeForecast} from "./mfp-actual-income.js?v=20261215-606";
+import {actualIncomePeriod,aggregateActualIncome,retirementActuals,actualSocialSecurity,remainingBudgetExpenses,remainingIncomeForecast} from "./mfp-actual-income.js?v=20261221-610";
 import {createDispatcher} from "./service-contract.js?v=20261211-534";
 import "./empower-preview-core.js?v=20261209-414";
-import "./schedule-core.js?v=20261209-447";
+import "./schedule-core.js?v=20261221-610";
 
 const CDN="https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.4-build1/dist/";
 const SLOT=new URL(self.location.href).searchParams.get("slot"),CHECKOUT_MODE=["checkout","onedrive"].includes(SLOT);
@@ -269,7 +269,8 @@ function saveIncomeScenario(input,baseline){
  if(no("SELECT 1 AS ok FROM mfp_planning_scenarios WHERE kind='income' AND lower(name)=lower(?) AND id<>?",[name,id]))throw Error("An income scenario with that name already exists.");
  const rows=input.details?.rows;if(!Array.isArray(rows)||rows.length>1000)throw Error("Invalid income sources.");
  const clean=rows.map(r=>{const description=String(r.description??"").trim(),incomeType=String(r.incomeType??""),amount=Number(r.amount),frequency=String(r.frequency),startDate=String(r.startDate??""),endDate=r.endDate?String(r.endDate):null;if(!description||description.length>500||!PLANNING_INCOME_TYPES.includes(incomeType)||!Number.isFinite(amount)||amount<0||!["Monthly","Quarterly","Annual","Once"].includes(frequency)||!realDate(startDate)||endDate&&(!realDate(endDate)||endDate<startDate))throw Error("Enter a valid description, income type, gross amount, frequency and date range for every income source.");const accountId=incomeType.endsWith("Contribution")?String(r.accountId??""):null;if(accountId!==null){const match=loadPlanning().retirementAccounts.find(a=>a.id===accountId),cls=incomeType.startsWith("Roth")?"Roth":"Traditional",type=incomeType.includes("401(k)")||incomeType.startsWith("Employer")?"Employer Plan":"IRA";if(!match||match.cls!==cls||match.type!==type)throw Error("Choose a matching retirement destination for "+description);}return {description,incomeType,amount:Math.round(amount*100)/100,frequency,startDate,endDate,accountId};});
- const details={...(existing?JSON.parse(existing.details_json):{}),rows:clean,reviewed:true,socialSecurity:JSON.parse(generalRow.settings_json).socialSecurity};
+ const requested=input.details?.scheduledIncomeTypes??[];if(!Array.isArray(requested)||requested.some(t=>!globalThis.MFPScheduleCore.projectedTypes.includes(t)))throw Error("Invalid scheduled income types.");
+ const details={...(existing?JSON.parse(existing.details_json):{}),rows:clean,scheduledIncomeTypes:[...new Set(requested)],reviewed:true,socialSecurity:JSON.parse(generalRow.settings_json).socialSecurity};
  const result=commitWorkingCopy(()=>{
   nx("INSERT INTO mfp_planning_scenarios(id,name,kind,details_json) VALUES(?,?,'income',?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,details_json=excluded.details_json",[id,name,JSON.stringify(details)]);
   if(base){const plan=no("SELECT id FROM mfp_planning_plans WHERE name IN ('Base Plan','My Financial Plan') ORDER BY rowid LIMIT 1");if(plan&&!no("SELECT 1 AS ok FROM mfp_planning_plan_scenarios WHERE plan_id=? AND scenario_id=?",[plan.id,id]))nx("INSERT INTO mfp_planning_plan_scenarios(plan_id,scenario_id,position) VALUES(?,?,?)",[plan.id,id,no("SELECT COALESCE(MAX(position),-1)+1 AS n FROM mfp_planning_plan_scenarios WHERE plan_id=?",[plan.id]).n]);}
@@ -503,11 +504,11 @@ function readActualIncome(data,period,pendingTypes=data.general.actualIncomeGrou
 // Current-year tax forecast: keep recorded retirement actions separate from expected ordinary income.
 function projectOpenYearIncome(data,plan,actual,pendingTypes){
  if(actual.year!==Number(actual.through.slice(0,4)))throw Error("Invalid actual-year forecast.");
- const open=Number(actual.through.slice(5,7)),year=actual.year,first=actual.through.slice(0,7)+"-01",closedThrough=new Date(Date.parse(first)-86400000).toISOString().slice(0,10),closed=open===1?null:readActualIncome(data,{year,through:closedThrough,completed:false},pendingTypes),selected=new Set(plan.scenarioIds),rows=data.scenarios.filter(s=>selected.has(s.id)&&s.kind==="income").flatMap(s=>s.details?.rows??[]),manualSS=rows.some(r=>r.incomeType==="Social Security"),allowed=new Set(["Social Security","W2 Wages","Self-Employment","Pension","Interest","Dividends","Capital Gains","Other Taxable","Non-Taxable"]),months={};
+ const scheduledTypes=selectedScheduledTypes(data,plan),open=Number(actual.through.slice(5,7)),year=actual.year,first=actual.through.slice(0,7)+"-01",closedThrough=new Date(Date.parse(first)-86400000).toISOString().slice(0,10),closed=open===1?null:readActualIncome(data,{year,through:closedThrough,completed:false},pendingTypes),selected=new Set(plan.scenarioIds),rows=data.scenarios.filter(s=>selected.has(s.id)&&s.kind==="income").flatMap(s=>s.details?.rows??[]),manualSS=scheduledTypes.has("Social Security")||rows.some(r=>r.incomeType==="Social Security"),allowed=new Set(["Social Security","W2 Wages","Self-Employment","Pension","Interest","Dividends","Capital Gains","Other Taxable","Non-Taxable"]),months={};
  const households=plan.scenarioIds.map(id=>data.scenarios.find(s=>s.id===id)).filter(s=>s?.kind==="household"),overrides={};for(const s of households)for(const [k,v] of Object.entries(s.details?.overrides??{}))if(v!=null&&!Object.hasOwn(overrides,k))overrides[k]=v;
  const g={...data.general,...overrides},ss=g.socialSecurity,estimate=overrides.socialSecurityEstimate??(ss?.mode==="estimate"?ss:null),people=[overrides.primarySocialSecurity??ss?.primary,...(g.maritalStatus==="Married"?[overrides.spouseSocialSecurity??ss?.spouse]:[])],recordedSS=Number(actual.classifiedIncome?.["Social Security"]??0),closedSS=Number(closed?.classifiedIncome?.["Social Security"]??0),receivedThisMonth=recordedSS>closedSS,paidMonths=open-1+(receivedThisMonth?1:0);
  for(let m=open;m<=12;m++){const from=year+"-"+String(m).padStart(2,"0")+"-01",to=new Date(Date.parse(monthAt(from,1))-86400000).toISOString().slice(0,10),v=months[from.slice(0,7)]={};
-  for(const r of rows)if(allowed.has(r.incomeType))v[r.incomeType]=(v[r.incomeType]??0)+r.amount*occurrences(r,from,to);
+  for(const r of rows)if(allowed.has(r.incomeType)&&!scheduledTypes.has(r.incomeType))v[r.incomeType]=(v[r.incomeType]??0)+r.amount*occurrences(r,from,to);
   if(!manualSS){
    let gross=0;
    if(estimate){const sel=estimate.selection??{},annual=(sel.planIncomeByYear??sel.cumulativeByYear??[]).find(r=>r.year===year);if(annual){const monthly=(amount,date)=>{if(date&&date.slice(0,4)>String(year))return 0;const begin=date?.slice(0,4)===String(year)?Number(date.slice(5,7)):1;return m>=begin?Number(amount??0)/(13-begin):0;};gross=monthly(annual.primaryIncome,sel.primaryClaimDate)+(g.maritalStatus==="Married"?monthly(annual.spouseIncome,sel.spouseClaimDate):0);}}
@@ -517,7 +518,8 @@ function projectOpenYearIncome(data,plan,actual,pendingTypes){
    v["Social Security"]=gross;
   }
  }
- return remainingIncomeForecast(actual,closed,months);
+ if(scheduledTypes.size)for(const r of scheduledProjection(scheduleCore.addDays(actual.through,1),year+"-12-31"))if(scheduledTypes.has(r.incomeType)&&months[r.month])months[r.month][r.incomeType]=(months[r.month][r.incomeType]??0)+r.cents/100;
+ return remainingIncomeForecast(actual,closed,months,scheduledTypes);
 }
 function incomeForMagi(data,plan,period,pendingTypes){
  const actual=readActualIncome(data,period,pendingTypes);
@@ -545,7 +547,9 @@ async function loadPlanningPreparation(planId,asOf,options={}){
  return income?{...actuals,...income}:actuals;
  }
  const currentIncome=readActualIncome(data,actualPeriod),actuals=currentIncome?readActuals(actualYear,actualThrough,false,currentIncome):null;
- const projectionReference=loadPlanningReference(),prepared=prepareInputs({data,planId,accounts:ordered,baselines,defaults:planningAssumptionDefaults(),reference:projectionReference,start});if(actuals){
+ const projectionReference=loadPlanningReference(),scheduledTypes=selectedScheduledTypes(data,plan),prepared=prepareInputs({data:planningScheduleData(data,plan,start),planId,accounts:ordered,baselines,defaults:planningAssumptionDefaults(),reference:projectionReference,start});
+ if(scheduledTypes.size)prepared.warnings.push("Scheduled income replaces manual projections for "+[...scheduledTypes].join(", ")+". Only eligible unfulfilled schedules are used, at their entered amounts without inflation. Use gross income amounts for tax planning; retirement transfers are excluded. Match posted income to its schedule.");
+ if(actuals){
  const forecast=projectOpenYearIncome(data,plan,actuals),openMonth=asOf.slice(0,7),monthStart=openMonth+"-01",closedThrough=new Date(Date.parse(monthStart)-86400000).toISOString().slice(0,10),categoryIds=categoryRows.filter(c=>["Living","Medical","Donations"].includes(c.class)).map(c=>c.id),accountIds=metadata.accounts.filter(a=>a.onBudget).map(a=>String(a.id));
  const budgetRows=nr("SELECT strftime('%Y-%m',m.month) month,CAST(a.category_id AS TEXT) categoryId,SUM(CAST(ROUND(COALESCE(a.budgeted_milliunits,0)*100) AS INTEGER)) cents FROM monthly_allocations a JOIN monthly_budgets m ON m.entity_id=a.monthly_budget_id WHERE date(m.month,'start of month')>=? AND date(m.month,'start of month')<? GROUP BY 1,2",[monthStart,(actualYear+1)+"-01-01"]);
  const postedRows=loadReportPostings({from:monthStart,to:actualThrough,categoryIds,accountIds}),contributions=[...(actuals.retirement?.contributionPostings??[])],expensePostings=postedRows.filter(r=>!contributions.some(x=>x.id===String(r.id)&&x.categoryId===r.categoryId&&x.cents===r.cents)),currentQcdCents=Math.round(100*Math.max(0,(actuals.retirement?.qcd??0)-(readRetirementActuals({year:actualYear,through:closedThrough}).qcd??0))),remaining=remainingBudgetExpenses(budgetRows,expensePostings,classes,openMonth,currentQcdCents);
@@ -590,6 +594,20 @@ function scheduleTemplate(row){const payload=JSON.parse(row.payload_json||"{}"),
  if(row.target_account_id){result.type="transfer";result.transferTo=account(row.target_account_id)||payload.transferTo;result.transferCategory=scheduleCategoryLabel(row.category_id,payload.transferCategory);result.category=result.transferCategory;}
  if(payload.splits?.length){result.category="Split";result.splits=payload.splits.map(s=>({...s,category:scheduleCategoryLabel(s.categoryId,s.category),transferTo:s.targetId?account(s.targetId)||s.transferTo:s.transferTo}));}return result;}
 function loadScheduledTransactions(){if(!native)throw Error("Open a budget first.");return {revision,rows:nr("SELECT * FROM scheduled_transactions WHERE deleted=0 ORDER BY txn_date,entity_id").map(r=>({...r,template:scheduleTemplate(r)}))};}
+function scheduledProjection(from,to,budget=false){
+ const accounts=nr("SELECT CAST(a.entity_id AS TEXT) id,a.name,a.on_budget AS onBudget FROM accounts a WHERE COALESCE(a.deleted,0)=0 AND NOT EXISTS(SELECT 1 FROM mfp_closed_accounts c WHERE c.account_id=a.entity_id)");
+ return scheduleCore.projectedIncome(nr("SELECT * FROM scheduled_transactions WHERE deleted=0 AND paused=0 AND include_forecast=1 AND txn_date<=?",[to]),accounts,from,to,{budget});
+}
+function selectedScheduledTypes(data,plan){const ids=new Set(plan.scenarioIds);return new Set(data.scenarios.filter(s=>ids.has(s.id)&&s.kind==="income").flatMap(s=>s.details?.scheduledIncomeTypes??[]).filter(t=>scheduleCore.projectedTypes.includes(t)));}
+function planningScheduleData(data,plan,start){
+ const types=selectedScheduledTypes(data,plan);if(!types.size)return data;
+ const endYear=Number(start.slice(0,4))+115,totals=new Map();
+ for(const r of scheduledProjection(start,endYear+"-12-31"))if(types.has(r.incomeType)){const key=r.date.slice(0,4)+"|"+r.incomeType;totals.set(key,(totals.get(key)||0)+r.cents);}
+ const imported=[...totals].map(([key,cents])=>{const [year,incomeType]=key.split("|");return {description:"Scheduled "+incomeType,incomeType,amount:cents/100,frequency:"Once",startDate:year===start.slice(0,4)?start:year+"-01-01",endDate:null};});
+ if(types.has("Social Security")&&!imported.some(r=>r.incomeType==="Social Security"))imported.push({description:"Scheduled Social Security",incomeType:"Social Security",amount:0,frequency:"Once",startDate:start});
+ let added=false;const ids=new Set(plan.scenarioIds);
+ return {...data,scenarios:data.scenarios.map(s=>{if(!ids.has(s.id)||s.kind!=="income")return s;const rows=(s.details?.rows??[]).filter(r=>!types.has(r.incomeType));if(!added){rows.push(...imported);added=true;}return {...s,details:{...s.details,rows}};})};
+}
 function validateSchedule(t,rule,previous){
  const date=t.date,frequency=String(rule.frequency||"Once"),anchor=Number(rule.anchor_day)||Number(date?.slice(8,10));
  if(!scheduleCore.validDate(date)||!Object.hasOwn(scheduleCore.frequencies,frequency)||!Number.isFinite(t.amount)||!Number.isInteger(anchor)||anchor<1||anchor>31)throw Error("Invalid schedule date, frequency or amount.");
@@ -1710,7 +1728,29 @@ async function loadBudgetReconciliation(month=null,detail=null){
   return {accounts,categories,invalid,candidates,summary,revision};
  }finally{db.close();}
 }
-async function loadBudgetWindow(months){
+function overlayScheduledBudget(summaries,months,read){
+ const current=scheduleCore.today().slice(0,7),future=months.filter(m=>m>current).sort();if(!future.length)return;
+ const first=monthAt(current+"-01",1),last=future.at(-1),end=scheduleCore.addDays(monthAt(last+"-01",1),-1),items=scheduledProjection(first,end,true),byMonth=new Map();
+ for(const r of items){if(r.month>last)continue;const list=byMonth.get(r.month)||[];list.push(r);byMonth.set(r.month,list);}
+ // The cache may stop before a not-yet-budgeted future month. Carry forward
+ // the last real summary, including its deferred income and overspending once.
+ let cumulative=0;
+ for(let m=first.slice(0,7);m<=last;m=monthAt(m+"-01",1).slice(0,7)){
+  const lines=byMonth.get(m)||[],projected=lines.reduce((s,r)=>s+r.cents,0);
+  if(future.includes(m)){
+   let base=summaries.get(m);
+   if(!base){
+    const prior=read("SELECT * FROM mfp_monthly_summary WHERE month<? ORDER BY month DESC LIMIT 1",[m+"-01"])[0];
+    const deferred=Number(prior?.deferred_received)||0,overspent=prior?Number(read("SELECT COALESCE(SUM(next_buffer_reduction),0) AS n FROM mfp_monthly_balances WHERE month=?",[prior.month])[0]?.n)||0:0,available=(Number(prior?.available)||0)-overspent+deferred;
+    const adjacent=prior&&m===monthAt(prior.month,1).slice(0,7);
+    base={carryover:adjacent?(Number(prior.available)||0)-overspent:available,previous_overspending:adjacent?overspent:0,immediate:0,deferred_released:adjacent?deferred:0,budgeted:0,available};
+   }
+   summaries.set(m,{...base,carryover:Number(base.carryover||0)+cumulative,available:Number(base.available||0)+cumulative+projected,projected_income:projected,projected_details:lines});
+  }
+  cumulative+=projected;
+ }
+}
+async function loadBudgetWindow(months,includeProjected=false){
  const bytes=revision;if(!bytes)return {monthMaps:months.map(()=>new Map()),summaries:new Map()};
  const db=await getBlockReader();
  try{
@@ -1720,6 +1760,7 @@ async function loadBudgetWindow(months){
  const maps=new Map(months.map(m=>[m,new Map()]));
  for(const row of read("SELECT month,category_id,beginning,budgeted,activity,ending,handling FROM mfp_monthly_balances WHERE month IN ("+marks+")",args))maps.get(row.month.slice(0,7)).set(String(row.category_id),row);
  const summaries=new Map(read("SELECT * FROM mfp_monthly_summary WHERE month IN ("+marks+")",args).map(row=>[row.month.slice(0,7),row]));
+ if(includeProjected)overlayScheduledBudget(summaries,months,read);
  return {monthMaps:months.map(m=>maps.get(m)),summaries,invalidActivity:readInvalidBudgetActivity(db,months),_occ:{...occToken(bytes),checkoutId:no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null}};
  }finally{db.close();}
 }
@@ -2226,7 +2267,7 @@ function canSaveBudgetCell(baseline,currentRevision,checkoutId,previous,previous
  return !!checkoutId&&baseline.checkoutId===checkoutId&&Number.isSafeInteger(previous)
    &&previous===currentAmount&&previousHandling===currentHandling;
 }
-async function saveBudgetAssignment(month,categoryId,amount,months,baseline,previous,previousHandling){
+async function saveBudgetAssignment(month,categoryId,amount,months,baseline,previous,previousHandling,includeProjected=false){
  if(!native)throw Error("No open budget.");
  const m=budgetMonth(month);budgetCategory(categoryId);
  const checkoutId=no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null;
@@ -2236,7 +2277,7 @@ async function saveBudgetAssignment(month,categoryId,amount,months,baseline,prev
  if(!canSaveBudgetCell(baseline,revision,checkoutId,previous,previousHandling,currentAmount,currentHandling))throw Object.assign(Error("This category/month has changed since you edited it. Review the current value before trying again."),{code:"MFP_OCC"});
  // No asynchronous gap between the comparison and journaled write.
  saveBudgetAllocation(month,categoryId,amount,null,occToken(revision));
- return loadBudgetWindow(months);
+ return loadBudgetWindow(months,includeProjected);
 }
 
 async function readImportConfiguration(){if(!native)throw Error("Load a budget first.");const data=await loadRecords(null,{metadataOnly:true}),catalog=await loadCategoryCatalog();const raw=no("SELECT config_json FROM mfp_import_configuration WHERE source=?",["Empower"]);const x=raw?JSON.parse(raw.config_json):{};return {draftBudgetId:no("SELECT value FROM mfp_s6_settings WHERE key='local-checkout-session'")?.value??null,lastCompletedEmpowerDraft:no("SELECT value FROM mfp_s6_settings WHERE key='empower-last-completed-draft'")?.value??null,accounts:data.accounts.filter(a=>!a.closed),categories:catalog?.categories||[],groups:catalog?.groups||[],config:{accounts:Array.isArray(x.accounts)?x.accounts:[],categoryMappings:Array.isArray(x.categoryMappings)?x.categoryMappings:[],rules:Array.isArray(x.rules)?x.rules:[],matchTransfers:x.matchTransfers!==false,customFormats:Array.isArray(x.customFormats)?x.customFormats:[]},_occ:occToken(revision)};}

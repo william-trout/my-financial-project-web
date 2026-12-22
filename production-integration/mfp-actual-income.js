@@ -50,13 +50,13 @@ function remainingBudgetExpenses(budgetRows,postedRows,classes,openMonth,current
  out.Donations+=Math.max(0,currentDonations.value-currentQcdCents);
  return Object.fromEntries(Object.entries(out).map(([k,v])=>[k,v/100]));
 }
-function remainingIncomeForecast(actual,closed,plannedMonths){
+function remainingIncomeForecast(actual,closed,plannedMonths,scheduledTypes=new Set()){
  const round=n=>Math.round(n*100)/100,c=actual.classifiedIncome??{},prior=closed?.classifiedIncome??{},ss=actual.socialSecurity;
  if(!ss)throw Error(actual.socialSecurityError??"Review recorded Social Security.");
  const extra={},openMonth=actual.through.slice(0,7);
  for(const [month,values] of Object.entries(plannedMonths))for(const [type,amount] of Object.entries(values)){
   const posted=month===openMonth?Math.max(0,Number(c[type]??0)-Number(prior[type]??0)):0;
-  const remaining=type==="Social Security"&&posted>0?0:Math.max(0,amount-posted);
+  const remaining=scheduledTypes.has(type)?amount:type==="Social Security"&&posted>0?0:Math.max(0,amount-posted);
   extra[type]=round((extra[type]??0)+remaining);
  }
  const additionalGross=extra["Social Security"]??0,premiumRate=ss.gross>0?ss.medicare/ss.gross:0,additionalPremium=round(additionalGross*premiumRate),gross=round(ss.gross+additionalGross),net=round(ss.net+additionalGross-additionalPremium);

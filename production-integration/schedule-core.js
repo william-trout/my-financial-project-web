@@ -19,5 +19,30 @@ function importMatches(row,schedules,payees=[],groups=[]){
  const group=groupFor(name);
  return schedules.filter(r=>!r.paused&&!r.deleted&&r.match_enabled&&String(r.account_id)===String(row.accountId)&&r.txn_date>=addDays(row.date,-7)&&r.txn_date<=addDays(row.date,7)&&Math.sign(r.amount_milliunits)===Math.sign(row.cents)&&(!r.target_account_id?!row.transferTargetId:!!row.transferTargetId&&String(r.target_account_id)===String(row.transferTargetId))&&(r.target_account_id||norm(r.template.payee)===name&&!!name||group&&groupFor(norm(r.template.payee))===group)&&(r.estimate||Math.round(Number(r.amount_milliunits)*100)===row.cents)).map(r=>({id:r.entity_id,date:r.txn_date,payee:r.template.payee||r.template.transferTo,amount:Number(r.amount_milliunits)}));
 }
-root.MFPScheduleCore=Object.freeze({frequencies,validDate,addDays,nextDate,occurrences,today,importMatches});
+const projectedTypes=Object.freeze(["Social Security","W2 Wages","Self-Employment","Pension","Interest","Dividends","Capital Gains","Other Taxable","Non-Taxable"]);
+function projectedIncome(rows,accounts,from,to,{budget=false}={}){
+ if(!validDate(from)||!validDate(to)||from>to)return [];
+ const out=[],byId=new Map(accounts.map(a=>[String(a.id),a])),incomeIds=["Category/__ImmediateIncome__","Category/__DeferredIncome__"];
+ for(const r of rows){
+  if(r.paused||r.deleted||r.include_forecast===0||r.include_forecast===false)continue;
+  const a=byId.get(String(r.account_id));if(!a)continue;
+  const p=typeof r.payload_json==="string"?JSON.parse(r.payload_json):r.payload_json||{},lines=p.splits?.length?p.splits:[{categoryId:r.category_id,targetId:r.target_account_id,amount:r.amount_milliunits,incomeType:p.incomeType}];
+  const eligible=[];
+  for(const l of lines){
+   if(!incomeIds.includes(l.categoryId))continue;
+   let cents=Math.round(Number(l.amount)*100);const target=l.targetId?byId.get(String(l.targetId)):null;
+   if(l.targetId){if(!budget||!target||!!a.onBudget===!!target.onBudget)continue;if(!a.onBudget)cents=-cents;}
+   else if(!a.onBudget)continue;
+   if(!Number.isSafeInteger(cents)||cents<=0||(!budget&&!projectedTypes.includes(l.incomeType)))continue;
+   eligible.push({cents,incomeType:l.incomeType||"",deferred:l.categoryId===incomeIds[1],payee:p.payee||p.transferTo||a.name||"Scheduled income",account:!a.onBudget&&target?target.name:a.name});
+  }
+  if(!eligible.length)continue;
+  for(const date of occurrences(r,to,100001)){
+   if(date<from)continue;
+   for(const l of eligible){const month=budget&&l.deferred?monthDay(Number(date.slice(0,4)),Number(date.slice(5,7)),1).slice(0,7):date.slice(0,7);out.push({...l,date,month});}
+  }
+ }
+ return out;
+}
+root.MFPScheduleCore=Object.freeze({frequencies,validDate,addDays,nextDate,occurrences,today,importMatches,projectedTypes,projectedIncome});
 })(globalThis);
