@@ -84,7 +84,7 @@ const ASSETS = [
 const assetURLs = new Set(ASSETS.map(path => new URL(path, ROOT).href));
 // The worker's slot query is functional, not just a cache-buster. Preserve the
 // response URL, since workers may use it as self.location.href.
-const checkoutWorkerURL = new URL("production-integration/worker.js?v=20261221-" + BUILD + "&slot=checkout", ROOT).href;
+const checkoutWorkerURL = new URL("production-integration/worker.js?v=20261222-622&slot=checkout", ROOT).href;
 const precacheURLs = [...assetURLs, checkoutWorkerURL];
 const shell = new URL("index.html", ROOT).href;
 
@@ -94,12 +94,32 @@ self.addEventListener("install", event => {
     try {
       // Use fresh release files. A failed download must not activate a partial release.
       await cache.addAll(precacheURLs.map(url => new Request(url, {cache: "reload", credentials: "omit"})));
+      const [html,app]=await Promise.all([cache.match(shell),cache.match(new URL("production-integration/app.js",ROOT).href)]);
+      if(!(await html?.text())?.includes('mfp-app-version">v'+BUILD+' ·')||!(await app?.text())?.includes('textContent="JS '+BUILD+'"'))throw Error("Release files do not match service worker v"+BUILD);
     } catch (error) {
       await caches.delete(CACHE);
       throw error;
     }
-    // Intentionally no skipWaiting: let users close older sessions naturally.
+    // No automatic skipWaiting: activation is requested only from the safe update page.
   })());
+});
+// An old app window must never switch to the new static snapshot while its
+// database session is open. The update-only page runs no database code.
+self.addEventListener("message", event => {
+  const reply = event.ports?.[0], type = event.data?.type;
+  if (type === "MFP_GET_BUILD") { reply?.postMessage({build:BUILD}); return; }
+  if (type !== "MFP_ACTIVATE_UPDATE" || !reply) return;
+  const updater = new URL("update.html", ROOT);
+  const isUpdater = client => { try { const u=new URL(client.url);return u.origin===updater.origin&&u.pathname===updater.pathname; } catch {return false;} };
+  event.waitUntil((async () => {
+    if (!isUpdater(event.source)) {reply.postMessage({ok:false,error:"Open Application Updates before activating."});return;}
+    if (event.data.build !== BUILD) {reply.postMessage({ok:false,error:"The downloaded release does not match the published version."});return;}
+    const windows=await self.clients.matchAll({type:"window",includeUncontrolled:true});
+    const blocked=windows.filter(client=>{try{const u=new URL(client.url);return u.origin===ROOT.origin&&u.pathname.startsWith(ROOT.pathname)&&!isUpdater(client);}catch{return false;}});
+    if (blocked.length) {reply.postMessage({ok:false,blocked:blocked.length});return;}
+    await self.skipWaiting();
+    reply.postMessage({ok:true,build:BUILD});
+  })().catch(error=>reply.postMessage({ok:false,error:error.message})));
 });
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {

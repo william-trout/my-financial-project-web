@@ -10,7 +10,7 @@ const version = read('index.html').match(/mfp-app-version">v(\d+)/)[1];
 const cacheID = 'mfp-shell:/my-financial-project-web/:' + version;
 const handlers = {};
 const storage = new Map();
-let claimed = false, fail = false;
+let claimed = false, fail = false, mixed=false, skipped=0, windows=[];
 const caches = {
   async open(key) {
     if (!storage.has(key)) storage.set(key, new Map());
@@ -21,7 +21,8 @@ const caches = {
         for (const req of requests) {
           const file = new URL(req.url).pathname.slice(new URL(scope).pathname.length);
           assert(fs.statSync(path.join(root, file)).isFile(), 'Missing asset: ' + file);
-          const response = new Response('cached ' + file, {headers:{'Content-Type':'application/javascript'}});
+          const contents=['index.html','production-integration/app.js'].includes(file)?read(file):'cached '+file;
+          const response = new Response(mixed&&file==='index.html'?contents.replace('mfp-app-version">v'+version,'mfp-app-version">v0'):contents, {headers:{'Content-Type':'application/javascript'}});
           Object.defineProperty(response,'url',{value:req.url});
           entries.set(req.url,response);
         }
@@ -34,7 +35,7 @@ const caches = {
 };
 vm.runInNewContext(sw, {
   URL, Request, Response, caches, fetch: async () => 'network',
-  self: {registration: {scope}, clients: {claim: async () => { claimed = true; }}, addEventListener: (type, fn) => { handlers[type] = fn; }}
+  self: {registration: {scope}, clients: {claim: async () => { claimed = true; },matchAll:async()=>windows},skipWaiting:async()=>{skipped++;}, addEventListener: (type, fn) => { handlers[type] = fn; }}
 });
 const list = JSON.parse(sw.match(/const ASSETS = (\[[\s\S]*?\]);/)[1]);
 const manifest = JSON.parse(read('manifest.webmanifest'));
@@ -64,7 +65,8 @@ function request(url, options = {}) {
   await WebAssembly.compile(fs.readFileSync(path.join(root,'vendor/sql-js/sql-wasm.wasm')));
   fail = true;
   await assert.rejects(lifecycle('install')); assert(!storage.has(cacheID));
-  fail = false; await lifecycle('install');
+  fail = false; mixed=true;await assert.rejects(lifecycle('install'),/Release files do not match/);assert(!storage.has(cacheID));
+  mixed=false;await lifecycle('install');assert.equal(skipped,0);
   assert.equal(storage.get(cacheID).size, list.length + 1);
   storage.set('mfp-shell:/my-financial-project-web/:old', new Map());
   storage.set('mfp-shell:/other/:old', new Map());
@@ -72,9 +74,10 @@ function request(url, options = {}) {
   await lifecycle('activate'); assert(claimed);
   assert(!storage.has('mfp-shell:/my-financial-project-web/:old'));
   assert(storage.has('mfp-shell:/other/:old')); assert(storage.has('unrelated'));
-  assert.equal(await (await request(scope, {mode:'navigate'})).text(), 'cached index.html');
-  assert.equal(await (await request(scope+'index.html?v='+version,{mode:'navigate'})).text(),'cached index.html');
-  const checkoutURL=scope+'production-integration/worker.js?v=20261221-'+version+'&slot=checkout';
+  assert.equal(await (await request(scope, {mode:'navigate'})).text(), read('index.html'));
+  assert.equal(await (await request(scope+'index.html?v='+version,{mode:'navigate'})).text(),read('index.html'));
+  const workerPath=read('production-integration/production-service.js').match(/new URL\("\.\/(worker\.js\?[^"]+)"/)[1];
+  const checkoutURL=scope+'production-integration/'+workerPath;
   const checkout=await request(checkoutURL);
   assert.equal(checkout.url,checkoutURL);
   assert.equal(new URL(checkout.url).searchParams.get('slot'),'checkout');
@@ -90,6 +93,14 @@ function request(url, options = {}) {
   assert(!list.includes('update.html'));
   assert.match(read('update.html'),/r.scope === scope/);
   assert.match(read('update.html'),/reg.unregister\(\)/);
+  const message=async(data,url=scope+'update.html')=>{let work,result;handlers.message({data,source:{url},ports:[{postMessage:v=>{result=v;}}],waitUntil:p=>{work=p;}});await work;return result;};
+  assert.equal((await message({type:'MFP_GET_BUILD'})).build,version);
+  assert.equal((await message({type:'MFP_ACTIVATE_UPDATE',build:version},scope)).ok,false);
+  assert.equal((await message({type:'MFP_ACTIVATE_UPDATE',build:'wrong'})).ok,false);
+  windows=[{url:scope},{url:scope+'update.html'},{url:'https://example.test/other/'}];
+  assert.equal((await message({type:'MFP_ACTIVATE_UPDATE',build:version})).blocked,1);assert.equal(skipped,0);
+  windows=[{url:scope+'update.html?install=1'},{url:'https://example.test/other/'}];
+  assert.equal((await message({type:'MFP_ACTIVATE_UPDATE',build:version})).ok,true);assert.equal(skipped,1);
   assert(!/caches\.delete|indexedDB\.deleteDatabase|localStorage\.clear/.test(read('update.html')));
   assert.equal(request(scope+'releases/v484/',{mode:'navigate'}),undefined);
   assert.equal(request('https://graph.microsoft.com/v1.0/me'),undefined);

@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#173a59"><title>MFP Application Updates</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f0f4fa;color:#173a59;font:16px system-ui,sans-serif}header{background:#173a59;color:white;padding:1rem;font-size:1.25rem;font-weight:700}main{max-width:38rem;margin:1rem auto;padding:1rem}h1{font-size:1.4rem;margin:0 0 .75rem}.panel{background:white;border:1px solid #bac9d6;border-radius:.7rem;padding:1rem}button,a.action{font:inherit;display:block;width:100%;padding:.8rem;margin:.75rem 0;border-radius:.5rem;background:#173a59;color:white;text-decoration:none;text-align:center;border:1px solid #173a59;font-weight:600;cursor:pointer}button.secondary,a.secondary{color:#173a59;background:white}button:disabled{opacity:.55}p{line-height:1.5}#status{min-height:3rem}
+*{box-sizing:border-box}body{margin:0;background:#f0f4fa;color:#173a59;font:16px system-ui,sans-serif}header{background:#173a59;color:white;padding:1rem;font-size:1.25rem;font-weight:700}main{max-width:38rem;margin:1rem auto;padding:1rem}h1{font-size:1.4rem;margin:0 0 .75rem}.panel{background:white;border:1px solid #bac9d6;border-radius:.7rem;padding:1rem}button,a.action{font:inherit;display:block;width:100%;padding:.8rem;margin:.75rem 0;border-radius:.5rem;background:#173a59;color:white;text-decoration:none;text-align:center;border:1px solid #173a59;font-weight:600;cursor:pointer}button.secondary,a.secondary{color:#173a59;background:white}button:disabled{opacity:.55}[hidden]{display:none!important}p{line-height:1.5}#status{min-height:3rem}
 </style>
 </head>
 <body>
@@ -13,61 +13,105 @@
 <h1>Check for Updates</h1>
 <p id="status" role="status" aria-live="polite">Checking the offline app registration…</p>
 <button id="check" type="button">Check for Updates</button>
-<button id="repair" class="secondary" type="button">Repair Stuck Update</button>
-<p>Repair removes only this app's offline update registration. It does not delete budget data, preferences, or backups. Close any other MFP windows first.</p>
+<button id="install" type="button" hidden disabled>Install Update and Reopen</button>
+<details><summary>Advanced recovery</summary><button id="repair" class="secondary" type="button">Repair Stuck Update</button><p>Repair removes only this app's offline update registration. It does not delete budget data, preferences, or backups. Close any other MFP windows first.</p></details>
 <a class="action secondary" id="open" href="./">Return to MFP</a>
 </section></main>
 <script>
 (() => {
   const scope = new URL("./", location.href).href;
+  const params = new URL(location.href).searchParams;
   const status = document.getElementById("status");
-  const check = document.getElementById("check"), repair = document.getElementById("repair");
+  const check = document.getElementById("check"), repair = document.getElementById("repair"), install = document.getElementById("install"), open=document.getElementById("open");
   const tell = message => {status.textContent = message;};
   const own = async () => {
     const registrations = await navigator.serviceWorker.getRegistrations();
     return registrations.find(r => r.scope === scope);
   };
-  const describe = reg => {
-    if (!reg) return "No offline registration found. Return to MFP while online to install the latest release.";
-    if (reg.waiting) return "An update is ready. Close all MFP windows, including this page, then relaunch MFP.";
-    if (reg.installing) return "An update is downloading. Keep this page open until it is ready.";
-    return "The app has an active offline registration. Check for updates; if the old version remains, use Repair Stuck Update.";
-  };
+  function ask(worker,message,timeout=2500) {
+    if(!worker)return Promise.resolve(null);
+    return new Promise(resolve=>{
+      const channel=new MessageChannel();let timer;
+      const finish=data=>{clearTimeout(timer);channel.port1.close();resolve(data);};
+      timer=setTimeout(()=>finish(null),timeout);
+      channel.port1.onmessage=e=>finish(e.data);
+      try{worker.postMessage(message,[channel.port2]);}catch{finish(null);}
+    });
+  }
+  const build=async worker=>(await ask(worker,{type:"MFP_GET_BUILD"}))?.build||null;
+  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  async function published(){
+    const url=new URL("sw.js",scope);url.searchParams.set("check",Date.now());
+    const r=await fetch(url,{cache:"no-store",credentials:"omit"});
+    if(!r.ok)throw Error("Could not reach the update server.");
+    const v=(await r.text()).match(/const BUILD = "(\d+)"/)?.[1];if(!v)throw Error("Could not identify the published version.");return v;
+  }
+  let ready=null,working=false;
+  function controls(){check.disabled=repair.disabled=working;install.hidden=!ready;install.disabled=working||!ready;}
   async function busy(fn) {
-    check.disabled = repair.disabled = true;
+    if(working)return;working=true;controls();
     try {await fn();}catch(e){tell("Update operation failed: " + e.message);}
-    finally {check.disabled = repair.disabled = false;}
+    finally {working=false;controls();}
+  }
+  function reopen(version){
+    tell("MFP v"+version+" is active. Reopening…");
+    try{sessionStorage.removeItem("mfp-update-deferred");}catch{}
+    location.replace(new URL("./?v="+version,scope).href);
+  }
+  async function activate(){
+    const reg=await own();if(!reg?.waiting||!ready)throw Error("The update is no longer waiting. Check again.");
+    const expected=ready,worker=reg.waiting;
+    tell("Activating MFP v"+expected+"…");
+    const response=await ask(worker,{type:"MFP_ACTIVATE_UPDATE",build:expected},10000);
+    if(response?.blocked){tell("MFP v"+expected+" is ready. Close "+response.blocked+" other MFP window"+(response.blocked===1?"":"s")+", then select Install Update and Reopen. Your saved budget is unchanged.");return;}
+    if(response?.error)throw Error(response.error);
+    // A worker may activate before the message response arrives. Check the
+    // registration's active worker and its reported build before reopening.
+    for(let i=0;i<30;i++){
+      const current=await own();
+      if(current?.active?.state==="activated"&&await build(current.active)===expected){ready=null;reopen(expected);return;}
+      await delay(500);
+    }
+    tell("The update has not activated. Close other MFP windows and try again.");
+  }
+  async function inspect(auto=false){
+    ready=null;tell("Checking the published version…");
+    const latest=await published();open.href=new URL("./?v="+latest,scope).href;
+    let reg=await own();
+    if(!reg){tell("Published version: v"+latest+". No offline registration found. Return to MFP while online to open it.");return;}
+    const old=(await build(reg.active))||params.get("from");
+    tell((old?"Installed v"+old+" · ":"")+"Published v"+latest+" · Checking for a download…");
+    if(!reg.installing)await reg.update();
+    for(let i=0;reg.installing&&i<120;i++)await delay(500);
+    if(reg.installing){tell("The update is still downloading. Please check again in a moment.");return;}
+    if(reg.waiting){
+      const waiting=await build(reg.waiting);
+      if(!waiting){tell("Published v"+latest+". An older update is waiting. Close every MFP window and reopen, then check again.");return;}
+      if(waiting!==latest){tell("The downloaded version is v"+waiting+", but the published version is v"+latest+". Check again to download the latest release.");return;}
+      ready=waiting;
+      tell("MFP v"+waiting+" is downloaded and ready. Close other MFP windows before installing.");
+      if(auto)await activate();return;
+    }
+    const active=await build(reg.active);
+    if(active===latest){if(auto)reopen(active);else tell("MFP v"+active+" is installed and up to date.");return;}
+    if(!active&&!old){tell("Published v"+latest+". No new download was found. Return to MFP to check its displayed version.");return;}
+    if(old===latest){tell("MFP v"+latest+" is up to date.");return;}
+    tell("Published v"+latest+"; installed "+(active||old?"v"+(active||old):"version unknown")+". The update has not downloaded. Check again while online.");
   }
   if (!("serviceWorker" in navigator)) {
-    tell("This browser does not support offline app updates.");check.disabled = repair.disabled = true;return;
+    tell("This browser does not support offline app updates.");check.disabled=repair.disabled=true;return;
   }
-  check.onclick = () => busy(async () => {
-    const reg = await own();
-    if (!reg) {tell(describe(reg));return;}
-    if (!reg.waiting) {
-      tell("Checking the server for an update…");
-      await reg.update();
-      const installing = reg.installing;
-      if (installing) await new Promise(resolve => {
-        const done = () => {
-          if (["installed","activated","redundant"].includes(installing.state)) {
-            installing.removeEventListener("statechange",done);resolve();
-          }
-        };
-        installing.addEventListener("statechange",done);done();
-        setTimeout(() => {installing.removeEventListener("statechange",done);resolve();},45000);
-      });
-    }
-    tell(describe(reg));
+  open.onclick=()=>{try{sessionStorage.setItem("mfp-update-deferred",String(Date.now()+300000));}catch{}};
+  check.onclick=()=>busy(()=>inspect(false));
+  install.onclick=()=>busy(activate);
+  repair.onclick=()=>busy(async()=>{
+    if (!confirm("Close any other MFP windows first. Repair the offline update registration without removing your data?"))return;
+    const reg=await own();
+    if(reg&&!await reg.unregister())throw Error("The offline registration could not be removed.");
+    ready=null;tell("Repair complete. Close this page and other MFP windows, then relaunch online. Your budget data has not been deleted.");
+    open.href=new URL("./?repair="+Date.now(),scope).href;
   });
-  repair.onclick = () => busy(async () => {
-    if (!confirm("Close any other MFP windows first. Repair the offline update registration without removing your data?")) return;
-    const reg = await own();
-    if (reg && !await reg.unregister()) throw Error("The offline registration could not be removed.");
-    tell("Repair complete. Close this browser tab, close the installed MFP app, and relaunch MFP while online. Your budget data has not been deleted.");
-    document.getElementById("open").href = new URL("./?repair=" + Date.now(), scope).href;
-  });
-  own().then(reg => tell(describe(reg))).catch(e => tell("Cannot check updates: " + e.message));
+  void busy(()=>inspect(params.get("install")==="1"));
 })();
 </script>
 </body>
