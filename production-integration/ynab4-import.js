@@ -1,6 +1,7 @@
 /* v252 YNAB4 folder/ZIP reconstruction -> standalone SQLite download. Never touches the installed budget. */
 (function(){
 "use strict";
+const scriptURL=document.currentScript.src;
 const BASE=String.raw`
 CREATE TABLE accounts(entity_id TEXT PRIMARY KEY,name TEXT,account_type TEXT,on_budget INTEGER,hidden INTEGER,deleted INTEGER DEFAULT 0,sortable_index INTEGER,note TEXT,last_reconciled_date TEXT,last_reconciled_balance REAL);
 CREATE TABLE payees(entity_id TEXT PRIMARY KEY,name TEXT,deleted INTEGER DEFAULT 0,hidden INTEGER DEFAULT 0,target_account_id TEXT);
@@ -283,8 +284,8 @@ async function convert(files,progress,signal,useCache){
  progress("Reading YNAB4 file…");await yieldUI();
  const {x,report,source}=await loadBudgetSource(files,progress,signal);check();
  validateSource(x);progress("Creating new budget…");await yieldUI();
- if(!window.initSqlJs)await new Promise((resolve,reject)=>{const script=document.createElement("script");script.src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.13.0/sql-wasm.js";script.onload=resolve;script.onerror=()=>{script.remove();reject(Error("Could not load the YNAB conversion library."));};document.head.append(script);});
- const SQL=await window.initSqlJs({locateFile:f=>"https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.13.0/"+f});
+ if(!window.initSqlJs)await new Promise((resolve,reject)=>{const script=document.createElement("script");script.src=new URL("../vendor/sql-js/sql-wasm.js",scriptURL).href;script.onload=resolve;script.onerror=()=>{script.remove();reject(Error("Could not load the YNAB conversion library."));};document.head.append(script);});
+ const SQL=await window.initSqlJs({locateFile:f=>new URL(f,new URL("../vendor/sql-js/",scriptURL)).href});
  check();const db=new SQL.Database();
  try{
   db.run(BASE);
