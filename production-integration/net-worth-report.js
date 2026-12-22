@@ -63,6 +63,24 @@ function projectionChartPoints(forecast,mode){
  return points;
 }
 const projectedLabel=p=>p.period+" Projected Net Worth: "+(Number(p.balance)/100).toLocaleString("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0});
+const FORECAST_NOTE="Forecast assumes budgeted amounts are spent and scheduled income is received. No growth, inflation or additional tax estimates. Account transfers are not income. Match recorded transactions to their schedules to avoid counting income twice.";
+const CHART_NOTE="Select a bar to see income and expenses, or a point to see net worth.";
+function chartFooter(amount,projected,interactive,printing){
+ const footer=el("div"),row=el("div",null,"display:flex;align-items:center;gap:6px;padding:4px;flex-wrap:nowrap"),value=el("strong",(projected?"Projected ending net worth: $":"Ending net worth: $")+money(amount));
+ row.append(value);footer.append(row);
+ if(projected&&interactive&&!printing){
+  const dialog=el("dialog",null,"width:min(90vw,440px);box-sizing:border-box;padding:16px;border:1px solid #9aafc0;border-radius:8px;background:white;color:#173a59;line-height:1.5"),note=button("Note",()=>dialog.showModal());
+  note.style.cssText="flex:none;padding:3px 7px;min-height:28px;font-size:12px;line-height:1.2;border:1px solid #9aafc0;border-radius:5px;background:white;color:#173a59;font-weight:600";
+  note.setAttribute("aria-haspopup","dialog");note.setAttribute("aria-label","Note about projected net worth");
+  dialog.setAttribute("aria-label","Net worth notes");
+  const close=button("Close",()=>dialog.close());close.style.cssText="display:block;margin:12px 0 0 auto";
+  dialog.append(el("strong","Net Worth Notes"),el("p",FORECAST_NOTE,"margin:8px 0"),el("p",CHART_NOTE,"margin:8px 0"),close);
+  dialog.addEventListener("close",()=>{if(note.isConnected)note.focus({preventScroll:true});});
+  row.append(note);footer.append(dialog);
+ }else if(projected)footer.append(el("small",FORECAST_NOTE,"display:block;padding:4px"));
+ else if(interactive)footer.append(el("small",CHART_NOTE,"display:block;padding:4px"));
+ return footer;
+}
 function chartView(model,keys,onSelect,printing=false){
  const host=el("div",null,"background:white;color:#173a59;min-width:0;padding:5px"),W=printing?Math.max(540,keys.length*64+90):Math.max(360,keys.length*(model.forecastPoints?.size?48:32)+90),H=270,L=74,R=12,T=20,B=38,iw=W-L-R,ih=H-T-B;
  host.append(el("strong","Net Worth","display:block;font-size:17px"));
@@ -83,9 +101,7 @@ function chartView(model,keys,onSelect,printing=false){
  const scroll=el("div",null,"max-width:100%;overflow-x:auto");scroll.append(svg);host.append(scroll);
  const legend=el("div",null,"display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:12px;padding:4px");
  for(const z of [...series,{id:"net",name:"Net worth",color:netColor}]){const item=el("span"),swatch=el("span",null,"display:inline-block;width:16px;height:"+(z.id==="net"?"3px":"12px")+";background:"+z.color+";margin-right:5px;vertical-align:middle");item.append(swatch,document.createTextNode(z.name));legend.append(item);}if(forecast.size){const item=el("span"),swatch=el("span",null,"display:inline-block;width:16px;border-top:3px dotted "+netColor+";margin-right:5px;vertical-align:middle");item.append(swatch,document.createTextNode("Projected net worth (*)"));legend.append(item);}
- const last=keys.at(-1);host.append(legend,el("strong",(forecast.has(last)?"Projected ending net worth: $":"Ending net worth: $")+money(value("net",last)),"display:block;padding:4px"));
- if(forecast.size)host.append(el("small","Forecast assumes budgeted amounts are spent and scheduled income is received. No growth, inflation or additional tax estimates. Account transfers are not income. Match recorded transactions to their schedules to avoid counting income twice.","display:block;padding:4px"));
- if(onSelect)host.append(el("small","Select a bar to see income and expenses, or a point to see net worth."));return host;
+ const last=keys.at(-1);host.append(legend,chartFooter(value("net",last),forecast.has(last),Boolean(onSelect),printing));return host;
 }
 let saved=null,active=null,activity=null;
 function menu(host,open){const b=button("",open);b.className="mfp-import-source-card";const icon=el("span");icon.className="mfp-import-source-icon";icon.innerHTML="<svg viewBox=\"0 0 24 24\" width=\"28\" height=\"28\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\" style=\"display:block;margin:auto\"><path d=\"M3 3v18h18\"/><path d=\"m6 15 5-5 4 4 6-7\"/><path d=\"M16 7h5v5\"/></svg>";const label=el("span",SOURCE),detail=el("span","Debit and credit account balances with net worth trend");label.className="mfp-import-source-name";detail.className="mfp-import-source-detail";b.append(icon,label,detail);host.append(b);}
@@ -162,5 +178,5 @@ function render(host,preset=null){
  active={root,restore(v){if(model)void openActivity(v,true);else pending=v;},reload(v){pending=v;closeActivity();void load();}};
  (async()=>{try{catalog=await window.MFPInstalledDatabase.loadReportCatalog();if(!connected())return;signature=JSON.stringify(catalog.accounts.map(a=>String(a.id)).sort());if(preset){filter={...window.MFPReportFilter.defaults(catalog,options),from:preset.from,to:preset.to};viewMode=preset.viewMode||"grid";}else if(saved?.signature===signature){filter=window.MFPReportFilter.copy(saved.filter);mode=saved.mode;viewMode=saved.viewMode;includeForecast=!!saved.includeForecast;expanded=new Set(saved.expanded);origin=saved.origin;}else filter=window.MFPReportFilter.defaults(catalog,options);await load();}catch(e){if(connected())status.textContent="Cannot load net worth: "+e.message;}})();
 }
-window.MFPNetWorthReport=Object.freeze({menu,render,closeActivity,restoreActivity,refreshActivity,buildNetWorth,activityRange,pointLabel,projectionChartPoints});
+window.MFPNetWorthReport=Object.freeze({menu,render,closeActivity,restoreActivity,refreshActivity,buildNetWorth,activityRange,pointLabel,projectionChartPoints,chartFooter});
 })();

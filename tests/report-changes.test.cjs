@@ -15,3 +15,19 @@ assert.equal(Array.from(filter(payees,'24',new Date(2026,11,22)),p=>p.id).join('
 assert.equal(filter(payees,'all').length,3);
 assert.equal(filter([{lastDate:'2022-02-28'}],'24',new Date(2024,1,29)).length,1);
 console.log('Net worth, reserve and payee history regression tests passed.');
+
+// Projected chart footer: notes stay out of the visible chart until requested.
+function fakeElement(tag){return {tag,children:[],style:{},isConnected:true,attributes:{},listeners:{},append(...nodes){this.children.push(...nodes);},setAttribute(k,v){this.attributes[k]=v;},addEventListener(k,fn){this.listeners[k]=fn;},showModal(){this.open=true;},close(){this.open=false;this.listeners.close?.();},focus(){this.focused=true;}};}
+ctx.document={createElement:fakeElement};
+const chartFooter=ctx.window.MFPNetWorthReport.chartFooter;
+const footer=chartFooter(12345678,true,true,false),[line,dialog]=footer.children;
+assert.equal(line.children[0].textContent,'Projected ending net worth: $123,456.78');
+assert.equal(line.children[1].textContent,'Note');
+assert.equal(dialog.tag,'dialog');assert(!dialog.open);
+assert.match(dialog.children[1].textContent,/Forecast assumes/);
+assert.match(dialog.children[2].textContent,/Select a bar/);
+line.children[1].onclick();assert.equal(dialog.open,true);
+dialog.children[3].onclick();assert.equal(dialog.open,false);assert.equal(line.children[1].focused,true);
+const printed=chartFooter(12345678,true,false,true);assert.equal(printed.children[1].tag,'small');assert.match(printed.children[1].textContent,/Forecast assumes/);
+const actual=chartFooter(12345678,false,true,false);assert.equal(actual.children[0].children.length,1);assert.match(actual.children[1].textContent,/Select a bar/);
+console.log('Net worth Note popup and printed notes tests passed.');
