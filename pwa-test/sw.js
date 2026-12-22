@@ -1,6 +1,6 @@
 /* MFP PWA — bump this build and refresh the asset list for every release.
    No financial data, external requests, or authentication results are cached. */
-const BUILD = "614";
+const BUILD = "615";
 const ROOT = new URL(self.registration.scope);
 const PREFIX = "mfp-shell:" + ROOT.pathname + ":";
 const CACHE = PREFIX + BUILD;
@@ -9,6 +9,7 @@ const ASSETS = [
   "test-isolation.js",
   "manifest.webmanifest",
   "pwa-register.js",
+  "display-mode.js",
   "css/styles.css",
   "production-integration/annual-budget-worksheet.js",
   "production-integration/app.js",
