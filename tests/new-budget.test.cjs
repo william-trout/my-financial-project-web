@@ -68,5 +68,78 @@ const initSqlJs=require('../vendor/sql-js/sql-wasm.js');
  worker.closeDb();
  await worker.initializeStorage();
  assert.equal(worker.checkoutIdentity().id,id);
- console.log('New budget tests passed: default and empty DS10 images, integrity checks, checkout, and reopen; existing checkout preserved.');
+ // Test immediate opening with the actual checkout provider, using an
+ // in-memory journal and mock external file handles. No browser permission
+ // is granted implicitly; the original download must match by SHA-256.
+ await worker.checkoutRelease(id,worker.checkoutIdentity().revision);
+ const journal=new Map(),context=vm.createContext({
+  window:{showOpenFilePicker(){},confirm:()=>true},crypto:require('node:crypto').webcrypto,Uint8Array,ArrayBuffer,DataView,journal
+ });
+ vm.runInContext(read('production-integration/checkout.js').replace(/export /g,'')+
+  '\nstore=async(value,read=false,key="session")=>{if(read)return journal.get(key)??null;if(value===null)journal.delete(key);else journal.set(key,value);};',context);
+ const LocalCheckout=vm.runInContext('LocalCheckout',context),fingerprint=context.fingerprint;
+ const rpc=(method,...args)=>worker[method](...args),log=()=>{};
+ const external=(name,bytes)=>({name,bytes:new Uint8Array(bytes),async getFile(){return new Blob([this.bytes]);},async queryPermission(){return "granted";}});
+ let pending;
+ const background={
+  async externalFingerprint(handle){return fingerprint(handle.bytes);},
+  async prepare(bytes,revision,id){pending={bytes:new Uint8Array(bytes),revision,id,fingerprint:await fingerprint(bytes)};return {...pending,token:"prepared"};},
+  async write(handle,token,baseline,expected){assert.equal(token,"prepared");assert.equal((await fingerprint(handle.bytes)).hash,baseline.hash);assert.equal(pending.fingerprint.hash,expected.hash);handle.bytes=pending.bytes;return fingerprint(handle.bytes);},
+  async discard(){pending=null;}
+ };
+ let provider=new LocalCheckout(rpc,log,background);
+ const service=read('production-integration/production-service.js');
+ const create=service.slice(service.indexOf('async function createAndOpenBudget('),service.indexOf('function createBudgetDialog('));
+ const notices=[],downloaded=[],changes=[],svc=vm.createContext({
+  active:false,provider,client:{revision:null},rpc,fingerprint,window:{MFPCreateStarterImage:window.MFPCreateStarterImage},
+  stage(){},loadStage:m=>notices.push(m),download:(bytes,name)=>downloaded.push({bytes,name}),
+  confirmSwitch:async()=>false,sync:{setEnabled(){},contextChanged(){}},autoAllowed:()=>false,refreshPermission:async()=>{},changed:detail=>changes.push(detail),backups:{daily(){}}
+ });
+ vm.runInContext(create,svc);
+ assert.equal(await svc.createAndOpenBudget("New Budget.sqlite",{}),true);
+ assert.equal(downloaded.length,1);assert.equal(changes[0].newBudget,true);assert.equal(svc.active,true);
+ const created=worker.checkoutIdentity();assert.equal(provider.record.handle,null);
+ assert.equal(provider.status(created.revision).awaitingAttachment,true);
+ assert.equal(provider.status(created.revision).clean,false);
+ assert.equal(provider.status(created.revision).bound,true);
+ await assert.rejects(provider.checkIn(),/External file access required/);
+ const autosync=vm.createContext({EventTarget,Event,setTimeout,clearTimeout});
+ vm.runInContext(read('production-integration/auto-sync.js').replace('export class','class')+'\nglobalThis.AutoSync=AutoSync;',autosync);
+ const sync=new autosync.AutoSync({provider,revision:()=>worker.checkoutIdentity().revision,canRun:()=>true,execute:()=>{throw Error("Must not attempt external write before attachment");}});
+ sync.setEnabled(true);assert.equal(sync.timer,null);assert.match(sync.state().text,/connect downloaded budget/);
+ await assert.rejects(sync.runNow(),/Complete database connection/);sync.close();
+ await assert.rejects(provider.attachCreated(external("Wrong.sqlite",preparedBlank)),/not the original downloaded budget/);
+ assert.equal(provider.status(created.revision).awaitingAttachment,true);
+ // A real account edit before connection must survive the subsequent attach.
+ worker.maintainAccount(null,{name:"Savings",type:"checking",onBudget:true},{revision:created.revision});
+ const edited=worker.checkoutIdentity();assert.notEqual(edited.revision,created.revision);
+ worker.closeDb();await worker.initializeStorage();
+ provider=new LocalCheckout(rpc,log,background);await provider.load();
+ assert.equal(provider.status(edited.revision).awaitingAttachment,true);
+ assert.equal(worker.checkoutIdentity().revision,edited.revision);
+ const handle=external("New Budget (1).sqlite",downloaded[0].bytes);
+ await provider.attachCreated(handle);
+ assert.equal(provider.status(edited.revision).awaitingAttachment,false);
+ assert.equal(provider.status(edited.revision).clean,false);
+ assert.equal(provider.record.lastCheckedRevision,created.revision);
+ assert.equal(worker.checkoutIdentity().id,created.id);
+ assert.equal((await worker.loadRecords(null,{metadataOnly:true})).accounts.length,2);
+ // The first real check-in updates the exact connected file, including edits.
+ await provider.checkIn();
+ assert.equal(provider.status(edited.revision).clean,true);
+ const checkedIn=new SQL.Database(handle.bytes);
+ assert.deepEqual(checkedIn.exec("SELECT name FROM accounts ORDER BY name")[0].values,[["Checking"],["Savings"]]);checkedIn.close();
+ const externalBefore=await fingerprint(handle.bytes);
+ // Creating a second budget switches safely and does not write to the first.
+ svc.provider=provider;svc.client.revision=edited.revision;
+ assert.equal(await svc.createAndOpenBudget("Empty.sqlite",{categories:false,account:false}),true);
+ assert.equal(downloaded.length,2);assert.equal(changes[1].newBudget,true);
+ assert.equal((await fingerprint(handle.bytes)).hash,externalBefore.hash);
+ const current=worker.checkoutIdentity();assert.equal(provider.status(current.revision).awaitingAttachment,true);
+ assert.equal((await worker.loadRecords(null,{metadataOnly:true})).accounts.length,0);
+ // Switching an unconnected current budget must ask before replacing it.
+ svc.client.revision=current.revision;assert.equal(await svc.createAndOpenBudget("Cancelled.sqlite",{}),false);
+ assert.equal(downloaded.length,2);assert.equal(worker.checkoutIdentity().id,current.id);
+ assert.match(read('production-integration/app.js'),/event\?\.detail\?\.newBudget\)\{history\.replaceState\(\{screen:"home"\}/);
+ console.log('New budget tests passed: default and empty DS10 images, instant checkout, reopen, edits before attachment, original-download verification, check-in and safe switching.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

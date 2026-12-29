@@ -10,6 +10,7 @@ export class AutoSync extends EventTarget{
   if(!s.connected)return {kind:"closed",text:"No database open"};
   if(!s.bound)return {kind:"warning",text:"Working copy retained — file association requires recovery"};
   if(s.recovery)return {kind:"warning",text:"Recovery incomplete — connect recovered file"};
+  if(s.awaitingAttachment)return {kind:"pending",text:"Saved on this device — connect downloaded budget for check-in"};
   if(this.error?.code==="MFP_EXTERNAL_MISSING")return {kind:"warning",text:"External file missing — working database retained. Recover to new file."};
   if(s.simulation||s.conflict||this.error?.code==="MFP_EXTERNAL_CONFLICT")return {kind:"conflict",text:"Database conflict — both versions retained"};
   if(this.running)return {kind:"saving",text:"Saving to external database…"};
@@ -27,7 +28,7 @@ export class AutoSync extends EventTarget{
  wake({verify=false,retry=false}={}){
   if(this.closed)return;const s=this.provider.status(this.revision());if(verify){this.verified=false;this.checkRequested=true;this.verifyGeneration++;}
   if(retry)this.error=null;
-  this.notify();if(!this.enabled||!s.bound||s.recovery||s.simulation||s.conflict||this.error||this.running)return;
+  this.notify();if(!this.enabled||!s.bound||s.awaitingAttachment||s.recovery||s.simulation||s.conflict||this.error||this.running)return;
   if(s.clean&&!this.checkRequested){this.firstDirty=null;return;}
   const now=this.clock();this.firstDirty??=now;
   this.cancel();const wait=Math.max(0,Math.min(this.delay,this.maxDelay-(now-this.firstDirty)));
@@ -36,14 +37,14 @@ export class AutoSync extends EventTarget{
  async tick(){
   if(this.closed||!this.enabled||this.running||this.error)return;
   const s=this.provider.status(this.revision());
-  if(!s.bound||s.recovery||s.simulation||s.conflict||s.clean&&!this.checkRequested)return;
+  if(!s.bound||s.awaitingAttachment||s.recovery||s.simulation||s.conflict||s.clean&&!this.checkRequested)return;
   if(!this.canRun()){this.timer=setTimeout(()=>{this.timer=null;this.tick();},1000);return;}
   try{await this.runSave();}catch{}
  }
  async runNow(){
   if(this.closed||this.running||!this.canRun())throw Error("Database storage busy; try again.");
   const s=this.provider.status(this.revision());
-  if(!s.bound||s.recovery)throw Error("Complete database connection or recovery first.");
+  if(!s.bound||s.awaitingAttachment||s.recovery)throw Error("Complete database connection or recovery first.");
   this.error=null;this.cancel();return this.runSave();
  }
  async runSave(){
