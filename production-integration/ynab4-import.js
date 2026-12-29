@@ -283,6 +283,11 @@ async function convert(files,progress,signal,useCache){
  const schema=window.MFPImportSchema?.();if(!schema||schema.version!==5)throw Error("Import schema is unavailable or unsupported. Please update the application.");
  progress("Reading YNAB4 file…");await yieldUI();
  const {x,report,source}=await loadBudgetSource(files,progress,signal);check();
+ return buildBudgetImage(x,progress,signal,{source,report});
+}
+async function buildBudgetImage(x,progress,signal,{source,report,starter=false}){
+ const check=()=>{if(signal?.aborted)throw Error("Import cancelled.");};
+ const schema=window.MFPImportSchema?.();if(!schema||schema.version!==5)throw Error("Budget schema is unavailable or unsupported. Please update the application.");
  validateSource(x);progress("Creating new budget…");await yieldUI();
  if(!window.initSqlJs)await new Promise((resolve,reject)=>{const script=document.createElement("script");script.src=new URL("../vendor/sql-js/sql-wasm.js",scriptURL).href;script.onload=resolve;script.onerror=()=>{script.remove();reject(Error("Could not load the YNAB conversion library."));};document.head.append(script);});
  const SQL=await window.initSqlJs({locateFile:f=>new URL(f,new URL("../vendor/sql-js/",scriptURL)).href});
@@ -298,12 +303,15 @@ async function convert(files,progress,signal,useCache){
   db.run("INSERT INTO mfp_monthly_balances SELECT * FROM mfp_bucket_month");
   await yieldUI();check();
   db.run("INSERT INTO mfp_monthly_summary SELECT * FROM mfp_budget_summary");
-  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[5,null,259,259,new Date().toISOString(),crypto.randomUUID(),null,"YNAB4 import into schema 5","Integrity and source record count checks"]);
-  db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["source_file",source]);
-  db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["imported_at",new Date().toISOString()]);
-  db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["ynab4_reconstruction",JSON.stringify(report)]);
+  db.run("INSERT INTO schema_upgrade_history VALUES (?,?,?,?,?,?,?,?,?)",[5,null,starter?625:259,starter?625:259,new Date().toISOString(),crypto.randomUUID(),null,starter?"New MFP budget":"YNAB4 import into schema 5","Integrity and source record count checks"]);
+  if(starter)db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["created_at",new Date().toISOString()]);
+  else{
+   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["source_file",source]);
+   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["imported_at",new Date().toISOString()]);
+   db.run("INSERT INTO mfp_migration_metadata VALUES (?,?)",["ynab4_reconstruction",JSON.stringify(report)]);
+  }
   db.run("PRAGMA user_version=5");
-  progress("Validating imported records…");await yieldUI();
+  progress(starter?"Validating new budget…":"Validating imported records…");await yieldUI();
   if(queryOne(db,"PRAGMA integrity_check")!=="ok")throw Error("Budget integrity check failed.");
   const expected={accounts:x.accounts.length,transactions:x.transactions.length,transaction_splits:countSplits(x),monthly_budgets:x.monthlyBudgets.length};
   for(const [table,n] of Object.entries(expected))if(queryOne(db,"SELECT COUNT(*) FROM "+table)!==n)throw Error("Validation failed for "+table);
@@ -315,6 +323,24 @@ async function convert(files,progress,signal,useCache){
   check();const result=db.export();return {bytes:result,counts:expected,report};
  }finally{db.close();}
 }
+// The starter uses the same base schema and integrity checks as the importer.
+const STARTER_GROUPS=[
+ ["Housing & Utilities",["Rent / Mortgage","Electricity","Water / Sewer","Internet","Phone"]],
+ ["Everyday Expenses",["Groceries","Household Supplies","Dining Out","Clothing","Personal Care"]],
+ ["Transportation",["Fuel","Vehicle Maintenance","Vehicle Registration","Transportation"]],
+ ["Insurance & Health",["Auto Insurance","Home / Renters Insurance","Health Insurance","Medical / Dental"]],
+ ["Savings & Other",["Emergency Fund","Vacation / Travel","Gifts & Donations","Entertainment","Miscellaneous"]]
+];
+function starterSource({categories=true,account=true}={}){
+ const id=()=>crypto.randomUUID();
+ const masterCategories=categories?STARTER_GROUPS.map(([name,names],sortableIndex)=>{
+  const entityId=id();
+  return {entityId,name,sortableIndex,subCategories:names.map((name,sortableIndex)=>({entityId:id(),name,masterCategoryId:entityId,sortableIndex}))};
+ }):[];
+ return {accounts:account?[{entityId:id(),accountName:"Checking",accountType:"checking",onBudget:true,sortableIndex:0}]:[],
+  transactions:[],payees:[],masterCategories,monthlyBudgets:[]};
+}
+window.MFPCreateStarterImage=async(options,progress=()=>{})=>(await buildBudgetImage(starterSource(options),progress,null,{starter:true})).bytes;
 function cleanName(value){
  const name=value.trim();if(!name||name.length>160||/[\\/:*?"<>|]/.test(name)||/\.sqlite$/i.test(name)||name==="."||name==="..")throw Error("Enter a budget name without an extension or path characters.");
  return name+".sqlite";

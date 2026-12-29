@@ -116,10 +116,12 @@ function render(){
  const st=provider.status(client.revision);
  const warning=st.conflict?"Conflict detected. The external database has changed since checkout. Your working copy is preserved; check-in is blocked. Export it if you want to retain your changes.":active&&!st.bound?"The working database is open, but its external file association is invalid. Check-in is blocked. Export your working copy or load a budget to establish a new association.":active&&st.upgradePending?"Schema upgrade saved in OPFS. Check In Now to update the selected external file.":active&&(!st.clean||st.restoreHold)?"The current working database has changes not checked in. Export it before loading another budget if you wish to retain these changes.":"";
  for(const id of ["integration-status-warning","integration-load-warning"]){const el=$(id);if(el){el.textContent=warning;el.hidden=!warning;}}
- for(const [id,disabled] of Object.entries({"integration-open":busy||(!active&&st.hasJournal)||!st.available||(active&&st.phase==="switching"),"integration-checkin":busy||!st.bound||st.recovery||st.conflict||st.phase==="switching","integration-status-export":busy||!active,"integration-export":busy||!active,"integration-recover":busy||!st.bound,"integration-attach":busy||!st.recovery||!st.available,"integration-clear":busy||active||!st.hasJournal,"integration-verify":busy||!active})){
+ for(const [id,disabled] of Object.entries({"integration-create":busy||(!active&&st.hasJournal)||!st.available||(active&&st.phase==="switching"),"integration-open":busy||(!active&&st.hasJournal)||!st.available||(active&&st.phase==="switching"),"integration-checkin":busy||!st.bound||st.recovery||st.conflict||st.phase==="switching","integration-status-export":busy||!active,"integration-export":busy||!active,"integration-recover":busy||!st.bound,"integration-attach":busy||!st.recovery||!st.available,"integration-clear":busy||active||!st.hasJournal,"integration-verify":busy||!active})){
   if($(id))$(id).disabled=!!disabled||storageBusy||sync.running||permissionBusy;
  }
  if($("integration-attach"))$("integration-attach").hidden=!st.recovery;
+ if($("integration-export"))$("integration-export").hidden=!active;
+ if($("integration-load-details"))$("integration-load-details").hidden=!active;
  if($("integration-load-status"))$("integration-load-status").textContent=(active?(st.name||"Working budget")+" — "+(st.restoreHold?"Restored — manual check-in required":st.clean?"Checked in":"Working copy open"):"No budget open.")+(loadMessage?" · "+loadMessage:"");
  if($("integration-open"))$("integration-open").textContent=active?"Load a different budget":"Load Budget";
  if($("integration-recovery-name"))$("integration-recovery-name").textContent=st.recovery?"Select "+st.recoveryName+" from Downloads before editing further.":"";
@@ -273,12 +275,43 @@ function choose(recovery=false,cloudOnly=false){return ()=>{
   },{guard:true});
  }).catch(e=>{report(e);alert((recovery?"Recovery failed: ":"Could not switch budgets: ")+e.message);}).finally(()=>{window.MFPBudgetPickerActive=false;render();});
 };}
+// Create a standalone DS10 image first; never replace an existing file or
+// working checkout. A trusted second click can select the download on phones.
+function createBudgetDialog(){
+ if(busy||storageBusy||sync.running||permissionBusy)return;
+ const d=document.createElement("dialog");d.style.cssText="width:min(92vw,440px);max-height:85dvh;overflow:auto;padding:16px;border:1px solid #aab8c5;border-radius:10px;color:#173852;background:#fff";
+ d.innerHTML='<h3 style="margin-top:0">Create New Budget</h3><form class="transaction-form"><label>Budget name<input type="text" name="budgetName" maxlength="120" required value="My Budget"></label><label class="editor-check"><input type="checkbox" name="categories" checked> Include common budget categories</label><label class="editor-check"><input type="checkbox" name="account" checked> Include a zero-balance Checking account</label><p>No transactions, payees, budget amounts, or planning data will be added. You can change the starter categories and account later.</p><p>The new database will be downloaded to your device. Then use Load Budget to select it. Your browser may rename the download if the filename already exists.</p><p data-error role="alert" hidden style="color:#b52222"></p><div class="editor-actions"><button type="button" class="editor-secondary" data-cancel>Cancel</button><button type="submit" class="editor-primary">Create and Download</button></div></form>';
+ const form=d.querySelector("form"),note=d.querySelector("[data-error]"),name=form.elements.budgetName;
+ const close=()=>{d.close();d.remove();};
+ d.querySelector("[data-cancel]").onclick=close;
+ d.addEventListener("cancel",e=>{e.preventDefault();close();});
+ form.onsubmit=e=>{
+  e.preventDefault();
+  const base=name.value.trim().replace(/\.(sqlite3?|db)$/i,"").trim();
+  if(!base||base==="."||base===".."||/[\\/:*?"<>|\x00-\x1f]/.test(base)){note.hidden=false;note.textContent="Enter a valid budget name without path characters.";name.focus();return;}
+  const filename=base+".sqlite",options={categories:form.elements.categories.checked,account:form.elements.account.checked};
+  close();
+  void storageTask(async()=>{
+   await initializeStorage();
+   await exclusive(async()=>{
+    stage("Creating new budget…");
+    const initial=await window.MFPCreateStarterImage(options,stage);
+    stage("Converting and verifying database…");
+    const bytes=await rpc("prepareBudgetFile",initial);
+    download(bytes,filename);
+    loadStage("Download requested: "+filename+". Select Load Budget, then Local File, and choose the new file from Downloads to begin. Existing budgets are unchanged.");
+   },{guard:true});
+  }).catch(e=>{report(e);loadStage("Could not create budget: "+e.message);alert("Could not create budget: "+e.message);});
+ };
+ document.body.append(d);d.showModal();name.select();
+}
 export function installPanel(){
  const host=$("accountContent");if(!host||$("pageTitle")?.textContent!=="Settings")return;
  if($("mfp-database-storage")){render();return;}
  const section=document.createElement("section");section.id="mfp-database-storage";section.className="panel";section.innerHTML='<h3>Database Status</h3><p id="integration-storage-status" role="status"></p><p id="integration-status-warning" role="alert" style="color:#b52222;font-weight:600" hidden></p><div class="mfp-settings-actions"><button class="mfp-settings-action" id="integration-checkin">Check In Now</button><button class="mfp-settings-action" id="integration-status-export">Export Budget</button><button class="mfp-settings-action" id="integration-verify">Verify Database</button></div><p>All changes are committed to the local OPFS working database. Local automatic check-in runs silently when write permission is already available. OneDrive check-in is explicit. Otherwise, Check In Now requests permission and writes a verified snapshot to the external file. Check in before using another device. Conflicts stop external writes.</p><details><summary>Database diagnostics</summary><button class="mfp-settings-action" id="integration-copy-log">Copy Diagnostics</button><pre id="integration-diagnostics" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto"></pre></details><details><summary>Advanced storage recovery tools</summary><p>For a missing or conflicting external file, preserve the working copy in a new file. These are not encrypted backup operations.</p><div class="mfp-settings-actions"><button class="mfp-settings-action" id="integration-recover">Recover to new file — download</button><button class="mfp-settings-action" id="integration-attach" hidden>Connect recovered file</button><button class="mfp-settings-action" id="integration-clear">Clear failed open journal</button></div><p id="integration-recovery-name"></p></details>';
- const load=document.createElement("section");load.id="local-database-setup";load.className="panel";load.innerHTML='<h3>Load Budget</h3><p id="integration-load-status"></p><p id="integration-load-warning" role="alert" style="color:#b52222;font-weight:600" hidden></p><p>Choose a local or OneDrive schema-6 through schema-10 budget file. For an older schema-5 budget, use Upgrade Legacy Database in Backup &amp; Recovery. You can load a different budget even during a conflict. The selected file is validated first; unchecked-in changes require confirmation before replacement. Export creates a separate, unencrypted SQLite file.</p><div class="mfp-settings-actions"><button type="button" class="mfp-settings-action" id="integration-open">Load Budget</button><button type="button" class="mfp-settings-action" id="integration-export">Export Budget (Unencrypted)</button></div>';host.prepend(section);section.after(load);backups.install(host);
+ const load=document.createElement("section");load.id="local-database-setup";load.className="panel";load.innerHTML='<h3>Load / Create Budget</h3><p id="integration-load-status" role="status"></p><p id="integration-load-warning" role="alert" style="color:#b52222;font-weight:600" hidden></p><p>Create a new budget from scratch, or open an existing budget from your device or OneDrive.</p><p id="integration-load-details">For an older schema-5 budget, use Upgrade Legacy Database in Backup &amp; Recovery. You can load a different budget even during a conflict. The selected file is validated first; unchecked-in changes require confirmation before replacement. Export creates a separate, unencrypted SQLite file.</p><div class="mfp-settings-actions"><button type="button" class="mfp-settings-action" id="integration-create">Create New Budget</button><button type="button" class="mfp-settings-action" id="integration-open">Load Budget</button><button type="button" class="mfp-settings-action" id="integration-export">Export Budget (Unencrypted)</button></div>';host.prepend(section);section.after(load);backups.install(host);
  
+ $("integration-create").onclick=createBudgetDialog;
  $("integration-open").onclick=choose();
  $("integration-attach").onclick=choose(true);
  $("integration-checkin").onclick=()=>checkInNow();
@@ -290,6 +323,10 @@ export function installPanel(){
  $("integration-verify").onclick=action(()=>exclusive(async()=>{const v=await rpc("verifyBudget"),links=await rpc("verifyTransactionLinks");log("Verification "+JSON.stringify({checks:v.checks,links}));alert(Object.values(v.checks).concat(Object.values(links)).every(x=>x===0)?"Database verification passed.":"Database verification failed. See diagnostics.");},{guard:true}));
  $("integration-copy-log").onclick=action(()=>navigator.clipboard.writeText("MFP integration v399\n"+logs.join("\n")));
  render();
+ if(!active&&!provider.record){
+  // The app wraps settings sections into accordions asynchronously.
+  requestAnimationFrame(()=>{const details=load.closest("details");if(details&&load.isConnected&&!active&&!provider.record){host.prepend(details);details.open=true;}});
+ }
 }
 window.addEventListener("mfp-resume-onedrive",async e=>{await initializeStorage();installPanel();await $("mfp-database-storage")?._resumeOneDrive?.(e.detail.purpose);});
 const reads=["loadPlanning","loadPlanningPreparation","loadScheduledTransactions","matchScheduledTransaction","loadNetWorth","loadNetWorthActivity","loadReportCatalog","loadReportPostings","loadPayeeCatalog","loadBudgetReconciliation","loadReconciliation","prepareBudgetFile","readImportConfiguration","readImportPreviewData","loadMetadata","queryGridBlock","queryTransactionBlock","locateTransaction","captureConcurrency","getTransactionForEdit","loadCategoryCatalog","loadBudgetWindow","loadBudgetSummary","loadBudgetMonth","loadBudgetActivityTransactions","historyDetails"];
